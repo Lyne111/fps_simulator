@@ -11,7 +11,7 @@ function buildUI() {
     $(t ? 'sideR' : 'sideL').innerHTML =
       `<div class="th" style="--tc:${T.color}"><span style="color:${T.color};font-size:17px;font-weight:700">${esc(T.name)}</span><span id="ec${t}"></span></div>` +
       T.players.map((d, i) => `<button class="card" id="c${t * 5 + i}" style="--tc:${T.color}">
-        <div class="r1"><span><span class="nm">${esc(d.name)}</span><span class="role">${ROLES[d.role].name}</span></span><span class="money"></span></div>
+        <div class="r1"><span><span class="nm">${esc(d.name)}</span><span class="role" title="用枪偏好：${prefName(d)}">${ROLES[d.role].name} · ${prefName(d)}</span></span><span class="money"></span></div>
         <div class="bar"><i></i><u></u></div>
         <div class="r2"><span class="wpn"></span><span class="kda"></span></div>
         <div class="intent"></div><div class="r3"><div class="ut"></div>
@@ -104,7 +104,7 @@ function updateUI() {
     c.hp.style.background = p.hp > 50 ? '#7ee081' : p.hp > 25 ? '#ffd166' : '#ff5a4a';
     c.ar.style.width = (p.alive ? p.armor : 0) * 0.4 + '%';
     const w = WEAPONS[p.weapon];
-    c.wpn.textContent = `${w.name}${p.armor >= 50 ? ' · 重甲' : p.armor > 0 ? ' · 轻甲' : ''}${G.spike.state === 'carried' && G.spike.carrier === p.id ? ' · 炸弹' : ''}`;
+    c.wpn.textContent = `${w.name}${p.pickedW ? '（捡）' : ''} ${p.dry ? '没子弹' : p.mag + '/' + p.ammo}${p.armor >= 50 ? ' · 重甲' : p.armor > 0 ? ' · 轻甲' : ''}${G.spike.state === 'carried' && G.spike.carrier === p.id ? ' · 炸弹' : ''}`;
     c.kda.textContent = `${p.stats.k} / ${p.stats.d} / ${p.stats.a}`;
     c.intent.textContent = p.alive ? (G.phase === 'buy' ? '购买中' : p.intent) : '阵亡';
     const uk = Object.entries(ROLES[p.role].util).map(([k, max]) => k + (p.util[k] || 0)).join();

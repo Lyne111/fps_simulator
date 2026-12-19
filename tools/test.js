@@ -7,6 +7,7 @@ const N = +process.argv[2] || 5, S0 = +process.argv[3] || 1, MAPID = process.arg
 const harness = `
 const out = { v7: {}, still: [], how: {}, fl: {}, smoke: {}, teamInfo: [{}, {}], names: TEAMS.map(t => t.name), matches: [], rounds: [], players: {}, stuck: 0, util: {}, duel: { n: 0, hw: 0 }, tradeLog: {} };
 loadMap(MAPID);
+out.sv = (() => { let n = 0; const A = [], B = []; for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) if (walk(x, y)) { const z = plantZ[y * MW + x]; if (z === 1) A.push([x + .5, y + .5]); if (z === 2) B.push([x + .5, y + .5]); } for (const a of A) for (const b of B) if (losGrid(a[0], a[1], b[0], b[1])) n++; return n; })();
 const t0 = Date.now();
 for (let s = S0; s < S0 + N; s++) {
   simMatch(s);
@@ -18,6 +19,7 @@ for (let s = S0; s < S0 + N; s++) {
   if (G.fl) for (const k in G.fl) out.fl[k] = (out.fl[k] || 0) + G.fl[k];
   for (const p of G.players) for (const k of ['dive', 'bf', 'bfk', 'exitD']) out.smoke[k] = (out.smoke[k] || 0) + (p.stats[k] || 0);
   for (const k in G.v7) out.v7[k] = (out.v7[k] || 0) + G.v7[k];
+  { const v = out.v9 || (out.v9 = { dry: 0, better: 0, pdry: 0, pref: 0, pickK: 0, kills: 0, xs: 0 }); v.dry += G.v9.dry; v.better += G.v9.pick.better; v.pdry += G.v9.pick.dry; v.pref += G.v9.pick.pref; v.pickK += G.v9.pickK; v.kills += G.players.reduce((a, p) => a + p.stats.k, 0); v.xs += G.v9.xsite || 0; }
   out.stuck += G.stuck; out.duel.n += G.duel.n; out.duel.hw += G.duel.hw;
   for (const l of G.log) if (l.kind === 'trade') { const k = l.msg.split(' ').slice(1).join(' ').replace(/[ →].*$/, '').slice(0, 8); out.tradeLog[k] = (out.tradeLog[k] || 0) + 1; }
   for (const p of G.players) {
@@ -57,6 +59,12 @@ console.log(`首杀进攻方 ${pct(fk.filter(r => r.fkAtk).length, fk.length)}  
 const ec = {};
 for (const r of R) { const o = ec[r.econ] || (ec[r.econ] = [0, 0]); o[0]++; if (r.atkWin) o[1]++; }
 console.log('进攻经济', Object.entries(ec).map(([k, v]) => `${k} ${v[0]}局 胜${pct(v[1], v[0])}`).join('  '));
+{ const v = res.v9, M = res.matches.length;
+  // 经济局：进攻或防守一方是 eco/force，看这一方的胜率
+  let en = 0, ew = 0; for (const r of R) { if (r.econ === 'eco' || r.econ === 'force') { en++; if (r.atkWin) ew++; } if (r.defEcon === 'eco' || r.defEcon === 'force') { en++; if (!r.atkWin) ew++; } }
+  console.log(`v9 捡枪 更好的枪 ${v.better} · 没子弹 ${v.pdry} · 偏好换枪 ${v.pref}（每场 ${((v.better + v.pdry + v.pref) / M).toFixed(1)}）  用捡来的枪击杀 ${v.pickK}  打空子弹 ${v.dry}（每场 ${(v.dry / M).toFixed(1)}）  经济局胜率 ${pct(ew, en)}（${en}）  A区↔B区击杀 ${pct(v.xs, v.kills)}`);
+  console.log(`v9 下包区互相可见格子对 ${res.sv}`);
+}
 const pl = R.filter(r => r.planted), np = R.filter(r => !r.planted);
 console.log(`下包后进攻胜 ${pct(pl.filter(r => r.atkWin).length, pl.length)}（${pl.length}）  未下包进攻胜 ${pct(np.filter(r => r.atkWin).length, np.length)}（${np.length}）`);
 

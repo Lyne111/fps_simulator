@@ -392,6 +392,15 @@ function render() {
     g.beginPath(); g.moveTo(x - 4, y - 2); g.lineTo(x + 4, y + 2); g.moveTo(x + 4, y - 2); g.lineTo(x - 4, y + 2); g.stroke();
     g.globalAlpha = 1;
   }
+  // 地上掉落的枪：小枪形标记，颜色按枪种，长枪画得长一点
+  const GUNC = { rifle: '#f0c674', sniper: '#8fd0ff', smg: '#c9a0ff', pistol: '#c8c8c8' };
+  for (const d of G.drops) {
+    const W = WEAPONS[d.w], [x, y] = iso(d.x, d.y), L = W.type === 'sniper' ? 9 : W.type === 'rifle' ? 7 : W.type === 'smg' ? 5.5 : 4;
+    g.lineCap = 'round';
+    g.strokeStyle = 'rgba(0,0,0,0.55)'; g.lineWidth = 4.2; g.beginPath(); g.moveTo(x - L / 2, y + 1); g.lineTo(x + L / 2, y - 1); g.stroke();
+    g.strokeStyle = GUNC[W.type]; g.lineWidth = 2.4; g.beginPath(); g.moveTo(x - L / 2, y + 1); g.lineTo(x + L / 2, y - 1); g.moveTo(x - L / 2 + 1, y + 1); g.lineTo(x - L / 2 + 1, y + 3.5); g.stroke();
+    g.lineCap = 'butt';
+  }
   if (R.cones && G.phase !== 'buy') {
     for (const p of G.players) {
       if (!shown[p.id]) continue;

@@ -21,7 +21,7 @@ function resetPlayer(p, pos, facing) {
     x: pos.x, y: pos.y, aim: facing, alive: true, hp: 100, util: { ...ROLES[p.role].util },
     task: null, path: null, pathGoal: null, pathT: -9, spot: {}, tgtId: -1, lastEnemy: null, trade: null, chase: null,
     utilReq: [], planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, dashUntil: 0,
-    reloadUntil: 0, mag: WEAPONS[p.weapon].mag, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
+    reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
     stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
   });
@@ -170,13 +170,23 @@ function hitChance(p, t, d, w) {
   pc *= 1 - stress * 0.07 * (1 - p.st.comp / 100);
   return clamp(pc, 0.02, 0.96);
 }
+// 换弹：从备弹里补；备弹打光就是"没子弹"
+function startReload(p) {
+  if (p.reloadUntil) return;
+  if (p.ammo > 0) p.reloadUntil = G.time + WEAPONS[p.weapon].reload;
+  else if (p.mag <= 0 && !p.dry) { p.dry = true; G.v9.dry++; log(`${p.name} 的${WEAPONS[p.weapon].name}没子弹了`, 'call', p.team); }
+}
+function finishReload(p) {
+  const w = WEAPONS[p.weapon], take = Math.min(w.mag - p.mag, p.ammo);
+  p.mag += take; p.ammo -= take; p.reloadUntil = 0;
+}
 function fire(p, t) {
   const w = WEAPONS[p.weapon];
   if (G.time - p.lastShotT > (w.type === 'sniper' ? 2 : 0.38)) p.spray = 0; else p.spray++;
   p.lastShotT = G.time;
   p.nextShot = G.time + 1 / w.rate;
   p.mag--;
-  if (p.mag <= 0) { p.reloadUntil = G.time + w.reload; }
+  if (p.mag <= 0) startReload(p);
   noise(p, 45, 'shot', p.spray === 0);
   const d = D(p, t);
   const hc = hitChance(p, t, d, w);
@@ -221,7 +231,7 @@ function fireBlind(p, c) {
   const w = WEAPONS[p.weapon];
   if (G.time - p.lastShotT > 0.38) p.spray = 0; else p.spray++;
   p.lastShotT = G.time; p.nextShot = G.time + 1 / w.rate; p.mag--;
-  if (p.mag <= 0) p.reloadUntil = G.time + w.reload;
+  if (p.mag <= 0) startReload(p);
   noise(p, 45, 'shot', p.spray === 0);
   const e = byId(p.bf.id);
   let hit = false;
@@ -298,6 +308,14 @@ function kill(t, src, head, wname) {
   if (G.feed.length > 6) G.feed.pop();
   G.fx.push({ k: 'death', x: t.x, y: t.y, t: G.time, team: t.team });
   G.corpses.push({ x: t.x, y: t.y, team: t.team, aim: t.aim });
+  // 掉枪：带着剩下的子弹留在原地（换弹到一半的算换完）
+  if (t.reloadUntil) finishReload(t);
+  if (t.mag + t.ammo > 0) G.drops.push({ id: G.dropSeq++, w: t.weapon, mag: t.mag, ammo: t.ammo, x: t.x, y: t.y, from: t.name, claim: -1 });
+  if (src && src.pickedW && src.team !== t.team) G.v9.pickK++;
+  if (src && src.team !== t.team) { // A 区 ↔ B 区之间的击杀（两点间对枪）
+    const side = q => { const z = zoneName(q.x, q.y); return /A/.test(z) && !/B/.test(z) ? 1 : /B/.test(z) && !/A/.test(z) ? 2 : 0; };
+    const a = side(src), b = side(t); if (a && b && a !== b) G.v9.xsite = (G.v9.xsite || 0) + 1;
+  }
   if (G.spike.state === 'carried' && G.spike.carrier === t.id) {
     G.spike.state = 'dropped'; G.spike.carrier = -1; G.spike.x = t.x; G.spike.y = t.y;
     log(`${t.name} 阵亡，炸弹掉落在 ${zoneName(t.x, t.y)}`, 'spike');

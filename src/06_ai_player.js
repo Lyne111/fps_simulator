@@ -197,13 +197,81 @@ function idleAim(p, moveDir, arrived) {
   return p.aim;
 }
 
+// ---------- 捡枪 ----------
+const GUN_TIER = { pistol: 0, sentry: 1, magnum: 2, viper: 3, falcon: 5, longbow: 5 };
+// 近距离局面：残局（双方各 ≤ 2 人）、下包后、回防
+function closeFight(p) {
+  return (alive(p.team).length <= 2 && alive(1 - p.team).length <= 2) || G.spike.state === 'planted';
+}
+// 一把枪对这个人值多少：价位分档 × 子弹，再按用枪偏好调整；没子弹 = -1
+function gunValue(p, w, mag, ammo) {
+  if (mag + ammo <= 0) return -1;
+  const W = WEAPONS[w];
+  let v = GUN_TIER[w];
+  if ((mag + ammo) / (W.mag + W.reserve) < 0.25) v -= 1;
+  const pref = p.st.pref || 'flex';
+  if (w === 'longbow') {
+    if (p.role !== 'awp') v = pref === 'sniper' ? 6 : pref === 'rifle' ? 2 : 4;
+    else if (pref === 'sniper') v = 6;
+    else if (pref === 'rifle' && closeFight(p)) v = 3.5;
+    else v = 6;
+  }
+  return v;
+}
+function pickupTick(p, now) {
+  if (p.pick) {
+    const d = G.drops.find(q => q.id === p.pick.id);
+    const inFight = p.lastEnemy && now - p.lastEnemy.t < 0.3;
+    if (!d || now > p.pick.until || p.planting || p.defusing || p.saving || (inFight && !p.dry)) { if (d && d.claim === p.id) d.claim = -1; p.pick = null; p.pickHold = 0; return; }
+    if (D(p, d) < 0.6 && !inFight) {
+      p.pickHold += DT;
+      if (p.pickHold >= 0.4) {
+        if (p.reloadUntil) finishReload(p);
+        const old = { w: p.weapon, mag: p.mag, ammo: p.ammo };
+        if (old.mag + old.ammo > 0) G.drops.push({ id: G.dropSeq++, w: old.w, mag: old.mag, ammo: old.ammo, x: p.x + 0.2, y: p.y + 0.2, from: p.name, claim: -1 });
+        G.drops.splice(G.drops.indexOf(d), 1);
+        p.weapon = d.w; p.mag = d.mag; p.ammo = d.ammo; p.dry = false; p.pickedW = true; p.reloadUntil = 0;
+        if (p.mag <= 0) startReload(p);
+        G.v9.pick[p.pick.why]++;
+        log(`${p.name} 捡起 ${d.from} 的${WEAPONS[d.w].name}（原来是${WEAPONS[old.w].name}${old.mag + old.ammo > 0 ? '' : '，没子弹了'}）`, 'eco', p.team);
+        p.pick = null; p.pickHold = 0;
+      }
+    } else p.pickHold = 0;
+    return;
+  }
+  if (now < p.pickT || !G.drops.length || G.phase !== 'live') return;
+  p.pickT = now + 0.5;
+  if (p.planting || p.defusing || p.saving || RULES.roundTime - G.t < 5 && G.spike.state !== 'planted') return;
+  const dry = p.mag + p.ammo <= 0 || p.dry;
+  if (!dry && p.lastEnemy && now - p.lastEnemy.t < 1.5) return;
+  if (p.trade && now < p.trade.until) return;
+  const own = dry ? -1 : gunValue(p, p.weapon, p.mag, p.ammo);
+  const known = contactsFor(p, 3).filter(c => D(c, p) < 30);
+  let best = null, bs = -9, why = '';
+  for (const d of G.drops) {
+    if (d.claim >= 0 && d.claim !== p.id && byId(d.claim).alive) continue;
+    const v = gunValue(p, d.w, d.mag, d.ammo);
+    if (v < 0 || v < own + (dry ? 0 : 0.9)) continue;
+    const td = travelDist(p, d);
+    if (td > (dry ? 12 : 6)) continue;
+    if (!dry && known.some(c => losGrid(d.x, d.y, c.x, c.y))) continue;
+    const sc = v - td * 0.15;
+    if (sc > bs) { bs = sc; best = d; why = dry ? 'dry' : (d.w === 'falcon' && p.weapon === 'longbow') || d.w === 'longbow' && GUN_TIER[p.weapon] >= 5 ? 'pref' : 'better'; }
+  }
+  if (!best) return;
+  best.claim = p.id;
+  p.pick = { id: best.id, why, until: now + 8 };
+  if (dry) log(`${p.name} 没子弹了，去捡 ${best.from} 的${WEAPONS[best.w].name}`, 'eco', p.team);
+  else if (why === 'pref') log(`${p.name}（${prefName(p.st)}）换 ${best.from} 的${WEAPONS[best.w].name}`, 'eco', p.team);
+}
 function playerUpdate(p) {
   if (!p.alive) return;
   const now = G.time;
   const w = WEAPONS[p.weapon];
   const ox = p.x, oy = p.y;
   if (now - p.trailT > 0.25) { p.trail.push(P(p.x, p.y)); if (p.trail.length > 16) p.trail.shift(); p.trailT = now; }
-  if (p.reloadUntil && now >= p.reloadUntil) { p.mag = w.mag; p.reloadUntil = 0; }
+  if (p.reloadUntil && now >= p.reloadUntil) finishReload(p);
+  pickupTick(p, now);
   const blind = now < p.blindUntil;
   if (p.flashRec && now >= p.flashRec.until) {
     if (p.alive) { G.fl.surv++; if (p.flashRec.held) G.fl.holdSurv++; }
@@ -240,11 +308,14 @@ function playerUpdate(p) {
     }
     if (p.defusing && !defuseCommit(p)) stopDefuse(p);
     const nVis = visibleEnemyCount(p);
-    const reloading = p.reloadUntil > 0;
+    const reloading = p.reloadUntil > 0 || p.dry;
     if (!p.planting && !p.defusing) {
-      if (reloading || (p.hp < 35 && nVis >= 2)) {
+      const pd = p.dry && p.pick && G.drops.find(d => d.id === p.pick.id);
+      if (pd) {
+        moveTo = pd; mode = 'run'; p.intent = `没子弹，去捡${WEAPONS[pd.w].name}`;
+      } else if (reloading || (p.hp < 35 && nVis >= 2)) {
         moveTo = retreatPoint(p, tgt); mode = 'run';
-        p.intent = reloading ? '换弹撤退' : '残血撤退';
+        p.intent = p.dry ? '没子弹撤退' : reloading ? '换弹撤退' : '残血撤退';
       } else if (p.jig && D(p, tgt) > 5) {
         // 小拉看到人：报点然后收回，不硬对枪
         if (!p.jig.seen) { p.jig.seen = true; if (!p.jig.info) { p.jig.info = true; G.rinfo.jigInfo++; } p.jig.peekUntil = 0; log(`${p.name} 小拉看到 ${tgt.name}（${zoneName(tgt.x, tgt.y)}）`, 'call', p.team); }
@@ -293,7 +364,7 @@ function playerUpdate(p) {
         if (now >= (p.nextShot || 0) && p.mag > 0 && !p.reloadUntil) fireBlind(p, p.bf.c);
       } else {
         // 听到烟里有跑步声：架着的人可能直接打提前枪
-        if (p.speed < 0.5 && p.mag > 3 && !p.reloadUntil) {
+        if (p.speed < 0.5 && p.mag > 3 && !p.reloadUntil && p.ammo >= w.mag) {
           const c = contactsFor(p, 0.7).find(c => c.src === 'heard' && c.run && c.t !== p.bfT && D(p, c) < 14 && losGrid(p.x, p.y, c.x, c.y) && smokeBlocks(p.x, p.y, c.x, c.y));
           if (c) {
             p.bfT = c.t;
@@ -301,7 +372,7 @@ function playerUpdate(p) {
           }
         }
         // 空闲时换弹
-        if (!p.reloadUntil && p.mag < w.mag * 0.45 && (!p.lastEnemy || now - p.lastEnemy.t > 1.2)) p.reloadUntil = now + w.reload;
+        if (!p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.lastEnemy || now - p.lastEnemy.t > 1.2)) p.reloadUntil = now + w.reload;
         // 投掷道具
         for (let i = 0; i < p.utilReq.length; i++) {
           const u = p.utilReq[i];
@@ -390,6 +461,11 @@ function playerUpdate(p) {
     }
   }
 
+  // 捡枪：不在交火、没被闪、不在燃烧里时，去锁定的那把枪
+  if (p.pick && !tgt && !blind && !p.planting && !p.defusing && !inEnemyMolly(p)) {
+    const d = G.drops.find(q => q.id === p.pick.id);
+    if (d) { moveTo = D(p, d) > 0.3 ? d : null; mode = 'run'; wantAim = wantAim === null && p.task && p.task.aim ? ang(p, p.task.aim) : wantAim; p.intent = `去捡${WEAPONS[d.w].name}`; }
+  }
   if (p.planting && inEnemyMolly(p)) { p.planting = false; p.plantProg = 0; }
   if (p.planting) {
     p.intent = '下包中';

@@ -241,13 +241,16 @@ const fmtT = s => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + '
 
 // ======================= 配置数据（可自由修改） =======================
 // 武器：rate 每秒射速，eff 有效距离（格），acc 首发精度，recoil 连发散布，runPen 跑动射击精度系数
+// 用枪偏好：sniper 坚持狙 · rifle 残局/近距离爱步枪、不捡狙 · flex 看情况
+const PREF_NAMES = { sniper: '坚持狙', rifle: '残局爱步枪', flex: '看情况' };
+const prefName = d => d.pref === 'rifle' && d.role !== 'awp' ? '只用步枪' : PREF_NAMES[d.pref || 'flex'];
 const WEAPONS = {
-  pistol: { name: '短铳', price: 0, type: 'pistol', rate: 6.5, mag: 12, reload: 1.6, body: 26, head: 78, eff: 15, acc: 0.8, recoil: 0.35, runPen: 0.45, falloff: 0.85 },
-  sentry: { name: '哨兵', price: 500, type: 'pistol', rate: 6.5, mag: 15, reload: 1.6, body: 30, head: 105, eff: 17, acc: 0.85, recoil: 0.3, runPen: 0.45, falloff: 0.85 },
-  magnum: { name: '左轮', price: 800, type: 'pistol', rate: 3.6, mag: 6, reload: 2.2, body: 55, head: 159, eff: 22, acc: 0.86, recoil: 0.7, runPen: 0.3, falloff: 0.9 },
-  viper: { name: '毒蛇', price: 1600, type: 'smg', rate: 14, mag: 30, reload: 2.2, body: 27, head: 67, eff: 14, acc: 0.8, recoil: 0.17, runPen: 0.55, falloff: 0.85 },
-  falcon: { name: '猎隼', price: 2900, type: 'rifle', rate: 9.5, mag: 25, reload: 2.4, body: 40, head: 156, eff: 30, acc: 0.9, recoil: 0.27, runPen: 0.2, falloff: 1 },
-  longbow: { name: '长弓', price: 4700, type: 'sniper', rate: 0.8, mag: 5, reload: 3.2, body: 150, head: 255, eff: 80, acc: 0.92, recoil: 1.5, runPen: 0.06, falloff: 1 },
+  pistol: { name: '短铳', price: 0, type: 'pistol', rate: 6.5, mag: 12, reserve: 36, reload: 1.6, body: 26, head: 78, eff: 15, acc: 0.8, recoil: 0.35, runPen: 0.45, falloff: 0.85 },
+  sentry: { name: '哨兵', price: 500, type: 'pistol', rate: 6.5, mag: 15, reserve: 45, reload: 1.6, body: 30, head: 105, eff: 17, acc: 0.85, recoil: 0.3, runPen: 0.45, falloff: 0.85 },
+  magnum: { name: '左轮', price: 800, type: 'pistol', rate: 3.6, mag: 6, reserve: 24, reload: 2.2, body: 55, head: 159, eff: 22, acc: 0.86, recoil: 0.7, runPen: 0.3, falloff: 0.9 },
+  viper: { name: '毒蛇', price: 1600, type: 'smg', rate: 14, mag: 30, reserve: 60, reload: 2.2, body: 27, head: 67, eff: 14, acc: 0.8, recoil: 0.17, runPen: 0.55, falloff: 0.85 },
+  falcon: { name: '猎隼', price: 2900, type: 'rifle', rate: 9.5, mag: 25, reserve: 50, reload: 2.4, body: 40, head: 156, eff: 30, acc: 0.9, recoil: 0.27, runPen: 0.2, falloff: 1 },
+  longbow: { name: '长弓', price: 4700, type: 'sniper', rate: 0.8, mag: 5, reserve: 10, reload: 3.2, body: 150, head: 255, eff: 80, acc: 0.92, recoil: 1.5, runPen: 0.06, falloff: 1 },
 };
 const ARMOR = { light: { v: 25, price: 400 }, heavy: { v: 50, price: 1000 } };
 
@@ -274,21 +277,21 @@ const TEAMS = [
   {
     name: '星潮', tag: 'STR', comm: 82, color: '#2f7de1', light: '#8fbaf2', dark: '#1d4f91',
     players: [
-      { name: '夜航', role: 'entry', aimS: 80, aimD: 90, stop: 90, reaction: 88, sense: 70, util: 62, comp: 72, aggr: 86, team: 66, disc: 60 },
-      { name: '雾隐', role: 'ctrl', aimS: 74, aimD: 70, stop: 74, reaction: 74, sense: 88, util: 90, comp: 80, aggr: 40, team: 88, disc: 86 },
-      { name: '鹰眼', role: 'init', aimS: 78, aimD: 80, stop: 80, reaction: 80, sense: 82, util: 84, comp: 75, aggr: 55, team: 82, disc: 76 },
-      { name: '磐石', role: 'sent', aimS: 84, aimD: 68, stop: 72, reaction: 76, sense: 85, util: 78, comp: 88, aggr: 30, team: 80, disc: 90 },
-      { name: '孤星', role: 'awp', aimS: 93, aimD: 80, stop: 82, reaction: 86, sense: 78, util: 60, comp: 84, aggr: 50, team: 70, disc: 78 },
+      { name: '夜航', role: 'entry', aimS: 80, aimD: 90, stop: 90, reaction: 88, sense: 70, util: 62, comp: 72, aggr: 86, team: 66, pref: 'flex', disc: 60 },
+      { name: '雾隐', role: 'ctrl', aimS: 74, aimD: 70, stop: 74, reaction: 74, sense: 88, util: 90, comp: 80, aggr: 40, team: 88, pref: 'flex', disc: 86 },
+      { name: '鹰眼', role: 'init', aimS: 78, aimD: 80, stop: 80, reaction: 80, sense: 82, util: 84, comp: 75, aggr: 55, team: 82, pref: 'flex', disc: 76 },
+      { name: '磐石', role: 'sent', aimS: 84, aimD: 68, stop: 72, reaction: 76, sense: 85, util: 78, comp: 88, aggr: 30, team: 80, pref: 'flex', disc: 90 },
+      { name: '孤星', role: 'awp', aimS: 93, aimD: 80, stop: 82, reaction: 86, sense: 78, util: 60, comp: 84, aggr: 50, team: 70, pref: 'sniper', disc: 78 },
     ],
   },
   {
     name: '铁鸦', tag: 'IRK', comm: 68, color: '#e5553a', light: '#f4a28f', dark: '#9a3220',
     players: [
-      { name: 'Blaze', role: 'entry', aimS: 82, aimD: 92, stop: 88, reaction: 90, sense: 66, util: 58, comp: 66, aggr: 92, team: 62, disc: 52 },
-      { name: 'Hush', role: 'ctrl', aimS: 76, aimD: 72, stop: 74, reaction: 72, sense: 84, util: 88, comp: 78, aggr: 42, team: 86, disc: 82 },
-      { name: 'Scout', role: 'init', aimS: 80, aimD: 82, stop: 80, reaction: 82, sense: 80, util: 82, comp: 72, aggr: 60, team: 80, disc: 72 },
-      { name: 'Warden', role: 'sent', aimS: 85, aimD: 70, stop: 74, reaction: 78, sense: 86, util: 80, comp: 86, aggr: 34, team: 82, disc: 88 },
-      { name: 'Ghost', role: 'awp', aimS: 90, aimD: 84, stop: 84, reaction: 88, sense: 76, util: 62, comp: 80, aggr: 55, team: 72, disc: 70 },
+      { name: 'Blaze', role: 'entry', aimS: 82, aimD: 92, stop: 88, reaction: 90, sense: 66, util: 58, comp: 66, aggr: 92, team: 62, pref: 'rifle', disc: 52 },
+      { name: 'Hush', role: 'ctrl', aimS: 76, aimD: 72, stop: 74, reaction: 72, sense: 84, util: 88, comp: 78, aggr: 42, team: 86, pref: 'flex', disc: 82 },
+      { name: 'Scout', role: 'init', aimS: 80, aimD: 82, stop: 80, reaction: 82, sense: 80, util: 82, comp: 72, aggr: 60, team: 80, pref: 'flex', disc: 72 },
+      { name: 'Warden', role: 'sent', aimS: 85, aimD: 70, stop: 74, reaction: 78, sense: 86, util: 80, comp: 86, aggr: 34, team: 82, pref: 'flex', disc: 88 },
+      { name: 'Ghost', role: 'awp', aimS: 90, aimD: 84, stop: 84, reaction: 88, sense: 76, util: 62, comp: 80, aggr: 55, team: 72, pref: 'rifle', disc: 70 },
     ],
   },
 ];
@@ -358,7 +361,19 @@ const MAPS = {
       [48, 17, 51, 18, T_LOW],
       [27, 15, 29, 17, T_CRATE],
       [35, 15, 37, 17, T_CRATE],
-      [31, 17, 33, 18, T_LOW],
+      // v9：中路高台中间一堵墙（挡住两条连廊所在的那几行），A 点和 B 点不再隔着高台直线对枪；北侧留通道给防守转点
+      [31, 14, 33, 19, T_WALL],
+      // v9：防守出生南沿加墙，切断 A 点—出生—B 点沿北墙的一条直线
+      [29, 6, 39, 8, T_WALL],
+      [31, 4, 33, 6, T_CRATE], // 出生中间的箱子：挡住 A 点斜看 B 后巷
+      // v9 A 点：后排大箱子组、连廊入口内侧柱子、下包区东南侧矮墙 → 入口柱子 / 中心箱子 / 后排箱子三层角度
+      [7, 7, 9, 9, T_CRATE],
+      [17, 12, 18, 13, T_WALL],
+      [15, 15, 17, 16, T_LOW],
+      // v9 B 点（和 A 不对称）：L 形矮墙、后排箱子、靠连廊的单箱
+      [53, 16, 56, 17, T_LOW], [55, 17, 56, 19, T_LOW],
+      [51, 7, 53, 9, T_CRATE],
+      [45, 12, 46, 13, T_CRATE],
       [29, 29, 31, 31, T_CRATE],
       [30, 40, 34, 41, T_LOW],
       [9, 35, 11, 37, T_CRATE],
@@ -417,7 +432,7 @@ const MAPS = {
 }),
     mid: () => ({ choke: P(32, 21.5), dir: P(0, 1), forward: { pos: P(32, 25.5), aim: P(32, 40) } }),
     atkSpawn: () => [P(28, 47.5), P(30, 48.5), P(32, 47.5), P(34, 48.5), P(36, 47.5)],
-    defSpawn: () => [P(28, 4.5), P(30, 5.5), P(32, 4.5), P(34, 5.5), P(36, 4.5)],
+    defSpawn: () => [P(27.5, 4.5), P(29.5, 5.5), P(32, 2.8), P(34.5, 5.5), P(36.5, 4.5)],
     control: () => ({
   Amain: { pos: P(7.5, 33.5), aim: P(7, 22) },
   mid: { pos: P(32.5, 32), aim: P(32, 21) },
@@ -486,6 +501,13 @@ const MAPS = {
       [48, 20, 50, 22, T_CRATE], [55, 23, 57, 25, T_CRATE], [52, 28, 54, 30, T_CRATE], [58, 18, 60, 20, T_CRATE], [46, 27, 48, 28, T_LOW],
       [29, 27, 31, 29, T_CRATE], [35, 30, 37, 32, T_CRATE], [31, 33, 34, 34, T_LOW],
       [33, 11, 35, 13, T_CRATE], [38, 14, 40, 15, T_LOW],
+      // v9：北回廊里两段错开的墙，A 点出口到 B 后巷/B 近路成 S 形，切断两点之间的直线
+      [31, 12, 33, 17, T_WALL], [36, 8, 38, 14, T_WALL],
+      [35, 5, 37, 8, T_CRATE], // 出生南侧的箱子：挡住 A 点斜看 B 后巷
+      // v9 A 点：中间一根柱子、下包区南侧矮墙、东出口旁的箱子
+      [20, 13, 21, 14, T_WALL], [17, 15, 19, 16, T_LOW], [25, 15, 27, 16, T_CRATE],
+      // v9 B 点：西侧柱子、中间横箱、南侧矮墙
+      [45, 21, 46, 22, T_WALL], [51, 24, 53, 25, T_CRATE], [49, 26, 51, 27, T_LOW],
       [4, 30, 6, 32, T_CRATE], [25, 32, 26, 34, T_LOW], [21, 28, 23, 30, T_CRATE], [50, 43, 52, 45, T_CRATE], [14, 44, 16, 46, T_CRATE], [44, 46, 46, 48, T_CRATE],
     ],
     plant: { A: [16, 11, 25, 18], B: [48, 21, 57, 28] },
@@ -1219,7 +1241,7 @@ function resetPlayer(p, pos, facing) {
     x: pos.x, y: pos.y, aim: facing, alive: true, hp: 100, util: { ...ROLES[p.role].util },
     task: null, path: null, pathGoal: null, pathT: -9, spot: {}, tgtId: -1, lastEnemy: null, trade: null, chase: null,
     utilReq: [], planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, dashUntil: 0,
-    reloadUntil: 0, mag: WEAPONS[p.weapon].mag, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
+    reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
     stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
   });
@@ -1368,13 +1390,23 @@ function hitChance(p, t, d, w) {
   pc *= 1 - stress * 0.07 * (1 - p.st.comp / 100);
   return clamp(pc, 0.02, 0.96);
 }
+// 换弹：从备弹里补；备弹打光就是"没子弹"
+function startReload(p) {
+  if (p.reloadUntil) return;
+  if (p.ammo > 0) p.reloadUntil = G.time + WEAPONS[p.weapon].reload;
+  else if (p.mag <= 0 && !p.dry) { p.dry = true; G.v9.dry++; log(`${p.name} 的${WEAPONS[p.weapon].name}没子弹了`, 'call', p.team); }
+}
+function finishReload(p) {
+  const w = WEAPONS[p.weapon], take = Math.min(w.mag - p.mag, p.ammo);
+  p.mag += take; p.ammo -= take; p.reloadUntil = 0;
+}
 function fire(p, t) {
   const w = WEAPONS[p.weapon];
   if (G.time - p.lastShotT > (w.type === 'sniper' ? 2 : 0.38)) p.spray = 0; else p.spray++;
   p.lastShotT = G.time;
   p.nextShot = G.time + 1 / w.rate;
   p.mag--;
-  if (p.mag <= 0) { p.reloadUntil = G.time + w.reload; }
+  if (p.mag <= 0) startReload(p);
   noise(p, 45, 'shot', p.spray === 0);
   const d = D(p, t);
   const hc = hitChance(p, t, d, w);
@@ -1419,7 +1451,7 @@ function fireBlind(p, c) {
   const w = WEAPONS[p.weapon];
   if (G.time - p.lastShotT > 0.38) p.spray = 0; else p.spray++;
   p.lastShotT = G.time; p.nextShot = G.time + 1 / w.rate; p.mag--;
-  if (p.mag <= 0) p.reloadUntil = G.time + w.reload;
+  if (p.mag <= 0) startReload(p);
   noise(p, 45, 'shot', p.spray === 0);
   const e = byId(p.bf.id);
   let hit = false;
@@ -1496,6 +1528,14 @@ function kill(t, src, head, wname) {
   if (G.feed.length > 6) G.feed.pop();
   G.fx.push({ k: 'death', x: t.x, y: t.y, t: G.time, team: t.team });
   G.corpses.push({ x: t.x, y: t.y, team: t.team, aim: t.aim });
+  // 掉枪：带着剩下的子弹留在原地（换弹到一半的算换完）
+  if (t.reloadUntil) finishReload(t);
+  if (t.mag + t.ammo > 0) G.drops.push({ id: G.dropSeq++, w: t.weapon, mag: t.mag, ammo: t.ammo, x: t.x, y: t.y, from: t.name, claim: -1 });
+  if (src && src.pickedW && src.team !== t.team) G.v9.pickK++;
+  if (src && src.team !== t.team) { // A 区 ↔ B 区之间的击杀（两点间对枪）
+    const side = q => { const z = zoneName(q.x, q.y); return /A/.test(z) && !/B/.test(z) ? 1 : /B/.test(z) && !/A/.test(z) ? 2 : 0; };
+    const a = side(src), b = side(t); if (a && b && a !== b) G.v9.xsite = (G.v9.xsite || 0) + 1;
+  }
   if (G.spike.state === 'carried' && G.spike.carrier === t.id) {
     G.spike.state = 'dropped'; G.spike.carrier = -1; G.spike.x = t.x; G.spike.y = t.y;
     log(`${t.name} 阵亡，炸弹掉落在 ${zoneName(t.x, t.y)}`, 'spike');
@@ -1893,13 +1933,81 @@ function idleAim(p, moveDir, arrived) {
   return p.aim;
 }
 
+// ---------- 捡枪 ----------
+const GUN_TIER = { pistol: 0, sentry: 1, magnum: 2, viper: 3, falcon: 5, longbow: 5 };
+// 近距离局面：残局（双方各 ≤ 2 人）、下包后、回防
+function closeFight(p) {
+  return (alive(p.team).length <= 2 && alive(1 - p.team).length <= 2) || G.spike.state === 'planted';
+}
+// 一把枪对这个人值多少：价位分档 × 子弹，再按用枪偏好调整；没子弹 = -1
+function gunValue(p, w, mag, ammo) {
+  if (mag + ammo <= 0) return -1;
+  const W = WEAPONS[w];
+  let v = GUN_TIER[w];
+  if ((mag + ammo) / (W.mag + W.reserve) < 0.25) v -= 1;
+  const pref = p.st.pref || 'flex';
+  if (w === 'longbow') {
+    if (p.role !== 'awp') v = pref === 'sniper' ? 6 : pref === 'rifle' ? 2 : 4;
+    else if (pref === 'sniper') v = 6;
+    else if (pref === 'rifle' && closeFight(p)) v = 3.5;
+    else v = 6;
+  }
+  return v;
+}
+function pickupTick(p, now) {
+  if (p.pick) {
+    const d = G.drops.find(q => q.id === p.pick.id);
+    const inFight = p.lastEnemy && now - p.lastEnemy.t < 0.3;
+    if (!d || now > p.pick.until || p.planting || p.defusing || p.saving || (inFight && !p.dry)) { if (d && d.claim === p.id) d.claim = -1; p.pick = null; p.pickHold = 0; return; }
+    if (D(p, d) < 0.6 && !inFight) {
+      p.pickHold += DT;
+      if (p.pickHold >= 0.4) {
+        if (p.reloadUntil) finishReload(p);
+        const old = { w: p.weapon, mag: p.mag, ammo: p.ammo };
+        if (old.mag + old.ammo > 0) G.drops.push({ id: G.dropSeq++, w: old.w, mag: old.mag, ammo: old.ammo, x: p.x + 0.2, y: p.y + 0.2, from: p.name, claim: -1 });
+        G.drops.splice(G.drops.indexOf(d), 1);
+        p.weapon = d.w; p.mag = d.mag; p.ammo = d.ammo; p.dry = false; p.pickedW = true; p.reloadUntil = 0;
+        if (p.mag <= 0) startReload(p);
+        G.v9.pick[p.pick.why]++;
+        log(`${p.name} 捡起 ${d.from} 的${WEAPONS[d.w].name}（原来是${WEAPONS[old.w].name}${old.mag + old.ammo > 0 ? '' : '，没子弹了'}）`, 'eco', p.team);
+        p.pick = null; p.pickHold = 0;
+      }
+    } else p.pickHold = 0;
+    return;
+  }
+  if (now < p.pickT || !G.drops.length || G.phase !== 'live') return;
+  p.pickT = now + 0.5;
+  if (p.planting || p.defusing || p.saving || RULES.roundTime - G.t < 5 && G.spike.state !== 'planted') return;
+  const dry = p.mag + p.ammo <= 0 || p.dry;
+  if (!dry && p.lastEnemy && now - p.lastEnemy.t < 1.5) return;
+  if (p.trade && now < p.trade.until) return;
+  const own = dry ? -1 : gunValue(p, p.weapon, p.mag, p.ammo);
+  const known = contactsFor(p, 3).filter(c => D(c, p) < 30);
+  let best = null, bs = -9, why = '';
+  for (const d of G.drops) {
+    if (d.claim >= 0 && d.claim !== p.id && byId(d.claim).alive) continue;
+    const v = gunValue(p, d.w, d.mag, d.ammo);
+    if (v < 0 || v < own + (dry ? 0 : 0.9)) continue;
+    const td = travelDist(p, d);
+    if (td > (dry ? 12 : 6)) continue;
+    if (!dry && known.some(c => losGrid(d.x, d.y, c.x, c.y))) continue;
+    const sc = v - td * 0.15;
+    if (sc > bs) { bs = sc; best = d; why = dry ? 'dry' : (d.w === 'falcon' && p.weapon === 'longbow') || d.w === 'longbow' && GUN_TIER[p.weapon] >= 5 ? 'pref' : 'better'; }
+  }
+  if (!best) return;
+  best.claim = p.id;
+  p.pick = { id: best.id, why, until: now + 8 };
+  if (dry) log(`${p.name} 没子弹了，去捡 ${best.from} 的${WEAPONS[best.w].name}`, 'eco', p.team);
+  else if (why === 'pref') log(`${p.name}（${prefName(p.st)}）换 ${best.from} 的${WEAPONS[best.w].name}`, 'eco', p.team);
+}
 function playerUpdate(p) {
   if (!p.alive) return;
   const now = G.time;
   const w = WEAPONS[p.weapon];
   const ox = p.x, oy = p.y;
   if (now - p.trailT > 0.25) { p.trail.push(P(p.x, p.y)); if (p.trail.length > 16) p.trail.shift(); p.trailT = now; }
-  if (p.reloadUntil && now >= p.reloadUntil) { p.mag = w.mag; p.reloadUntil = 0; }
+  if (p.reloadUntil && now >= p.reloadUntil) finishReload(p);
+  pickupTick(p, now);
   const blind = now < p.blindUntil;
   if (p.flashRec && now >= p.flashRec.until) {
     if (p.alive) { G.fl.surv++; if (p.flashRec.held) G.fl.holdSurv++; }
@@ -1936,11 +2044,14 @@ function playerUpdate(p) {
     }
     if (p.defusing && !defuseCommit(p)) stopDefuse(p);
     const nVis = visibleEnemyCount(p);
-    const reloading = p.reloadUntil > 0;
+    const reloading = p.reloadUntil > 0 || p.dry;
     if (!p.planting && !p.defusing) {
-      if (reloading || (p.hp < 35 && nVis >= 2)) {
+      const pd = p.dry && p.pick && G.drops.find(d => d.id === p.pick.id);
+      if (pd) {
+        moveTo = pd; mode = 'run'; p.intent = `没子弹，去捡${WEAPONS[pd.w].name}`;
+      } else if (reloading || (p.hp < 35 && nVis >= 2)) {
         moveTo = retreatPoint(p, tgt); mode = 'run';
-        p.intent = reloading ? '换弹撤退' : '残血撤退';
+        p.intent = p.dry ? '没子弹撤退' : reloading ? '换弹撤退' : '残血撤退';
       } else if (p.jig && D(p, tgt) > 5) {
         // 小拉看到人：报点然后收回，不硬对枪
         if (!p.jig.seen) { p.jig.seen = true; if (!p.jig.info) { p.jig.info = true; G.rinfo.jigInfo++; } p.jig.peekUntil = 0; log(`${p.name} 小拉看到 ${tgt.name}（${zoneName(tgt.x, tgt.y)}）`, 'call', p.team); }
@@ -1989,7 +2100,7 @@ function playerUpdate(p) {
         if (now >= (p.nextShot || 0) && p.mag > 0 && !p.reloadUntil) fireBlind(p, p.bf.c);
       } else {
         // 听到烟里有跑步声：架着的人可能直接打提前枪
-        if (p.speed < 0.5 && p.mag > 3 && !p.reloadUntil) {
+        if (p.speed < 0.5 && p.mag > 3 && !p.reloadUntil && p.ammo >= w.mag) {
           const c = contactsFor(p, 0.7).find(c => c.src === 'heard' && c.run && c.t !== p.bfT && D(p, c) < 14 && losGrid(p.x, p.y, c.x, c.y) && smokeBlocks(p.x, p.y, c.x, c.y));
           if (c) {
             p.bfT = c.t;
@@ -1997,7 +2108,7 @@ function playerUpdate(p) {
           }
         }
         // 空闲时换弹
-        if (!p.reloadUntil && p.mag < w.mag * 0.45 && (!p.lastEnemy || now - p.lastEnemy.t > 1.2)) p.reloadUntil = now + w.reload;
+        if (!p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.lastEnemy || now - p.lastEnemy.t > 1.2)) p.reloadUntil = now + w.reload;
         // 投掷道具
         for (let i = 0; i < p.utilReq.length; i++) {
           const u = p.utilReq[i];
@@ -2086,6 +2197,11 @@ function playerUpdate(p) {
     }
   }
 
+  // 捡枪：不在交火、没被闪、不在燃烧里时，去锁定的那把枪
+  if (p.pick && !tgt && !blind && !p.planting && !p.defusing && !inEnemyMolly(p)) {
+    const d = G.drops.find(q => q.id === p.pick.id);
+    if (d) { moveTo = D(p, d) > 0.3 ? d : null; mode = 'run'; wantAim = wantAim === null && p.task && p.task.aim ? ang(p, p.task.aim) : wantAim; p.intent = `去捡${WEAPONS[d.w].name}`; }
+  }
   if (p.planting && inEnemyMolly(p)) { p.planting = false; p.plantProg = 0; }
   if (p.planting) {
     p.intent = '下包中';
@@ -3498,7 +3614,7 @@ function newMatch(seed) {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
-    log: [], feed: [], history: [], rs: [], stuck: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, duel: { n: 0, hw: 0 }, kills: [], teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0, dlSum: 0, dlN: 0 })), thinkT: 0, firstBlood: false, planted: false,
+    log: [], feed: [], history: [], rs: [], stuck: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0 }, pickK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0, dlSum: 0, dlN: 0 })), thinkT: 0, firstBlood: false, planted: false,
     lossStreak: [0, 0],
     mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0 })),
   };
@@ -3517,7 +3633,7 @@ function startRound() {
     G.lossStreak = [0, 0];
   }
   if (G.round > 24) for (const p of G.players) { p.money = RULES.otMoney; p.weapon = 'pistol'; p.armor = 0; }
-  Object.assign(G, { smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [], intel: [mkIntel(), mkIntel()], clearPts: [[], []], kills: [], heat: null, rinfo: { fwd: 0, fwdRes: '', jig: 0, jigInfo: 0, shift: 0, space: 0, locExec: -1, heardAtk: 0, heardDef: 0, covN: 0, covT: 0, cross: 0, why: '', execT: null, execSet: 0, execUtil: 0, gather: null, lurkCall: 0, fakeBite: 0, rushRead: null, delayUtil: 0 }, firstBlood: false, fkAtk: null, planted: false, feed: [] });
+  Object.assign(G, { drops: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [], intel: [mkIntel(), mkIntel()], clearPts: [[], []], kills: [], heat: null, rinfo: { fwd: 0, fwdRes: '', jig: 0, jigInfo: 0, shift: 0, space: 0, locExec: -1, heardAtk: 0, heardDef: 0, covN: 0, covT: 0, cross: 0, why: '', execT: null, execSet: 0, execUtil: 0, gather: null, lurkCall: 0, fakeBite: 0, rushRead: null, delayUtil: 0 }, firstBlood: false, fkAtk: null, planted: false, feed: [] });
   penalty.fill(0); smokePen[0].fill(0); smokePen[1].fill(0);
   G.lastExit = [-9, -9]; G.utilLog = [];
   for (const p of G.players) { p.pushFrom = 0; p.pushUntil = 0; p.pushGo = false; p.diveUntil = 0; }
@@ -3551,6 +3667,7 @@ function buy(team) {
   else econ = 'eco';
   G.brains[team] = { econ };
   const pay = (p, c) => { p.money -= c; };
+  for (const p of ps) p.w0 = p.weapon;
   for (const p of ps) {
     const m = () => p.money;
     if (econ === 'pistol') {
@@ -3597,7 +3714,7 @@ function buy(team) {
       if (rich) { rich.money -= 2900; if (p.weapon === 'viper') p.money += 1600; p.weapon = 'falcon'; log(`${rich.name} 给 ${p.name} 买了一把猎隼`, 'eco', team); }
     }
   }
-  for (const p of ps) p.mag = WEAPONS[p.weapon].mag;
+  for (const p of ps) { p.mag = WEAPONS[p.weapon].mag; p.ammo = WEAPONS[p.weapon].reserve; p.dry = false; if (p.weapon !== p.w0) p.pickedW = false; }
 }
 
 // 切换地图：重建地形、点位、情报缓存
@@ -3716,7 +3833,7 @@ function endRound(win, reason) {
     else if (p.alive && lose !== G.atk && p.saving) p.money += RULES.saveBonus; // 防守方保枪成功
     else p.money += RULES.lossBonus[Math.min(2, G.lossStreak[lose] - 1)];
     p.money = Math.min(RULES.maxMoney, p.money);
-    if (!p.alive) { p.weapon = 'pistol'; p.armor = 0; }
+    if (!p.alive) { p.weapon = 'pistol'; p.armor = 0; p.pickedW = false; }
     p.planting = false; p.defusing = false;
   }
   const br = G.brains[G.atk];
@@ -4149,6 +4266,15 @@ function render() {
     g.beginPath(); g.moveTo(x - 4, y - 2); g.lineTo(x + 4, y + 2); g.moveTo(x + 4, y - 2); g.lineTo(x - 4, y + 2); g.stroke();
     g.globalAlpha = 1;
   }
+  // 地上掉落的枪：小枪形标记，颜色按枪种，长枪画得长一点
+  const GUNC = { rifle: '#f0c674', sniper: '#8fd0ff', smg: '#c9a0ff', pistol: '#c8c8c8' };
+  for (const d of G.drops) {
+    const W = WEAPONS[d.w], [x, y] = iso(d.x, d.y), L = W.type === 'sniper' ? 9 : W.type === 'rifle' ? 7 : W.type === 'smg' ? 5.5 : 4;
+    g.lineCap = 'round';
+    g.strokeStyle = 'rgba(0,0,0,0.55)'; g.lineWidth = 4.2; g.beginPath(); g.moveTo(x - L / 2, y + 1); g.lineTo(x + L / 2, y - 1); g.stroke();
+    g.strokeStyle = GUNC[W.type]; g.lineWidth = 2.4; g.beginPath(); g.moveTo(x - L / 2, y + 1); g.lineTo(x + L / 2, y - 1); g.moveTo(x - L / 2 + 1, y + 1); g.lineTo(x - L / 2 + 1, y + 3.5); g.stroke();
+    g.lineCap = 'butt';
+  }
   if (R.cones && G.phase !== 'buy') {
     for (const p of G.players) {
       if (!shown[p.id]) continue;
@@ -4388,7 +4514,7 @@ function buildUI() {
     $(t ? 'sideR' : 'sideL').innerHTML =
       `<div class="th" style="--tc:${T.color}"><span style="color:${T.color};font-size:17px;font-weight:700">${esc(T.name)}</span><span id="ec${t}"></span></div>` +
       T.players.map((d, i) => `<button class="card" id="c${t * 5 + i}" style="--tc:${T.color}">
-        <div class="r1"><span><span class="nm">${esc(d.name)}</span><span class="role">${ROLES[d.role].name}</span></span><span class="money"></span></div>
+        <div class="r1"><span><span class="nm">${esc(d.name)}</span><span class="role" title="用枪偏好：${prefName(d)}">${ROLES[d.role].name} · ${prefName(d)}</span></span><span class="money"></span></div>
         <div class="bar"><i></i><u></u></div>
         <div class="r2"><span class="wpn"></span><span class="kda"></span></div>
         <div class="intent"></div><div class="r3"><div class="ut"></div>
@@ -4481,7 +4607,7 @@ function updateUI() {
     c.hp.style.background = p.hp > 50 ? '#7ee081' : p.hp > 25 ? '#ffd166' : '#ff5a4a';
     c.ar.style.width = (p.alive ? p.armor : 0) * 0.4 + '%';
     const w = WEAPONS[p.weapon];
-    c.wpn.textContent = `${w.name}${p.armor >= 50 ? ' · 重甲' : p.armor > 0 ? ' · 轻甲' : ''}${G.spike.state === 'carried' && G.spike.carrier === p.id ? ' · 炸弹' : ''}`;
+    c.wpn.textContent = `${w.name}${p.pickedW ? '（捡）' : ''} ${p.dry ? '没子弹' : p.mag + '/' + p.ammo}${p.armor >= 50 ? ' · 重甲' : p.armor > 0 ? ' · 轻甲' : ''}${G.spike.state === 'carried' && G.spike.carrier === p.id ? ' · 炸弹' : ''}`;
     c.kda.textContent = `${p.stats.k} / ${p.stats.d} / ${p.stats.a}`;
     c.intent.textContent = p.alive ? (G.phase === 'buy' ? '购买中' : p.intent) : '阵亡';
     const uk = Object.entries(ROLES[p.role].util).map(([k, max]) => k + (p.util[k] || 0)).join();
