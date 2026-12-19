@@ -474,10 +474,20 @@ function likelyRetake(team, site) {
   const sc = S.retake.map(rp => cs.reduce((a, c) => a + (D(c, rp) < 18 ? 1 : 0), 0));
   return sc[0] === sc[1] ? (rng() < 0.5 ? 0 : 1) : sc[0] > sc[1] ? 0 : 1;
 }
+// 截杀要有把握：最近 8 秒知道回防的人大多从哪一边来（至少 2 个已知、且明显偏向一侧）才去截，盲截不如一起守包
+function cutSide(team, site) {
+  const S = SITES[site], cs = contactsOf(team, 8);
+  const sc = S.retake.map(rp => cs.reduce((a, c) => a + (D(c, rp) < 18 ? 1 : 0), 0));
+  const hi = sc[0] >= sc[1] ? 0 : 1;
+  return sc[hi] >= 1 && sc[1 - hi] === 0 ? hi : -1;
+}
+function ppMode(team, site, nA, nD) {
+  return nA === 1 ? 'solo' : nA >= nD ? 'spread' : cutSide(team, site) >= 0 ? 'cut' : 'spread';
+}
 function setupPostPlant(br, team, why = '') {
   const ps = alive(team).filter(p => !p.planting), nA = alive(team).length, nD = alive(1 - team).length;
   const site = G.spike.site, S = SITES[site];
-  const mode = nA === 1 ? 'solo' : nA >= nD ? 'spread' : 'cut';
+  const mode = ppMode(team, site, nA, nD);
   if (!why) { G.rinfo.ppMode = mode; br.ppLogged = false; br.ppMolly = false; br.ppMust = false; br.ppRetLog = false; }
   br.ppMode = mode; br.ppN = [nA, nD]; br.ppT = G.time;
   const cands = ppCands(G.spike, site);
@@ -488,7 +498,7 @@ function setupPostPlant(br, team, why = '') {
   const nearest = (q, list) => list.sort((a, b) => travelDist(a, q) - travelDist(b, q))[0];
   if (mode === 'cut') {
     // 人数劣势：一人（人多时两人）推到回防必经、又能看包的位置截人
-    const ri = likelyRetake(team, site), rp = S.retake[ri];
+    const ri = cutSide(team, site), rp = S.retake[ri];
     // 截点：能看包、在回防必经路上、贴掩体、离包不太远（队友能补到），不深推
     const c = cands.filter(q => q.sees.includes(ri) && q.dr[ri] < D(G.spike, rp) - 2 && q.d > 6 && q.d < 13 && q.cs >= 1)
       .sort((a, b) => (Math.min(b.cs, 3) - Math.min(a.cs, 3)) * 0.8 + (a.dr[ri] - b.dr[ri]) * 0.12);
@@ -514,7 +524,7 @@ function setupPostPlant(br, team, why = '') {
       const p = nearest(q, rest); rest = rest.filter(x => x !== p);
       assign(p, q, `守包 看${zoneName(rp.x, rp.y)}`, 'auto', { aim: rp });
     }
-    if (mode === 'spread' && !br.ppLogged) log(`${why}下包后人数${nA > nD ? '优势' : '持平'}（${nA}v${nD}），在包点铺开枪线看住回防入口`, 'call', team);
+    if (mode === 'spread' && !br.ppLogged) log(nA < nD ? `${why}下包后人数劣势（${nA}v${nD}），不知道回防从哪来，一起守包不分散` : `${why}下包后人数${nA > nD ? '优势' : '持平'}（${nA}v${nD}），在包点铺开枪线看住回防入口`, 'call', team);
   }
   // 剩下的人：远一点、掩体好、能看包（拖时间）
   for (const p of rest) {
@@ -537,7 +547,7 @@ function postPlantTick(br, team) {
   const left = spikeLeft();
   // 人数变化 → 重新判断打法
   if (br.ppN && (br.ppN[0] !== nA || br.ppN[1] !== nD) && G.time - br.ppT > 2 && nD > 0) {
-    const m = nA === 1 ? 'solo' : nA >= nD ? 'spread' : 'cut';
+    const m = ppMode(team, G.spike.site, nA, nD);
     br.ppN = [nA, nD];
     if (m !== br.ppMode && ps.every(p => !canSeeAnyEnemy(p))) setupPostPlant(br, team, '人数变化：');
   }

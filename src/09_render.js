@@ -290,13 +290,14 @@ function pickShot() {
   // 下包 / 拆包
   const act = alv.find(p => p.planting || p.defusing);
   if (act) return { pri: 100, key: true, label: act.planting ? `${act.name} 下包` : `${act.name} 拆包`, pts: shotPoints(near(act, 16)) };
-  // 交火：最近 1.2 秒开过枪的人，按距离聚成一团
-  const shooters = alv.filter(p => now - p.lastShotT < 1.2);
+  // 交火：最近 1.2 秒开过枪的人，或者正看着一个活着的敌人的人（对枪马上要开始），按距离聚成一团
+  const sees = p => { for (const id in p.spot) { const sp = p.spot[id]; if (sp && sp.vis && G.time - sp.last < 0.3 && G.players[id].alive) return true; } return false; };
+  const shooters = alv.filter(p => now - p.lastShotT < 1.2 || sees(p));
   if (shooters.length) {
     let best = null;
     for (const s of shooters) {
       const grp = alv.filter(p => D(p, s) < 13);
-      const sc = grp.filter(p => now - p.lastShotT < 1.2).length * 10 + grp.length;
+      const sc = grp.filter(p => now - p.lastShotT < 1.2 || sees(p)).length * 10 + grp.length;
       if (!best || sc > best.sc) best = { sc, grp, s };
     }
     const z = zoneAt(Math.floor(best.s.x), Math.floor(best.s.y));
