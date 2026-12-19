@@ -10,9 +10,9 @@ function newMatch(seed) {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
-    log: [], feed: [], history: [], rs: [], stuck: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0 }, pickK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0, dlSum: 0, dlN: 0 })), thinkT: 0, firstBlood: false, planted: false,
+    log: [], feed: [], history: [], rs: [], stuck: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0, dlSum: 0, dlN: 0 })), thinkT: 0, firstBlood: false, planted: false,
     lossStreak: [0, 0],
-    mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0 })),
+    mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0 })),
   };
   TEAMS.forEach((t, ti) => t.players.forEach((d, i) => G.players.push(makePlayer(d, ti, i))));
   startRound();
@@ -249,6 +249,9 @@ function endRound(win, reason) {
   dm.fwdLast = G.rinfo.fwdRes === 'death';
   if (G.rinfo.fwdRes === 'death') dm.fwdLoss += 1; else if (G.rinfo.fwdRes) dm.fwdLoss = Math.max(0, dm.fwdLoss - 0.6);
   dm.fwdLoss *= 0.85;
+  // 防守方被假打骗动补位而输：之后几回合补位更谨慎（记忆逐回合淡化）
+  dm.fakeBit *= 0.7;
+  if (br.plan === 'fake' && G.rinfo.shift > 0 && win === G.atk) dm.fakeBit += 1;
   if (executed) {
     dm.atkSite[site] += 1;
     if (win !== G.atk) am.siteLoss[site] += 1; else am.siteLoss[site] = Math.max(0, am.siteLoss[site] - 0.5);

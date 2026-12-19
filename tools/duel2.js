@@ -5,10 +5,14 @@ const code = fs.readdirSync(dir).filter(f => /^0[1-8]_.*\.js$/.test(f)).sort().m
 const N = +process.argv[2] || 300;
 const ctx = { console, N }; vm.createContext(ctx);
 vm.runInContext(code + `
+loadMap('port');
 const BASE = { aimS: 80, aimD: 80, stop: 80, reaction: 80, sense: 80, util: 70, comp: 80, aggr: 50, team: 50 };
 function scen(opt) {
   let dw = 0, aw = 0, none = 0;
-  const holds = HOLDS.A.main.slice(0, 4);
+  // 只用身前没有矮掩体的架点，校准的是纯对枪（不受地图掩体改动影响）
+  const ch0 = SITES.A.entries.main.choke;
+  const open = HOLDS.A.main.filter(h => !coverBetween(ch0, h));
+  const holds = (open.length ? open : HOLDS.A.main).slice(0, 4);
   for (let i = 0; i < N; i++) {
     newMatch(700 + i); G.phase = 'live';
     for (const p of G.players) p.alive = false;

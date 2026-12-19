@@ -245,12 +245,12 @@ const fmtT = s => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + '
 const PREF_NAMES = { sniper: '坚持狙', rifle: '残局爱步枪', flex: '看情况' };
 const prefName = d => d.pref === 'rifle' && d.role !== 'awp' ? '只用步枪' : PREF_NAMES[d.pref || 'flex'];
 const WEAPONS = {
-  pistol: { name: '短铳', price: 0, type: 'pistol', rate: 6.5, mag: 12, reserve: 36, reload: 1.6, body: 26, head: 78, eff: 15, acc: 0.8, recoil: 0.35, runPen: 0.45, falloff: 0.85 },
-  sentry: { name: '哨兵', price: 500, type: 'pistol', rate: 6.5, mag: 15, reserve: 45, reload: 1.6, body: 30, head: 105, eff: 17, acc: 0.85, recoil: 0.3, runPen: 0.45, falloff: 0.85 },
-  magnum: { name: '左轮', price: 800, type: 'pistol', rate: 3.6, mag: 6, reserve: 24, reload: 2.2, body: 55, head: 159, eff: 22, acc: 0.86, recoil: 0.7, runPen: 0.3, falloff: 0.9 },
-  viper: { name: '毒蛇', price: 1600, type: 'smg', rate: 14, mag: 30, reserve: 60, reload: 2.2, body: 27, head: 67, eff: 14, acc: 0.8, recoil: 0.17, runPen: 0.55, falloff: 0.85 },
-  falcon: { name: '猎隼', price: 2900, type: 'rifle', rate: 9.5, mag: 25, reserve: 50, reload: 2.4, body: 40, head: 156, eff: 30, acc: 0.9, recoil: 0.27, runPen: 0.2, falloff: 1 },
-  longbow: { name: '长弓', price: 4700, type: 'sniper', rate: 0.8, mag: 5, reserve: 10, reload: 3.2, body: 150, head: 255, eff: 80, acc: 0.92, recoil: 1.5, runPen: 0.06, falloff: 1 },
+  pistol: { name: '短铳', price: 0, type: 'pistol', rate: 6.5, mag: 12, reserve: 24, reload: 1.6, body: 26, head: 78, eff: 15, acc: 0.8, recoil: 0.35, runPen: 0.45, falloff: 0.85 },
+  sentry: { name: '哨兵', price: 500, type: 'pistol', rate: 6.5, mag: 15, reserve: 30, reload: 1.6, body: 30, head: 105, eff: 17, acc: 0.85, recoil: 0.3, runPen: 0.45, falloff: 0.85 },
+  magnum: { name: '左轮', price: 800, type: 'pistol', rate: 3.6, mag: 6, reserve: 12, reload: 2.2, body: 55, head: 159, eff: 22, acc: 0.86, recoil: 0.7, runPen: 0.3, falloff: 0.9 },
+  viper: { name: '毒蛇', price: 1600, type: 'smg', rate: 14, mag: 30, reserve: 30, reload: 2.2, body: 27, head: 67, eff: 14, acc: 0.8, recoil: 0.17, runPen: 0.55, falloff: 0.85 },
+  falcon: { name: '猎隼', price: 2900, type: 'rifle', rate: 9.5, mag: 25, reserve: 25, reload: 2.4, body: 40, head: 156, eff: 30, acc: 0.9, recoil: 0.27, runPen: 0.2, falloff: 1 },
+  longbow: { name: '长弓', price: 4700, type: 'sniper', rate: 0.8, mag: 5, reserve: 5, reload: 3.2, body: 150, head: 255, eff: 80, acc: 0.92, recoil: 1.5, runPen: 0.06, falloff: 1 },
 };
 const ARMOR = { light: { v: 25, price: 400 }, heavy: { v: 50, price: 1000 } };
 
@@ -937,12 +937,12 @@ function genProbes() {
       const seen = tg.filter(t => D(q, t) < 34 && losGrid(q.x, q.y, t.x, t.y));
       tiles.push({ x: q.x, y: q.y, n: seen.length, seen });
     }
-    // 探身点：看得到 ≥3 个防守位；掩体点：3.5 格内、直线可达、几乎看不到防守位
+    // 探身点：看得到 ≥3 个防守位；掩体点：3.5 格内、直线可达、几乎看不到防守位（最多 2 个或探身点的 20%）
     const cand = [];
     for (const q of tiles) {
       if (q.n < 3) continue;
       let pre = null, bd = 9;
-      for (const r of tiles) { const d = D(q, r); if (r.n <= 1 && d >= 1 && d < Math.min(bd, 3.6) && clearLine(q.x, q.y, r.x, r.y)) { bd = d; pre = r; } }
+      for (const r of tiles) { const d = D(q, r); if (r.n <= Math.max(2, q.n * 0.2) && d >= 1 && d < Math.min(bd, 3.6) && clearLine(q.x, q.y, r.x, r.y)) { bd = d; pre = r; } }
       if (!pre) continue;
       cand.push({ x: q.x, y: q.y, n: q.n, pre: P(pre.x, pre.y), aim: q.seen.sort((a, b) => D(q, a) - D(q, b))[0], sc: Math.min(q.n, 12) - bd * 2 });
     }
@@ -1532,6 +1532,7 @@ function kill(t, src, head, wname) {
   if (t.reloadUntil) finishReload(t);
   if (t.mag + t.ammo > 0) G.drops.push({ id: G.dropSeq++, w: t.weapon, mag: t.mag, ammo: t.ammo, x: t.x, y: t.y, from: t.name, claim: -1 });
   if (src && src.pickedW && src.team !== t.team) G.v9.pickK++;
+  if (t.pick && !t.pick.quick) G.v9.pickDie++;
   if (src && src.team !== t.team) { // A 区 ↔ B 区之间的击杀（两点间对枪）
     const side = q => { const z = zoneName(q.x, q.y); return /A/.test(z) && !/B/.test(z) ? 1 : /B/.test(z) && !/A/.test(z) ? 2 : 0; };
     const a = side(src), b = side(t); if (a && b && a !== b) G.v9.xsite = (G.v9.xsite || 0) + 1;
@@ -1958,10 +1959,10 @@ function pickupTick(p, now) {
   if (p.pick) {
     const d = G.drops.find(q => q.id === p.pick.id);
     const inFight = p.lastEnemy && now - p.lastEnemy.t < 0.3;
-    if (!d || now > p.pick.until || p.planting || p.defusing || p.saving || (inFight && !p.dry)) { if (d && d.claim === p.id) d.claim = -1; p.pick = null; p.pickHold = 0; return; }
-    if (D(p, d) < 0.6 && !inFight) {
+    if (!d || now > p.pick.until || p.planting || p.defusing || p.saving || (inFight && !p.dry && !p.pick.quick)) { if (d && d.claim === p.id) d.claim = -1; p.pick = null; p.pickHold = 0; return; }
+    if (D(p, d) < 0.6 && (!inFight || p.pick.quick)) {
       p.pickHold += DT;
-      if (p.pickHold >= 0.4) {
+      if (p.pickHold >= (p.pick.quick ? 0.25 : 0.4)) {
         if (p.reloadUntil) finishReload(p);
         const old = { w: p.weapon, mag: p.mag, ammo: p.ammo };
         if (old.mag + old.ammo > 0) G.drops.push({ id: G.dropSeq++, w: old.w, mag: old.mag, ammo: old.ammo, x: p.x + 0.2, y: p.y + 0.2, from: p.name, claim: -1 });
@@ -1975,21 +1976,38 @@ function pickupTick(p, now) {
     } else p.pickHold = 0;
     return;
   }
+  // 对枪中要换弹：脚边有带子弹、不比自己差太多的枪，直接捡起来顶上（比换弹快）
+  if (p.reloadUntil - now > 0.7 && G.drops.length && G.phase === 'live' && !p.planting && !p.defusing && !p.saving) {
+    const w = WEAPONS[p.weapon], own = gunValue(p, p.weapon, w.mag, p.ammo);
+    let best = null, bd = 1.8;
+    for (const d of G.drops) {
+      if (d.mag <= 0 || d.from === p.name || (d.claim >= 0 && d.claim !== p.id && byId(d.claim).alive)) continue;
+      const dd = D(p, d);
+      if (dd < bd && gunValue(p, d.w, d.mag, d.ammo) >= own - 1.5) { bd = dd; best = d; }
+    }
+    if (best) {
+      best.claim = p.id; p.pick = { id: best.id, why: 'swap', until: now + 2, quick: true };
+      log(`${p.name} 对枪中打空弹匣，不换弹，直接捡脚边 ${best.from} 的${WEAPONS[best.w].name}`, 'eco', p.team);
+      return;
+    }
+  }
   if (now < p.pickT || !G.drops.length || G.phase !== 'live') return;
   p.pickT = now + 0.5;
   if (p.planting || p.defusing || p.saving || RULES.roundTime - G.t < 5 && G.spike.state !== 'planted') return;
   const dry = p.mag + p.ammo <= 0 || p.dry;
-  if (!dry && p.lastEnemy && now - p.lastEnemy.t < 1.5) return;
+  // 经济局拿手枪的人更积极去捡长枪：交火间隙更短、范围更大
+  const ecoP = WEAPONS[p.weapon].type === 'pistol';
+  if (!dry && p.lastEnemy && now - p.lastEnemy.t < (ecoP ? 0.8 : 1.5)) return;
   if (p.trade && now < p.trade.until) return;
   const own = dry ? -1 : gunValue(p, p.weapon, p.mag, p.ammo);
   const known = contactsFor(p, 3).filter(c => D(c, p) < 30);
   let best = null, bs = -9, why = '';
   for (const d of G.drops) {
-    if (d.claim >= 0 && d.claim !== p.id && byId(d.claim).alive) continue;
+    if (d.from === p.name || (d.claim >= 0 && d.claim !== p.id && byId(d.claim).alive)) continue;
     const v = gunValue(p, d.w, d.mag, d.ammo);
     if (v < 0 || v < own + (dry ? 0 : 0.9)) continue;
     const td = travelDist(p, d);
-    if (td > (dry ? 12 : 6)) continue;
+    if (td > (dry ? 12 : ecoP && WEAPONS[d.w].type !== 'pistol' ? 9 : 6)) continue;
     if (!dry && known.some(c => losGrid(d.x, d.y, c.x, c.y))) continue;
     const sc = v - td * 0.15;
     if (sc > bs) { bs = sc; best = d; why = dry ? 'dry' : (d.w === 'falcon' && p.weapon === 'longbow') || d.w === 'longbow' && GUN_TIER[p.weapon] >= 5 ? 'pref' : 'better'; }
@@ -2046,9 +2064,9 @@ function playerUpdate(p) {
     const nVis = visibleEnemyCount(p);
     const reloading = p.reloadUntil > 0 || p.dry;
     if (!p.planting && !p.defusing) {
-      const pd = p.dry && p.pick && G.drops.find(d => d.id === p.pick.id);
+      const pd = (p.dry || (p.pick && p.pick.quick)) && p.pick && G.drops.find(d => d.id === p.pick.id);
       if (pd) {
-        moveTo = pd; mode = 'run'; p.intent = `没子弹，去捡${WEAPONS[pd.w].name}`;
+        moveTo = pd; mode = 'run'; p.intent = p.dry ? `没子弹，去捡${WEAPONS[pd.w].name}` : `打空弹匣，捡${WEAPONS[pd.w].name}顶上`;
       } else if (reloading || (p.hp < 35 && nVis >= 2)) {
         moveTo = retreatPoint(p, tgt); mode = 'run';
         p.intent = p.dry ? '没子弹撤退' : reloading ? '换弹撤退' : '残血撤退';
@@ -2610,7 +2628,10 @@ function attackTick(br, team) {
       if (!ex.lurkA) {
         // 在拐角后跑动出声，不露头
         ex.lurkA = true; const st = O.entries.main.staging;
-        setTask(lk, goTask(P(st.x + rr(-1.5, 1.5), st.y + rr(0.5, 2)), O.entries.main.choke, `牵制 ${O.entries.main.name}（跑动出声）`, 'run', { lurk: true }));
+        // 出声位：集合点附近、能直线走到的空地（避免随机点落进墙角原地卡住）
+        let lp = P(st.x, st.y);
+        for (let i = 0; i < 8; i++) { const q = P(st.x + rr(-1.5, 1.5), st.y + rr(0.5, 2)); if (walkP(q.x, q.y) && clearLine(st.x, st.y, q.x, q.y)) { lp = q; break; } }
+        setTask(lk, goTask(lp, O.entries.main.choke, `牵制 ${O.entries.main.name}（跑动出声）`, 'run', { lurk: true }));
       } else if (!ex.lurkB && G.time > ex.goAt + 5) {
         ex.lurkB = true;
         const oz = other(br.site) === 'A' ? ['Asite', 'Aback', 'Alink'] : ['Bsite', 'Bback', 'Blink'];
@@ -3154,7 +3175,8 @@ function defenseTick(br, team) {
       const olane = site === 'A' ? ['Bmain', 'Blobby'] : ['Amain', 'Alobby'];
       // 道具也算威胁：敌方烟/闪落在这一侧算 1 人，燃烧算 0.5
       const hc = contactsIn(team, lane, 8), h = hc + utilThreat(team, site), ho = contactsIn(team, olane, 8) + utilThreat(team, other(site));
-      if (hc < 2 || h < 3 || ho > 1) continue;
+      const wary = Math.min(2, G.mem[team].fakeBit || 0); // 刚被假打骗过：要更明显的威胁才调人
+      if (hc < 2 || h < 3 + wary * 0.75 || ho > 1) continue;
       const mid = ps.filter(p => br.area[p.id] === 'mid' && !(p.task && p.task.fwdUntil));
       const onOther = ps.filter(p => br.area[p.id] === other(site));
       const donor = mid[0] || (onOther.length >= 2 ? onOther.find(p => p.role !== 'sent' && !(p.task && p.task.fwdUntil)) : null);
@@ -3165,7 +3187,7 @@ function defenseTick(br, team) {
       br.shiftInfo = { id: donor.id, from: br.area[donor.id], to: site, t: G.time, back: false };
       br.area[donor.id] = site; br.shifted = true; G.rinfo.shift++;
       setTask(donor, goTask(cand[0], cand[0].aim, `提前补位 ${site}`, 'run'));
-      log(`防守方读到 ${site} 方向威胁 ${h.toFixed(1)}（另一侧 ${ho.toFixed(1)}），${donor.name} 提前补位 ${site} 点`, 'call', team);
+      log(`防守方读到 ${site} 方向威胁 ${h.toFixed(1)}（另一侧 ${ho.toFixed(1)}${wary >= 0.5 ? '，刚被假打骗过，确认后才动' : ''}），${donor.name} 提前补位 ${site} 点`, 'call', team);
       break;
     }
   }
@@ -3614,9 +3636,9 @@ function newMatch(seed) {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
-    log: [], feed: [], history: [], rs: [], stuck: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0 }, pickK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0, dlSum: 0, dlN: 0 })), thinkT: 0, firstBlood: false, planted: false,
+    log: [], feed: [], history: [], rs: [], stuck: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0, dlSum: 0, dlN: 0 })), thinkT: 0, firstBlood: false, planted: false,
     lossStreak: [0, 0],
-    mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0 })),
+    mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0 })),
   };
   TEAMS.forEach((t, ti) => t.players.forEach((d, i) => G.players.push(makePlayer(d, ti, i))));
   startRound();
@@ -3853,6 +3875,9 @@ function endRound(win, reason) {
   dm.fwdLast = G.rinfo.fwdRes === 'death';
   if (G.rinfo.fwdRes === 'death') dm.fwdLoss += 1; else if (G.rinfo.fwdRes) dm.fwdLoss = Math.max(0, dm.fwdLoss - 0.6);
   dm.fwdLoss *= 0.85;
+  // 防守方被假打骗动补位而输：之后几回合补位更谨慎（记忆逐回合淡化）
+  dm.fakeBit *= 0.7;
+  if (br.plan === 'fake' && G.rinfo.shift > 0 && win === G.atk) dm.fakeBit += 1;
   if (executed) {
     dm.atkSite[site] += 1;
     if (win !== G.atk) am.siteLoss[site] += 1; else am.siteLoss[site] = Math.max(0, am.siteLoss[site] - 0.5);

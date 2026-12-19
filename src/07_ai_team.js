@@ -323,7 +323,10 @@ function attackTick(br, team) {
       if (!ex.lurkA) {
         // 在拐角后跑动出声，不露头
         ex.lurkA = true; const st = O.entries.main.staging;
-        setTask(lk, goTask(P(st.x + rr(-1.5, 1.5), st.y + rr(0.5, 2)), O.entries.main.choke, `牵制 ${O.entries.main.name}（跑动出声）`, 'run', { lurk: true }));
+        // 出声位：集合点附近、能直线走到的空地（避免随机点落进墙角原地卡住）
+        let lp = P(st.x, st.y);
+        for (let i = 0; i < 8; i++) { const q = P(st.x + rr(-1.5, 1.5), st.y + rr(0.5, 2)); if (walkP(q.x, q.y) && clearLine(st.x, st.y, q.x, q.y)) { lp = q; break; } }
+        setTask(lk, goTask(lp, O.entries.main.choke, `牵制 ${O.entries.main.name}（跑动出声）`, 'run', { lurk: true }));
       } else if (!ex.lurkB && G.time > ex.goAt + 5) {
         ex.lurkB = true;
         const oz = other(br.site) === 'A' ? ['Asite', 'Aback', 'Alink'] : ['Bsite', 'Bback', 'Blink'];
@@ -867,7 +870,8 @@ function defenseTick(br, team) {
       const olane = site === 'A' ? ['Bmain', 'Blobby'] : ['Amain', 'Alobby'];
       // 道具也算威胁：敌方烟/闪落在这一侧算 1 人，燃烧算 0.5
       const hc = contactsIn(team, lane, 8), h = hc + utilThreat(team, site), ho = contactsIn(team, olane, 8) + utilThreat(team, other(site));
-      if (hc < 2 || h < 3 || ho > 1) continue;
+      const wary = Math.min(2, G.mem[team].fakeBit || 0); // 刚被假打骗过：要更明显的威胁才调人
+      if (hc < 2 || h < 3 + wary * 0.75 || ho > 1) continue;
       const mid = ps.filter(p => br.area[p.id] === 'mid' && !(p.task && p.task.fwdUntil));
       const onOther = ps.filter(p => br.area[p.id] === other(site));
       const donor = mid[0] || (onOther.length >= 2 ? onOther.find(p => p.role !== 'sent' && !(p.task && p.task.fwdUntil)) : null);
@@ -878,7 +882,7 @@ function defenseTick(br, team) {
       br.shiftInfo = { id: donor.id, from: br.area[donor.id], to: site, t: G.time, back: false };
       br.area[donor.id] = site; br.shifted = true; G.rinfo.shift++;
       setTask(donor, goTask(cand[0], cand[0].aim, `提前补位 ${site}`, 'run'));
-      log(`防守方读到 ${site} 方向威胁 ${h.toFixed(1)}（另一侧 ${ho.toFixed(1)}），${donor.name} 提前补位 ${site} 点`, 'call', team);
+      log(`防守方读到 ${site} 方向威胁 ${h.toFixed(1)}（另一侧 ${ho.toFixed(1)}${wary >= 0.5 ? '，刚被假打骗过，确认后才动' : ''}），${donor.name} 提前补位 ${site} 点`, 'call', team);
       break;
     }
   }

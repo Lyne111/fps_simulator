@@ -222,10 +222,10 @@ function pickupTick(p, now) {
   if (p.pick) {
     const d = G.drops.find(q => q.id === p.pick.id);
     const inFight = p.lastEnemy && now - p.lastEnemy.t < 0.3;
-    if (!d || now > p.pick.until || p.planting || p.defusing || p.saving || (inFight && !p.dry)) { if (d && d.claim === p.id) d.claim = -1; p.pick = null; p.pickHold = 0; return; }
-    if (D(p, d) < 0.6 && !inFight) {
+    if (!d || now > p.pick.until || p.planting || p.defusing || p.saving || (inFight && !p.dry && !p.pick.quick)) { if (d && d.claim === p.id) d.claim = -1; p.pick = null; p.pickHold = 0; return; }
+    if (D(p, d) < 0.6 && (!inFight || p.pick.quick)) {
       p.pickHold += DT;
-      if (p.pickHold >= 0.4) {
+      if (p.pickHold >= (p.pick.quick ? 0.25 : 0.4)) {
         if (p.reloadUntil) finishReload(p);
         const old = { w: p.weapon, mag: p.mag, ammo: p.ammo };
         if (old.mag + old.ammo > 0) G.drops.push({ id: G.dropSeq++, w: old.w, mag: old.mag, ammo: old.ammo, x: p.x + 0.2, y: p.y + 0.2, from: p.name, claim: -1 });
@@ -239,21 +239,38 @@ function pickupTick(p, now) {
     } else p.pickHold = 0;
     return;
   }
+  // 对枪中要换弹：脚边有带子弹、不比自己差太多的枪，直接捡起来顶上（比换弹快）
+  if (p.reloadUntil - now > 0.7 && G.drops.length && G.phase === 'live' && !p.planting && !p.defusing && !p.saving) {
+    const w = WEAPONS[p.weapon], own = gunValue(p, p.weapon, w.mag, p.ammo);
+    let best = null, bd = 1.8;
+    for (const d of G.drops) {
+      if (d.mag <= 0 || d.from === p.name || (d.claim >= 0 && d.claim !== p.id && byId(d.claim).alive)) continue;
+      const dd = D(p, d);
+      if (dd < bd && gunValue(p, d.w, d.mag, d.ammo) >= own - 1.5) { bd = dd; best = d; }
+    }
+    if (best) {
+      best.claim = p.id; p.pick = { id: best.id, why: 'swap', until: now + 2, quick: true };
+      log(`${p.name} 对枪中打空弹匣，不换弹，直接捡脚边 ${best.from} 的${WEAPONS[best.w].name}`, 'eco', p.team);
+      return;
+    }
+  }
   if (now < p.pickT || !G.drops.length || G.phase !== 'live') return;
   p.pickT = now + 0.5;
   if (p.planting || p.defusing || p.saving || RULES.roundTime - G.t < 5 && G.spike.state !== 'planted') return;
   const dry = p.mag + p.ammo <= 0 || p.dry;
-  if (!dry && p.lastEnemy && now - p.lastEnemy.t < 1.5) return;
+  // 经济局拿手枪的人更积极去捡长枪：交火间隙更短、范围更大
+  const ecoP = WEAPONS[p.weapon].type === 'pistol';
+  if (!dry && p.lastEnemy && now - p.lastEnemy.t < (ecoP ? 0.8 : 1.5)) return;
   if (p.trade && now < p.trade.until) return;
   const own = dry ? -1 : gunValue(p, p.weapon, p.mag, p.ammo);
   const known = contactsFor(p, 3).filter(c => D(c, p) < 30);
   let best = null, bs = -9, why = '';
   for (const d of G.drops) {
-    if (d.claim >= 0 && d.claim !== p.id && byId(d.claim).alive) continue;
+    if (d.from === p.name || (d.claim >= 0 && d.claim !== p.id && byId(d.claim).alive)) continue;
     const v = gunValue(p, d.w, d.mag, d.ammo);
     if (v < 0 || v < own + (dry ? 0 : 0.9)) continue;
     const td = travelDist(p, d);
-    if (td > (dry ? 12 : 6)) continue;
+    if (td > (dry ? 12 : ecoP && WEAPONS[d.w].type !== 'pistol' ? 9 : 6)) continue;
     if (!dry && known.some(c => losGrid(d.x, d.y, c.x, c.y))) continue;
     const sc = v - td * 0.15;
     if (sc > bs) { bs = sc; best = d; why = dry ? 'dry' : (d.w === 'falcon' && p.weapon === 'longbow') || d.w === 'longbow' && GUN_TIER[p.weapon] >= 5 ? 'pref' : 'better'; }
@@ -310,9 +327,9 @@ function playerUpdate(p) {
     const nVis = visibleEnemyCount(p);
     const reloading = p.reloadUntil > 0 || p.dry;
     if (!p.planting && !p.defusing) {
-      const pd = p.dry && p.pick && G.drops.find(d => d.id === p.pick.id);
+      const pd = (p.dry || (p.pick && p.pick.quick)) && p.pick && G.drops.find(d => d.id === p.pick.id);
       if (pd) {
-        moveTo = pd; mode = 'run'; p.intent = `没子弹，去捡${WEAPONS[pd.w].name}`;
+        moveTo = pd; mode = 'run'; p.intent = p.dry ? `没子弹，去捡${WEAPONS[pd.w].name}` : `打空弹匣，捡${WEAPONS[pd.w].name}顶上`;
       } else if (reloading || (p.hp < 35 && nVis >= 2)) {
         moveTo = retreatPoint(p, tgt); mode = 'run';
         p.intent = p.dry ? '没子弹撤退' : reloading ? '换弹撤退' : '残血撤退';

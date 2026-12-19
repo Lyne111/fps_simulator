@@ -4,12 +4,12 @@
 const PREF_NAMES = { sniper: '坚持狙', rifle: '残局爱步枪', flex: '看情况' };
 const prefName = d => d.pref === 'rifle' && d.role !== 'awp' ? '只用步枪' : PREF_NAMES[d.pref || 'flex'];
 const WEAPONS = {
-  pistol: { name: '短铳', price: 0, type: 'pistol', rate: 6.5, mag: 12, reserve: 36, reload: 1.6, body: 26, head: 78, eff: 15, acc: 0.8, recoil: 0.35, runPen: 0.45, falloff: 0.85 },
-  sentry: { name: '哨兵', price: 500, type: 'pistol', rate: 6.5, mag: 15, reserve: 45, reload: 1.6, body: 30, head: 105, eff: 17, acc: 0.85, recoil: 0.3, runPen: 0.45, falloff: 0.85 },
-  magnum: { name: '左轮', price: 800, type: 'pistol', rate: 3.6, mag: 6, reserve: 24, reload: 2.2, body: 55, head: 159, eff: 22, acc: 0.86, recoil: 0.7, runPen: 0.3, falloff: 0.9 },
-  viper: { name: '毒蛇', price: 1600, type: 'smg', rate: 14, mag: 30, reserve: 60, reload: 2.2, body: 27, head: 67, eff: 14, acc: 0.8, recoil: 0.17, runPen: 0.55, falloff: 0.85 },
-  falcon: { name: '猎隼', price: 2900, type: 'rifle', rate: 9.5, mag: 25, reserve: 50, reload: 2.4, body: 40, head: 156, eff: 30, acc: 0.9, recoil: 0.27, runPen: 0.2, falloff: 1 },
-  longbow: { name: '长弓', price: 4700, type: 'sniper', rate: 0.8, mag: 5, reserve: 10, reload: 3.2, body: 150, head: 255, eff: 80, acc: 0.92, recoil: 1.5, runPen: 0.06, falloff: 1 },
+  pistol: { name: '短铳', price: 0, type: 'pistol', rate: 6.5, mag: 12, reserve: 24, reload: 1.6, body: 26, head: 78, eff: 15, acc: 0.8, recoil: 0.35, runPen: 0.45, falloff: 0.85 },
+  sentry: { name: '哨兵', price: 500, type: 'pistol', rate: 6.5, mag: 15, reserve: 30, reload: 1.6, body: 30, head: 105, eff: 17, acc: 0.85, recoil: 0.3, runPen: 0.45, falloff: 0.85 },
+  magnum: { name: '左轮', price: 800, type: 'pistol', rate: 3.6, mag: 6, reserve: 12, reload: 2.2, body: 55, head: 159, eff: 22, acc: 0.86, recoil: 0.7, runPen: 0.3, falloff: 0.9 },
+  viper: { name: '毒蛇', price: 1600, type: 'smg', rate: 14, mag: 30, reserve: 30, reload: 2.2, body: 27, head: 67, eff: 14, acc: 0.8, recoil: 0.17, runPen: 0.55, falloff: 0.85 },
+  falcon: { name: '猎隼', price: 2900, type: 'rifle', rate: 9.5, mag: 25, reserve: 25, reload: 2.4, body: 40, head: 156, eff: 30, acc: 0.9, recoil: 0.27, runPen: 0.2, falloff: 1 },
+  longbow: { name: '长弓', price: 4700, type: 'sniper', rate: 0.8, mag: 5, reserve: 5, reload: 3.2, body: 150, head: 255, eff: 80, acc: 0.92, recoil: 1.5, runPen: 0.06, falloff: 1 },
 };
 const ARMOR = { light: { v: 25, price: 400 }, heavy: { v: 50, price: 1000 } };
 

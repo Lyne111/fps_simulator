@@ -312,6 +312,7 @@ function kill(t, src, head, wname) {
   if (t.reloadUntil) finishReload(t);
   if (t.mag + t.ammo > 0) G.drops.push({ id: G.dropSeq++, w: t.weapon, mag: t.mag, ammo: t.ammo, x: t.x, y: t.y, from: t.name, claim: -1 });
   if (src && src.pickedW && src.team !== t.team) G.v9.pickK++;
+  if (t.pick && !t.pick.quick) G.v9.pickDie++;
   if (src && src.team !== t.team) { // A 区 ↔ B 区之间的击杀（两点间对枪）
     const side = q => { const z = zoneName(q.x, q.y); return /A/.test(z) && !/B/.test(z) ? 1 : /B/.test(z) && !/A/.test(z) ? 2 : 0; };
     const a = side(src), b = side(t); if (a && b && a !== b) G.v9.xsite = (G.v9.xsite || 0) + 1;
