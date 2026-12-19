@@ -1,0 +1,474 @@
+// ======================= 个人 AI =======================
+// task: { kind:'go'|'plant'|'defuse'|'pickup', pos, aim, mode:'run'|'walk'|'auto', label, entry }
+// 非交火的站位任务：到了要站着等的点，挪到附近的掩体边（看住任务的瞄准方向，以及 watch 里的其他入口）
+function setTask(p, t) {
+  if (p.saving && !(t && t.save)) return; // 决定保枪的人不再接别的任务
+  if (t && t.kind === 'go' && t.pos && !t.noCover && !p.saving) {
+    const watch = [t.aim, ...(t.watch || [])].filter(Boolean);
+    const q = coverSpot(t.pos, watch, p.team);
+    if (q !== t.pos) { t.pos = q; t.covered = true; }
+  }
+  p.task = t; p.jig = null;
+}
+function goTask(pos, aim, label, mode = 'auto', extra = {}) { return { kind: 'go', pos: P(pos.x, pos.y), aim: aim ? P(aim.x, aim.y) : null, label, mode, ...extra }; }
+
+function ensurePath(p, pos) {
+  if (!p.pathGoal || D(p.pathGoal, pos) > 0.6 || G.time - p.pathT > 5 || !p.path) {
+    const expW = p.team !== G.atk && G.spike.state !== 'planted' ? 2.5 : 0;
+    NAV_TEAM = smokeOK(p) ? -1 : p.team;
+    p.path = findPath(p, pos, expW);
+    // 绕开烟要绕远路（跨半张图）就不绕：走原路，到烟边等烟散或等队友突烟
+    if (NAV_TEAM >= 0 && p.path && G.smokes.some(sm => sm.on && sm.team !== p.team)) {
+      NAV_TEAM = -1;
+      const direct = findPath(p, pos, expW);
+      if (direct && direct.some(q => enemySmokeAt(q.x, q.y, p.team)) && pathLenP(p.path) > pathLenP(direct) + 10) p.path = direct;
+      NAV_TEAM = p.team;
+    }
+    // 钻烟：胆大心细的人偶尔直接静步穿过挡路的敌方烟
+    if (NAV_TEAM >= 0 && p.path && p.st.aggr >= 70 && p.st.sense >= 65 && G.smokes.some(sm => sm.on && sm.team !== p.team && D(sm, p) < 14) && rng() < 0.15) {
+      NAV_TEAM = -1;
+      const direct = findPath(p, pos, expW);
+      if (direct && direct.some(q => enemySmokeAt(q.x, q.y, p.team)) && pathLenP(direct) + 3 < pathLenP(p.path)) {
+        p.path = direct; p.diveUntil = G.time + 6; p.stats.dive = (p.stats.dive || 0) + 1;
+        log(`${p.name} 胆大心细，静步钻烟`, 'call', p.team);
+      }
+    }
+    NAV_TEAM = -1;
+    p.pathGoal = P(pos.x, pos.y);
+    p.pathT = G.time;
+  }
+}
+function pathLenP(path) { let l = 0; for (let i = 1; i < path.length; i++) l += D(path[i - 1], path[i]); return l; }
+// 前面这一步要不要踩进敌方燃烧区：不急就在边上等它烧完
+function mollyUrgent(p) {
+  if (G.spike.state === 'planted') return p.team !== G.atk && RULES.spikeTime - (G.time - G.spike.plantT) < RULES.defuseTime + 3;
+  return p.team === G.atk && RULES.roundTime - G.t < 18;
+}
+function stepMove(p, pos, speed) {
+  if (!walkP(pos.x, pos.y)) { const [wx, wy] = nearestWalk(pos.x, pos.y); pos = P(wx + 0.5, wy + 0.5); }
+  ensurePath(p, pos);
+  if (!p.path || !p.path.length) return false;
+  if (!inEnemyMolly(p) && !mollyUrgent(p)) {
+    const n = p.path[0], dn = Math.max(0.01, D(p, n));
+    const ahead = P(p.x + (n.x - p.x) * Math.min(1, 0.7 / dn), p.y + (n.y - p.y) * Math.min(1, 0.7 / dn));
+    if (inEnemyMolly({ x: ahead.x, y: ahead.y, team: p.team })) { p.waitSmokeT = G.time; p.intent = '等燃烧烧完'; return true; }
+  }
+  // 尊重烟：路线要进敌方烟、又没理由穿烟 → 在烟边停下等
+  if (!smokeOK(p) && !enemySmokeAt(p.x, p.y, p.team)) {
+    const n = p.path[0];
+    const ahead = P(p.x + (n.x - p.x) * Math.min(1, 0.8 / Math.max(0.01, D(p, n))), p.y + (n.y - p.y) * Math.min(1, 0.8 / Math.max(0.01, D(p, n))));
+    if (enemySmokeAt(ahead.x, ahead.y, p.team)) { p.waitSmokeT = G.time; p.intent = '等烟散'; return true; }
+  }
+  let rem = speed * DT;
+  while (rem > 0 && p.path.length) {
+    const n = p.path[0], d = D(p, n);
+    if (d <= rem) { p.x = n.x; p.y = n.y; rem -= d; p.path.shift(); }
+    else { p.x += ((n.x - p.x) / d) * rem; p.y += ((n.y - p.y) / d) * rem; rem = 0; }
+  }
+  return true;
+}
+function pushOutWalls(p) {
+  const r = 0.28;
+  const cx = Math.floor(p.x), cy = Math.floor(p.y);
+  for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) {
+    if (walk(x, y)) continue;
+    const nx = clamp(p.x, x, x + 1), ny = clamp(p.y, y, y + 1);
+    const dx = p.x - nx, dy = p.y - ny, d = Math.hypot(dx, dy);
+    if (d < r) {
+      if (d > 1e-6) { p.x = nx + (dx / d) * r; p.y = ny + (dy / d) * r; }
+      else { const [wx, wy] = nearestWalk(p.x, p.y); p.x = wx + 0.5; p.y = wy + 0.5; }
+    }
+  }
+}
+
+function pickTarget(p) {
+  let best = null, bs = -1e9;
+  for (const id in p.spot) {
+    const sp = p.spot[id];
+    if (!sp.vis) continue;
+    const e = byId(+id);
+    if (!e.alive) continue;
+    const s = -D(p, e) + (+id === p.tgtId ? 6 : 0) + (e.tgtId === p.id ? 3 : 0) - Math.max(0, sp.ready - G.time) * 8;
+    if (s > bs) { bs = s; best = e; }
+  }
+  p.tgtId = best ? best.id : -1;
+  return best;
+}
+function retreatPoint(p, tgt) {
+  for (let i = p.trail.length - 1; i >= 0; i--) {
+    const q = p.trail[i];
+    if (D(q, p) > 0.8 && !losGrid(q.x, q.y, tgt.x, tgt.y)) return q;
+  }
+  const a = ang(tgt, p);
+  const q = P(p.x + Math.cos(a) * 3, p.y + Math.sin(a) * 3);
+  return walkP(q.x, q.y) ? q : null;
+}
+function moveSpeed(p, mode) {
+  let s = mode === 'walk' ? RULES.walkSpeed : RULES.runSpeed;
+  if (G.time < p.dashUntil) s *= UTIL.dash.mult;
+  if (G.time < p.slowUntil) s *= 0.45;
+  if (p.weapon === 'longbow') s *= 0.92;
+  if (G.time < p.throwUntil) s *= 0.5;
+  return s;
+}
+// 跑还是静步：靠近已知敌人、敌人可能在的区域、或任务要求安静时静步；纪律差的人偶尔忍不住跑起来
+function moveMode(p, t) {
+  let quiet;
+  if (t.mode === 'walk') quiet = true;
+  else if (t.mode === 'run') quiet = false;
+  else {
+    quiet = nearestContactDist(p, 8) < 17 || (t.quiet && D(p, t.pos) < (t.quietR || 14));
+    if (!quiet && G.heat) {
+      const z = zoneOf[(p.y | 0) * MW + (p.x | 0)];
+      if (z >= 0 && G.heat[p.team][z] >= 0.8) quiet = true;
+    }
+  }
+  if (quiet) {
+    if (G.time < p.impatientUntil) return 'run';
+    if (rng() < (1 - p.st.disc / 100) * 0.12 * DT) { p.impatientUntil = G.time + rr(0.8, 1.8); return 'run'; }
+  }
+  return quiet ? 'walk' : 'run';
+}
+function nearestContactDist(p, maxAge) {
+  let m = 99;
+  for (const c of contactsFor(p, maxAge)) m = Math.min(m, D(p, c));
+  return m;
+}
+function canSeeAnyEnemy(p) { for (const id in p.spot) if (p.spot[id].vis && byId(+id).alive) return true; return false; }
+function visibleEnemyCount(p) { let n = 0; for (const id in p.spot) if (p.spot[id].vis && byId(+id).alive) n++; return n; }
+
+// 没有交火目标时的视线方向：最近情报 > 未检查的常见点位 > 任务朝向 > 移动方向
+function idleAim(p, moveDir, arrived) {
+  if (p.jig && p.jig.aim && (!p.jig.out || D(p, p.jig.to) < 3)) return ang(p, p.jig.aim);
+  const now = G.time;
+  if (p.lastEnemy && now - p.lastEnemy.t < 2.2) return ang(p, p.lastEnemy);
+  if (now - p.lastHitT < 1.3 && p.lastHitBy >= 0) return ang(p, byId(p.lastHitBy));
+  let best = null, bd = 99;
+  for (const c of contactsFor(p, 4)) {
+    const d = D(p, c);
+    if (d < 24 && d < bd && losGrid(p.x, p.y, c.x, c.y)) { bd = d; best = c; }
+  }
+  if (best) return ang(p, best);
+  // 移动中：已知敌人位置（队友报点/侦察）在前方 → 提前预瞄
+  if (moveDir !== null) {
+    let kb = null, kd = 22;
+    for (const c of contactsFor(p, 4)) {
+      const d = D(p, c);
+      if (d < kd && Math.abs(adiff(moveDir, ang(p, c))) < 1.3) { kd = d; kb = c; }
+    }
+    if (kb) return ang(p, kb);
+  }
+  // 轮看：定时在两个入口间切换准星（看错方向时被拉就不是架枪状态）
+  if (arrived && p.task && p.task.watch) return ang(p, p.task.watch[Math.floor(G.time / p.task.per) % 2]);
+  // 架烟：架点方向上有敌方的烟 → 准星放在烟靠自己这边的边缘（出烟就是脸）
+  if (arrived && p.task && p.task.aim) {
+    const ta = ang(p, p.task.aim);
+    for (const sm of G.smokes) {
+      if (!sm.on || sm.team === p.team || D(p, sm) > 18 || D(p, sm) < sm.r + 1) continue;
+      if (Math.abs(adiff(ang(p, sm), ta)) > 1 || !losGrid(p.x, p.y, sm.x, sm.y)) continue;
+      const a = ang(sm, p);
+      return ang(p, P(sm.x + Math.cos(a) * sm.r, sm.y + Math.sin(a) * sm.r));
+    }
+  }
+  // 架枪：保持对准自己的角度
+  if (arrived && p.task && p.task.aim) return ang(p, p.task.aim);
+  const pts = G.clearPts[p.team];
+  if (pts && pts.length && moveDir !== null) {
+    const ck = G.intel[p.team].checked;
+    let bp = null, bsc = -99;
+    for (let i = 0; i < pts.length; i++) {
+      const q = pts[i];
+      const d = D(p, q);
+      if (d > 17 || d < 1.5) continue;
+      const last = ck.get(i) || -99;
+      if (now - last < 8) continue;
+      if (!losGrid(p.x, p.y, q.x, q.y)) continue;
+      const a = ang(p, q);
+      if (moveDir !== null && Math.abs(adiff(moveDir, a)) > 1.7) continue;
+      if (Math.abs(adiff(p.aim, a)) < 0.45) { ck.set(i, now); continue; }
+      const sc = -d * 0.1 - Math.abs(adiff(p.aim, a)) * 0.6 + p.st.sense / 100;
+      if (sc > bsc) { bsc = sc; bp = q; }
+    }
+    if (bp) return ang(p, bp);
+  }
+  if (p.task && p.task.aim && (arrived || D(p, p.task.pos) < 5)) return ang(p, p.task.aim);
+  if (moveDir !== null) return moveDir;
+  if (p.task && p.task.aim) return ang(p, p.task.aim);
+  return p.aim;
+}
+
+function playerUpdate(p) {
+  if (!p.alive) return;
+  const now = G.time;
+  const w = WEAPONS[p.weapon];
+  const ox = p.x, oy = p.y;
+  if (now - p.trailT > 0.25) { p.trail.push(P(p.x, p.y)); if (p.trail.length > 16) p.trail.shift(); p.trailT = now; }
+  if (p.reloadUntil && now >= p.reloadUntil) { p.mag = w.mag; p.reloadUntil = 0; }
+  const blind = now < p.blindUntil;
+  if (p.flashRec && now >= p.flashRec.until) {
+    if (p.alive) { G.fl.surv++; if (p.flashRec.held) G.fl.holdSurv++; }
+    p.flashRec = null; p.postBlindUntil = now + 0.8;
+  }
+  { const inS = !!smokeAt(p.x, p.y);
+    if (p.wasInSmoke && !inS) {
+      // 有配合的出烟（冲刺中 / 1 秒内队友刚出烟）不算"刚出烟"的劣势
+      const lx = G.lastExit || (G.lastExit = [-9, -9]);
+      if (!(now < p.dashUntil + 0.2) && now - lx[p.team] > 1) p.smokeExitT = now;
+      lx[p.team] = now;
+    }
+    p.wasInSmoke = inS; }
+  const tgt = blind ? null : pickTarget(p);
+  if (blind) p.tgtId = -1;
+  let wantAim = null, moveTo = null, mode = 'run', moveDir = null;
+
+  // 炸弹拾取
+  if (G.spike.state === 'dropped' && p.team === G.atk && D(p, G.spike) < 0.9) {
+    G.spike.state = 'carried'; G.spike.carrier = p.id;
+    log(`${p.name} 捡起了炸弹`, 'spike', p.team);
+  }
+
+  if (tgt) {
+    p.lastEnemy = { x: tgt.x, y: tgt.y, t: now, id: tgt.id };
+    p.trade = null; p.chase = null;
+    wantAim = ang(p, tgt);
+    // 下包中看到人：对方没发现我且不近，或者快下完、有队友掩护 → 继续下
+    if (p.planting) {
+      const spotted = tgt.spot[p.id] && tgt.spot[p.id].vis;
+      const cover = alive(p.team).some(q => q !== p && D(q, p) < 8 && q.spot[tgt.id] && q.spot[tgt.id].vis);
+      const keep = (!spotted && D(p, tgt) > 7) || (p.plantProg > 2.6 && (cover || D(p, tgt) > 10)) || (p.plantProg > 3.4);
+      if (!keep) { p.planting = false; p.plantProg = 0; G.rinfo.plantCancel = (G.rinfo.plantCancel || 0) + 1; }
+    }
+    if (p.defusing && !defuseCommit(p)) stopDefuse(p);
+    const nVis = visibleEnemyCount(p);
+    const reloading = p.reloadUntil > 0;
+    if (!p.planting && !p.defusing) {
+      if (reloading || (p.hp < 35 && nVis >= 2)) {
+        moveTo = retreatPoint(p, tgt); mode = 'run';
+        p.intent = reloading ? '换弹撤退' : '残血撤退';
+      } else if (p.jig && D(p, tgt) > 5) {
+        // 小拉看到人：报点然后收回，不硬对枪
+        if (!p.jig.seen) { p.jig.seen = true; if (!p.jig.info) { p.jig.info = true; G.rinfo.jigInfo++; } p.jig.peekUntil = 0; log(`${p.name} 小拉看到 ${tgt.name}（${zoneName(tgt.x, tgt.y)}）`, 'call', p.team); }
+        p.jig.out = false; moveTo = p.jig.pre || p.jig.back; mode = 'run';
+        if (p.jig.pre && D(p, p.jig.pre) < 0.3) p.jig.home = true;
+        p.intent = '小拉看到人，收回';
+      } else if (now < p.dashUntil && p.task && p.task.entry) {
+        moveTo = p.task.pos; mode = 'run';
+        p.intent = '疾冲进点';
+      } else p.intent = `交火 ${tgt.name}`;
+    }
+    const sp = p.spot[tgt.id];
+    if (!reloading && now >= sp.ready && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
+      Math.abs(adiff(p.aim, wantAim)) < 0.16 && !(moveTo && w.type === 'sniper')) {
+      const d = D(p, tgt);
+      const burstPause = (w.type === 'rifle' && d > 16 && p.spray >= 3 && now - p.lastShotT < 0.32) ||
+        (w.type === 'smg' && d > 12 && p.spray >= 5 && now - p.lastShotT < 0.3);
+      if (!burstPause) fire(p, tgt);
+    }
+  } else {
+    // ---- 非交火 ----
+    const molly = inEnemyMolly(p);
+    if (p.defusing && molly && !defuseCommit(p)) stopDefuse(p);
+    if (!p.planting && !p.defusing) {
+      if (molly) {
+        const a = ang(molly, p);
+        let q = P(molly.x + Math.cos(a) * (molly.r + 1.2), molly.y + Math.sin(a) * (molly.r + 1.2));
+        if (!walkP(q.x, q.y)) q = p.trail.length ? p.trail[0] : q;
+        moveTo = q; mode = 'run'; p.intent = '躲避燃烧';
+      } else if (blind) {
+        p.intent = '被闪，往掩体挪';
+        const c = p.blindCover;
+        if (c && D(c, p) > 0.3) {
+          // 被白得越厉害，方向越偏
+          const white = clamp((p.blindUntil - now) / Math.max(0.3, p.blindDur || 1), 0, 1);
+          if (now > (p.blindJitT || 0)) { p.blindJit = rr(-1, 1) * white * 1.22; p.blindJitT = now + 0.4; }
+          const a = ang(p, c) + p.blindJit, st = Math.min(1, D(p, c));
+          const q = P(p.x + Math.cos(a) * st, p.y + Math.sin(a) * st);
+          moveTo = walkP(q.x, q.y) && clearLine(p.x, p.y, q.x, q.y) ? q : c; mode = 'run';
+        }
+        // 准星对着闪光来的方向，复明时就是架枪状态
+        if (p.blindFrom) wantAim = ang(p, p.blindFrom);
+      } else if (p.bf && now < p.bf.until) {
+        // 听声打烟：对着烟里脚步的位置扫一小串
+        wantAim = ang(p, p.bf.c); p.intent = '对烟里的脚步开枪';
+        if (now >= (p.nextShot || 0) && p.mag > 0 && !p.reloadUntil) fireBlind(p, p.bf.c);
+      } else {
+        // 听到烟里有跑步声：架着的人可能直接打提前枪
+        if (p.speed < 0.5 && p.mag > 3 && !p.reloadUntil) {
+          const c = contactsFor(p, 0.7).find(c => c.src === 'heard' && c.run && c.t !== p.bfT && D(p, c) < 14 && losGrid(p.x, p.y, c.x, c.y) && smokeBlocks(p.x, p.y, c.x, c.y));
+          if (c) {
+            p.bfT = c.t;
+            if (rng() < 0.15 + p.st.aggr / 100 * 0.45) { p.bf = { c: P(c.x, c.y), id: c.id, until: now + rr(0.5, 0.9) }; p.stats.bf = (p.stats.bf || 0) + 1; log(`${p.name} 听到烟里有脚步，直接对着烟开枪`, 'call', p.team); }
+          }
+        }
+        // 空闲时换弹
+        if (!p.reloadUntil && p.mag < w.mag * 0.45 && (!p.lastEnemy || now - p.lastEnemy.t > 1.2)) p.reloadUntil = now + w.reload;
+        // 投掷道具
+        for (let i = 0; i < p.utilReq.length; i++) {
+          const u = p.utilReq[i];
+          if (now < u.time) continue;
+          if (now > u.time + 8 || !p.util[u.type]) { p.utilReq.splice(i--, 1); continue; }
+          if (u.type === 'dash' || D(p, u.at) < 34) {
+            if (u.type !== 'dash') { p.aim = ang(p, u.at); }
+            if (throwUtil(p, u.type, u.at || p)) {
+              if (u.type !== 'dash' && u.type !== 'wire') log(`${p.name} 投掷${UTIL[u.type].name} → ${zoneName(u.at.x, u.at.y)}`, 'util', p.team);
+            }
+            p.utilReq.splice(i--, 1);
+            break;
+          }
+        }
+        // 补枪 / 追击
+        const tr = p.trade && now < p.trade.until && byId(p.trade.id).alive && !p.saving ? p.trade : null;
+        let holdStill = false;
+        if (tr && tr.act === 'swing') {
+          moveTo = tr; mode = 'run';
+          wantAim = ang(p, tr);
+          p.intent = `补枪 → ${byId(tr.id).name}`;
+        } else if (tr && tr.act === 'fall' && tr.back) {
+          moveTo = tr.back; mode = 'run'; wantAim = ang(p, tr); p.intent = '后撤避开交叉火力';
+          if (D(p, tr.back) < 0.5) tr.act = 'hold';
+        } else if (p.chase && now < p.chase.until && !p.saving) {
+          moveTo = p.chase; mode = 'walk'; wantAim = ang(p, p.chase); p.intent = '追击';
+          if (D(p, p.chase) < 1) p.chase = null;
+        } else {
+          if (tr && tr.act !== 'swing') {
+            // 架住击杀者的出口：能看到就原地站定（成为架枪方），否则边走边瞄
+            wantAim = ang(p, tr);
+            holdStill = losGrid(p.x, p.y, tr.x, tr.y);
+            p.intent = `架住 ${byId(tr.id).name} 的出口`;
+          } else p.trade = null;
+          if (p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && p.st.aggr > 62 && p.hp > 60 && (p.team === G.atk || G.spike.state === 'planted') &&
+            alive(p.team).length >= alive(1 - p.team).length && rng() < 0.03 + p.st.aggr / 2500) {
+            p.chase = { x: p.lastEnemy.x, y: p.lastEnemy.y, until: now + 2.5 };
+          }
+          const t = p.task;
+          if (p.jig) {
+            // 前探小拉：静步摸到咽喉边，探出看一眼（或骗一枪），再跑回控图位
+            const J = p.jig;
+            if (J.out && !J.atPre) {
+              moveTo = J.pre; mode = 'walk'; p.intent = '静步摸到拐角';
+              if (D(p, J.pre) < 0.3) { J.atPre = true; J.waitUntil = now + rr(0.3, 0.8); }
+            } else if (J.out && now < J.waitUntil) { moveTo = null; p.intent = '准备小拉'; }
+            else if (J.out) {
+              moveTo = J.to; mode = 'run'; p.intent = '小拉'; p.jiggle = { until: now + 0.5 };
+              if (D(p, J.to) < 0.3) { J.out = false; J.peekUntil = now + rr(0.05, 0.15); }
+            } else if (J.peekUntil && now < J.peekUntil) { moveTo = null; p.intent = '小拉看点'; p.jiggle = { until: now + 0.5 }; }
+            else if (!J.home) {
+              moveTo = D(p, J.pre) > 0.3 ? J.pre : J.back; mode = 'run'; p.intent = '小拉收回';
+              if (D(p, J.pre) < 2.5) p.jiggle = { until: now + 0.3 };
+              if (D(p, J.pre) <= 0.3) J.home = true;
+            } else { moveTo = J.back; mode = 'walk'; p.intent = '回到控图位'; }
+            if (!J.info && contactsFor(p, now - J.t0).some(c => D(c, J.to) < 22)) { J.info = true; G.rinfo.jigInfo++; }
+            if (J.home && D(p, J.back) < 0.3) { p.jig = null; p.jiggle = null; }
+          } else if (t && t.jiggle && t.lane && PROBES[t.lane] && G.spike.state !== 'planted' && D(p, t.pos) < 0.4) {
+            if (!p.nextJig) p.nextJig = now + rr(3, 7);
+            else if (now > p.nextJig) {
+              p.nextJig = now + rr(10, 16) * (1.5 - p.st.sense / 100);
+              const near = contactsFor(p, 4).some(c => D(c, p) < 10);
+              const q = PROBES[t.lane][rng() < 0.7 ? 0 : PROBES[t.lane].length - 1];
+              if (!near && q && travelDist(p, q) < 14) {
+                p.jig = { to: P(q.x, q.y), pre: q.pre, aim: q.aim, back: P(p.x, p.y), out: true, t0: now }; G.rinfo.jig++;
+              }
+            }
+          }
+          if (t && !p.jig) {
+            const d = D(p, t.pos);
+            if (t.kind === 'plant' && d < 0.5 && isPlantable(p.x, p.y) && G.spike.carrier === p.id) {
+              p.planting = true; p.plantProg = 0; p.intent = '下包中';
+              noise(p, 25, 'heard');
+            } else if (t.kind === 'defuse' && D(p, G.spike) < 0.9 && G.spike.state === 'planted') {
+              if (!G.spike.defuser || !byId(G.spike.defuser).alive) startDefuse(p);
+            } else if (d > 0.35 && !holdStill) {
+              moveTo = t.pos;
+              mode = moveMode(p, t);
+              p.intent = (mode === 'walk' ? '静步 · ' : '') + (t.label || '移动');
+            } else if (!holdStill) {
+              p.intent = t.label || '架枪';
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (p.planting && inEnemyMolly(p)) { p.planting = false; p.plantProg = 0; }
+  if (p.planting) {
+    p.intent = '下包中';
+    p.plantProg += DT;
+    if (p.plantProg >= RULES.plantTime) plantSpike(p);
+  } else if (p.defusing) {
+    p.intent = '拆包中';
+    G.spike.defProg += DT;
+    if (G.spike.defProg >= RULES.defuseTime) { defuseSpike(p); return; }
+  }
+  // ---- 移动 ----
+  let moved = false;
+  // 闪光刚结束：先在掩体边稳住 0.8 秒，再按原任务走
+  if (moveTo && !tgt && !blind && now < (p.postBlindUntil || 0) && !inEnemyMolly(p) && p.blindCover) { moveTo = null; if (p.task && p.task.aim) wantAim = wantAim === null ? ang(p, p.task.aim) : wantAim; }
+  if (moveTo && !p.planting && !p.defusing) {
+    if (p.path && p.path.length) moveDir = ang(p, p.path[0]);
+    moved = stepMove(p, moveTo, moveSpeed(p, mode));
+    if (p.path && p.path.length) moveDir = ang(p, p.path[0]);
+  }
+  if (moved) pushOutWalls(p);
+  const dist = Math.hypot(p.x - ox, p.y - oy);
+  p.speed = dist / DT;
+  p.stillT = p.speed < 0.1 ? p.stillT + DT : 0;
+  if (p.stillT > 1 && !tgt && !p.planting && !p.defusing && G.phase === 'live' && ((G.t * 30) | 0) % 15 === 0) {
+    G.v7.covN++; if (coverScore(p.x | 0, p.y | 0) >= 1) G.v7.covY++;
+  }
+  // 脚步声：跑动有声，静步无声
+  if (p.speed > RULES.walkSpeed + 0.3) {
+    p.stepT += DT;
+    if (p.stepT > 0.33) {
+      p.stepT = 0; p.ringN = (p.ringN || 0) + 1;
+      if (noise(p, RULES.stepRadius, 'heard', p.ringN % 2 === 0) && now < p.impatientUntil) p.stats.loud++;
+    }
+  }
+  // 卡住检测
+  if (moveTo && D(p, moveTo) > 1) {
+    p.stuckT += DT;
+    if (p.stuckT > 3) {
+      if (D(p, p.lastPos) < 0.3 && G.time - (p.waitSmokeT || -9) > 1) { G.stuck++; p.pathT = -9; p.path = null; }
+      p.stuckT = 0; p.lastPos = P(p.x, p.y);
+    }
+  } else { p.stuckT = 0; p.lastPos = P(p.x, p.y); }
+
+  // ---- 转向 ----
+  if (wantAim === null) wantAim = idleAim(p, moved ? moveDir : null, !moveTo);
+  const rate = tgt ? 11 + 9 * (p.st.aimD / 100) : 5.5;
+  p.aim += clamp(adiff(p.aim, wantAim), -rate * DT, rate * DT);
+}
+
+function defuseCommit(p) {
+  const left = RULES.spikeTime - (G.time - G.spike.plantT);
+  const need = RULES.defuseTime - G.spike.defProg;
+  return G.spike.defProg >= 5.8 || left < need + 1.5;
+}
+function startDefuse(p) {
+  p.defusing = true; G.spike.defuser = p.id;
+  noise(p, 32, 'heard');
+  for (const e of alive(G.atk)) if (D(e, p) < 32) e.defuseHeard = G.time;
+  log(`${p.name} 开始拆包`, 'spike', p.team);
+}
+function stopDefuse(p) {
+  p.defusing = false;
+  if (G.spike.defuser === p.id) G.spike.defuser = null;
+  G.spike.defProg = G.spike.defProg >= RULES.defuseHalf ? RULES.defuseHalf : 0;
+}
+function plantSpike(p) {
+  p.planting = false;
+  const site = isPlantable(p.x, p.y) === 1 ? 'A' : 'B';
+  Object.assign(G.spike, { state: 'planted', carrier: -1, x: p.x, y: p.y, site, plantT: G.time, defProg: 0, defuser: null });
+  p.stats.plants++;
+  G.planted = true;
+  log(`${p.name} 在 ${site} 点安放了炸弹`, 'spike', p.team);
+  for (const q of G.players) if (q.team === G.atk) q.money = Math.min(RULES.maxMoney, q.money + RULES.plantBonus);
+  onPlanted();
+}
+function defuseSpike(p) {
+  p.defusing = false;
+  G.spike.state = 'defused';
+  p.stats.defuses++;
+  log(`${p.name} 拆除了炸弹！`, 'spike', p.team);
+  endRound(p.team, 'defuse');
+}

@@ -1,0 +1,497 @@
+// ======================= 模拟：实体、感知、对枪、道具 =======================
+let G = null;
+const FOV_HALF = 0.96; // ~110°
+const TUNE = { holdMul: 0.76, peekAdv: 0.015, defHome: 0.8, knownStop: 0.8, knownRt: 0.88 };
+const side = p => (p.team === G.atk ? 'atk' : 'def');
+const alive = team => G.players.filter(p => p.alive && p.team === team);
+const enemiesOf = p => G.players.filter(q => q.alive && q.team !== p.team);
+const matesOf = p => G.players.filter(q => q.alive && q.team === p.team && q !== p);
+const byId = id => G.players[id];
+
+function makePlayer(def, team, i) {
+  return {
+    id: team * 5 + i, team, idx: i, name: def.name, role: def.role, st: def,
+    money: RULES.startMoney, weapon: 'pistol', armor: 0, util: {},
+    stats: { k: 0, d: 0, a: 0, dmg: 0, fk: 0, plants: 0, defuses: 0, hs: 0, hits: 0, cs: 0, rounds: 0, tr: 0, trd: 0, hw: 0, hl: 0, pw: 0, pl: 0, loud: 0 },
+    alive: true, hp: 100, x: 0, y: 0, aim: 0,
+  };
+}
+function resetPlayer(p, pos, facing) {
+  Object.assign(p, {
+    x: pos.x, y: pos.y, aim: facing, alive: true, hp: 100, util: { ...ROLES[p.role].util },
+    task: null, path: null, pathGoal: null, pathT: -9, spot: {}, tgtId: -1, lastEnemy: null, trade: null, chase: null,
+    utilReq: [], planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, dashUntil: 0,
+    reloadUntil: 0, mag: WEAPONS[p.weapon].mag, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
+    speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
+    stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
+  });
+}
+
+// ---------- 情报 ----------
+function mkIntel() { return { c: new Map(), checked: new Map() }; }
+// 报点延迟（团队 → 个人）：人越多、沟通越差越慢；侦察/绊线是小地图上直接显示的，没有延迟
+function commBase(team) {
+  const n = alive(team).length;
+  return clamp(0.15 + 0.3 * Math.max(0, n - 1) * (1.2 - TEAMS[team].comm / 100) * 1.8, 0.12, 1.8);
+}
+function recvMul(p) { return 1.3 - p.st.team / 100 * 0.6; }
+function reportContact(team, e, src, dist = 0, by = -1) {
+  const I = G.intel[team];
+  const prev = I.c.get(e.id);
+  if (src === 'heard' && prev && prev.src !== 'heard' && G.time - prev.t < 1.2) return;
+  // 声音定位有误差：越远越不准
+  const err = src === 'heard' ? 0.6 + dist * 0.09 : src === 'shot' ? 0.5 + dist * 0.02 : 0;
+  if (prev && prev.t === G.time && err > 0) return;
+  if (src === 'heard' && (!prev || G.time - prev.t > 4)) { G.teamInfo[team].heard++; if (team === G.atk) G.rinfo.heardAtk++; else G.rinfo.heardDef++; }
+  const dl = src === 'recon' || src === 'wire' ? 0 : commBase(team);
+  if (dl && (!prev || G.time - prev.t > 2)) { G.teamInfo[team].dlSum += dl * 0.85; G.teamInfo[team].dlN++; }
+  // 保留上一条队友已经能用的版本，新点还没传到时先用旧点
+  const keep = prev ? (G.time >= prev.t + prev.dl * 1.3 ? prev : prev.prev) : null;
+  I.c.set(e.id, { id: e.id, x: e.x + (err ? rr(-err, err) : 0), y: e.y + (err ? rr(-err, err) : 0), t: G.time, src, by, dl, run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, prev: keep ? { ...keep, prev: null } : null });
+}
+// 某个人眼里的这条情报（自己报的立刻知道，队友报的要等延迟）
+function knownBy(c, p) {
+  if (!c) return null;
+  if (c.by === p.id || G.time >= c.t + Math.min(2, c.dl * recvMul(p))) return c;
+  const q = c.prev;
+  return q && (q.by === p.id || G.time >= q.t + Math.min(2, q.dl * recvMul(p))) ? q : null;
+}
+// 指挥视角：队里平均要多久能听到
+function knownTeam(c) {
+  if (G.time >= c.t + c.dl) return c;
+  const q = c.prev;
+  return q && G.time >= q.t + q.dl ? q : null;
+}
+function contactsOf(team, maxAge) {
+  const out = [];
+  for (const c0 of G.intel[team].c.values()) {
+    const c = knownTeam(c0);
+    if (!c || G.time - c.t > maxAge) continue;
+    if (!byId(c.id).alive) continue;
+    out.push(c);
+  }
+  return out;
+}
+function contactsFor(p, maxAge) {
+  const out = [];
+  for (const c0 of G.intel[p.team].c.values()) {
+    const c = knownBy(c0, p);
+    if (!c || G.time - c.t > maxAge) continue;
+    if (!byId(c.id).alive) continue;
+    out.push(c);
+  }
+  return out;
+}
+
+// ---------- 声音 ----------
+// 返回是否有敌人听到；ring=false 时不画声波（例如连发的后续子弹）
+function noise(src, radius, kind, ring = true) {
+  let heard = false;
+  for (const e of G.players) {
+    if (!e.alive || e.team === src.team) continue;
+    const d = D(e, src);
+    if (d < radius) { heard = true; reportContact(e.team, src, kind, d, e.id); }
+  }
+  if (ring) G.fx.push({ k: 'sound', x: src.x, y: src.y, t: G.time, r: kind === 'shot' ? 9 : radius, team: src.team, kind, heard, id: src.id });
+  return heard;
+}
+
+// ---------- 视觉 ----------
+// 对枪状态：hold 架枪（站定且预瞄到位）/ peek 拉枪（移动中发现，需要急停）/ react 站着但没瞄到（需要甩枪）
+function reactionTime(o, t, d, da, kind) {
+  const s = o.st;
+  let rt = 0.27 - 0.12 * (s.reaction / 100) + rr(-0.02, 0.035);
+  const tol = 0.12 + 0.28 * (s.sense / 100); // 准星摆放容差
+  if (da < tol) rt *= kind === 'hold' ? TUNE.holdMul : 0.85;
+  else rt += Math.min(da, 2.5) * (0.1 - 0.06 * s.aimD / 100); // 甩枪：动态瞄准
+  const c = knownBy(G.intel[o.team].c.get(t.id), o);
+  const known = c && (c.src === 'seen' || c.src === 'recon' || c.src === 'wire') && G.time - c.t < 4 && D(c, t) < 2.2; // 精确情报（目视/侦察/绊线），声音不算
+  // 急停：60→0.16s 80→0.11s 95→0.07s；已知位置时可以掐准节奏急停（提前枪）
+  if (kind === 'peek') rt += (0.3 - 0.24 * (s.stop / 100)) * (known ? TUNE.knownStop : 1);
+  if (known) rt *= kind === 'peek' ? TUNE.knownRt : 0.9;
+  if (t.speed > 2.6 && o.speed < 0.5) rt += TUNE.peekAdv;      // 拉枪者先手
+  if (G.time < o.blindUntil + 0.3) rt += 0.15;
+  if (G.time - (o.smokeExitT || -9) < 0.6) rt += 0.06; // 刚出烟：不知道人在哪
+  const stress = (o.hp < 45 ? 1 : 0) + (alive(o.team).length === 1 ? 1 : 0);
+  rt += stress * 0.04 * (1 - s.comp / 100);
+  if (d > 30) rt += 0.04;
+  if (o.team !== G.atk && o.speed < 0.3) rt *= TUNE.defHome; // 守方熟悉自己的防守角度
+  return Math.max(0.1, rt);
+}
+function see(o, t, l, d) {
+  let vis = false;
+  if (l && G.time >= o.blindUntil) {
+    const da = Math.abs(adiff(o.aim, ang(o, t)));
+    vis = da < FOV_HALF || d < 2.0;
+  }
+  let sp = o.spot[t.id];
+  if (vis) {
+    if (!sp || G.time - sp.last > 0.6) {
+      const da = Math.abs(adiff(o.aim, ang(o, t)));
+      const kind = o.speed > 0.5 || G.time - (o.smokeExitT || -9) < 0.6 ? 'peek' : (o.stillT > 0.4 && da < 0.12 + 0.28 * o.st.sense / 100 ? 'hold' : 'react');
+      sp = o.spot[t.id] = { first: G.time, last: G.time, ready: G.time + reactionTime(o, t, d, da, kind), vis: true, kind };
+    }
+    sp.last = G.time; sp.vis = true;
+    reportContact(o.team, t, 'seen', 0, o.id);
+  } else if (sp) sp.vis = false;
+}
+function visionStep() {
+  const A = G.players.filter(p => p.alive && p.team === 0), B = G.players.filter(p => p.alive && p.team === 1);
+  for (const a of A) for (const b of B) {
+    const d = D(a, b);
+    const l = d < 60 && los(a, b);
+    see(a, b, l, d); see(b, a, l, d);
+  }
+}
+
+// ---------- 对枪 ----------
+// 瞄准能力：站定架枪用静态瞄准，移动/甩枪/打移动目标用动态瞄准
+function aimSkill(p, t) {
+  const sp = p.spot[t.id];
+  let ws = 0;
+  if (p.speed < 0.3) ws = !sp ? 0.45 : sp.kind === 'hold' ? 1 : sp.kind === 'peek' ? 0.15 : 0.45;
+  if (t.speed > 1.5) ws *= 0.5;
+  return (p.st.aimS * ws + p.st.aimD * (1 - ws)) / 100;
+}
+function hitChance(p, t, d, w) {
+  const a = aimSkill(p, t);
+  let pc = w.acc * (0.3 + 0.7 * a);
+  pc *= 1 / (1 + Math.pow(d / (w.eff * (0.75 + 0.5 * a)), 2));
+  if (p.spray > 0) pc /= 1 + p.spray * w.recoil * (1.25 - a);
+  if (p.speed > 2.4) pc *= w.runPen; else if (p.speed > 0.6) pc *= 0.55 + 0.45 * w.runPen;
+  if (t.speed > 2.4) pc *= 0.9;
+  if (t.jiggle && G.time < t.jiggle.until) pc *= 0.45; // 小拉：一闪而过很难打中
+  if (t.dashUntil > G.time) pc *= 0.6;
+  if (coverBetween(p, t)) pc *= 0.62;
+  if (G.time < p.blindUntil) pc *= 0.08;
+  if (p.stillT > 0.8) pc *= 1.12;                                  // 站定架枪，准星更稳
+  else if (p.stillT < 0.2) pc *= 0.7 + 0.28 * (p.st.stop / 100);  // 刚急停：急停越好越准
+  const stress = (p.hp < 40 ? 1 : 0) + (alive(p.team).length === 1 ? 1 : 0);
+  pc *= 1 - stress * 0.07 * (1 - p.st.comp / 100);
+  return clamp(pc, 0.02, 0.96);
+}
+function fire(p, t) {
+  const w = WEAPONS[p.weapon];
+  if (G.time - p.lastShotT > (w.type === 'sniper' ? 2 : 0.38)) p.spray = 0; else p.spray++;
+  p.lastShotT = G.time;
+  p.nextShot = G.time + 1 / w.rate;
+  p.mag--;
+  if (p.mag <= 0) { p.reloadUntil = G.time + w.reload; }
+  noise(p, 45, 'shot', p.spray === 0);
+  const d = D(p, t);
+  const hc = hitChance(p, t, d, w);
+  const hit = rng() < hc;
+  let tx = t.x, ty = t.y, head = false;
+  if (hit) {
+    const a = aimSkill(p, t);
+    let hs = 0.1 + 0.32 * a;
+    if (p.spray === 0) hs *= 1.25;
+    if (p.spray > 3) hs *= 0.6;
+    if (coverBetween(p, t)) hs *= 1.6;
+    head = rng() < clamp(hs, 0, 0.8);
+    let dmg = head ? w.head : w.body;
+    if (d > w.eff * 1.2) dmg = Math.round(dmg * w.falloff);
+    p.stats.hits++; if (head) p.stats.hs++;
+    damage(t, dmg, p, head, w.name);
+  } else {
+    const off = rr(0.6, 1.8) * (rng() < 0.5 ? -1 : 1), a = ang(p, t) + Math.PI / 2;
+    tx += Math.cos(a) * off; ty += Math.sin(a) * off;
+  }
+  G.fx.push({ k: 'tracer', x1: p.x, y1: p.y, x2: tx, y2: ty, t: G.time, hit, head, team: p.team, sn: w.type === 'sniper' });
+  if (t.alive) { // 被打的人会转向
+    t.lastHitBy = p.id; t.lastHitT = G.time;
+  }
+}
+// 盲射烟里：只有人真的在声音位置附近才可能打中，命中率很低、不爆头
+// 被闪后找最近的掩体：对闪光位置、投掷者和已知敌人都没有视线
+function flashCover(p, from, thrower) {
+  const th = [P(from.x, from.y)].concat(contactsFor(p, 3).filter(c => D(c, p) < 30).map(c => P(c.x, c.y)));
+  if (thrower) th.push(P(thrower.x, thrower.y));
+  let best = null, bd = 99;
+  for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+    const x = Math.floor(p.x) + dx + 0.5, y = Math.floor(p.y) + dy + 0.5, d = Math.hypot(x - p.x, y - p.y);
+    if (d > 3.6 || d >= bd || !walkP(x, y) || !clearLine(p.x, p.y, x, y)) continue;
+    if (th.some(t => losGrid(x, y, t.x, t.y))) continue;
+    bd = d; best = P(x, y);
+  }
+  if (!best) { const a = ang(from, p); const q = P(p.x + Math.cos(a) * 2.5, p.y + Math.sin(a) * 2.5); if (walkP(q.x, q.y)) best = q; }
+  return best;
+}
+function fireBlind(p, c) {
+  const w = WEAPONS[p.weapon];
+  if (G.time - p.lastShotT > 0.38) p.spray = 0; else p.spray++;
+  p.lastShotT = G.time; p.nextShot = G.time + 1 / w.rate; p.mag--;
+  if (p.mag <= 0) p.reloadUntil = G.time + w.reload;
+  noise(p, 45, 'shot', p.spray === 0);
+  const e = byId(p.bf.id);
+  let hit = false;
+  if (e && e.alive && D(e, c) < 1.5) {
+    const d = D(p, e);
+    hit = rng() < hitChance(p, e, d, w) * 0.2;
+    if (hit) { e.smokeShotT = G.time; p.stats.hits++; damage(e, d > w.eff * 1.2 ? Math.round(w.body * w.falloff) : w.body, p, false, w.name); }
+  }
+  const off = rr(-1.2, 1.2), a = ang(p, c) + Math.PI / 2;
+  G.fx.push({ k: 'tracer', x1: p.x, y1: p.y, x2: c.x + (hit ? 0 : Math.cos(a) * off), y2: c.y + (hit ? 0 : Math.sin(a) * off), t: G.time, hit, head: false, team: p.team, sn: w.type === 'sniper' });
+}
+function damage(t, dmg, src, head, wname) {
+  if (!t.alive) return;
+  let rem = dmg;
+  const real = Math.min(dmg, t.hp + t.armor);
+  if (t.armor > 0) { const ab = Math.min(t.armor, rem); t.armor -= ab; rem -= ab; }
+  t.hp -= rem;
+  if (src) {
+    src.stats.dmg += Math.min(real, 150); src.roundDmg += Math.min(real, 150);
+    t.damagedBy[src.id] = G.time;
+  }
+  if (head) G.fx.push({ k: 'hs', x: t.x, y: t.y, t: G.time });
+  if (t.hp <= 0) kill(t, src, head, wname);
+}
+function kill(t, src, head, wname) {
+  if (t.defusing) G.rinfo.defStop = (G.rinfo.defStop || 0) + 1;
+  t.alive = false; t.hp = 0; t.planting = false; t.defusing = false;
+  t.stats.d++;
+  if (src && src.team !== t.team) {
+    src.stats.k++; src.roundKills++;
+    src.money = Math.min(RULES.maxMoney, src.money + RULES.killBonus);
+    if (!G.firstBlood) { G.firstBlood = true; src.stats.fk++; G.fkAtk = src.team === G.atk; }
+    for (const id in t.damagedBy) {
+      const q = byId(+id);
+      if (q !== src && q.team !== t.team && G.time - t.damagedBy[id] < 6) q.stats.a++;
+    }
+    // 补枪统计：击杀了刚杀死自己队友的人
+    let isTrade = false;
+    for (const e of G.kills) if (e.k === t.id && e.vt === src.team && G.time - e.t < 3 && !e.traded) { e.traded = true; isTrade = true; byId(e.v).stats.trd++; }
+    if (isTrade) src.stats.tr++;
+    G.kills.push({ k: src.id, v: t.id, vt: t.team, t: G.time, traded: false, blind: G.time < t.blindUntil + 0.3 });
+    // 对枪统计：架枪 vs 拉枪
+    const ks = src.spot[t.id], vs = t.spot[src.id];
+    const kk = ks ? ks.kind : 'react', vk = vs ? vs.kind : 'none';
+    if (kk === 'hold') src.stats.hw++; else if (kk === 'peek') src.stats.pw++;
+    if (vk === 'hold') t.stats.hl++; else if (vk === 'peek') t.stats.pl++;
+    if (kk === 'hold' && vk === 'peek') { G.duel.n++; G.duel.hw++; }
+    else if (kk === 'peek' && vk === 'hold') G.duel.n++;
+    const supK = src.task && src.task.supp && G.time - src.task.supp < 8;
+    if (supK) G.teamInfo[src.team].suppK++;
+    const thruSmoke = G.time - (t.smokeShotT || -9) < 0.05;
+    const exitSmoke = G.time - (t.smokeExitT || -9) < 1.2;
+    if (thruSmoke) src.stats.bfk = (src.stats.bfk || 0) + 1;
+    if (exitSmoke) t.stats.exitD = (t.stats.exitD || 0) + 1;
+    t.flashRec = null;
+    t.killedHow = thruSmoke ? '穿烟' : exitSmoke ? '出烟' : isTrade ? '补枪' : supK ? '支援' : G.time < t.blindUntil ? '闪光' : kk === 'hold' ? '架枪' : kk === 'peek' ? '拉枪' : '';
+    G.kills[G.kills.length - 1].how = t.killedHow;
+    if (!G.khow) G.khow = {};
+    G.khow[t.killedHow || '-'] = (G.khow[t.killedHow || '-'] || 0) + 1;
+    if (G.time < t.blindUntil + 0.3) G.khow.blindDeath = (G.khow.blindDeath || 0) + 1;
+    // 队友得知击杀者位置，然后各自权衡是否补枪
+    reportContact(t.team, src, 'shot', 0, t.id);
+    let logged = false;
+    for (const m of alive(t.team)) {
+      if (D(m, t) > 13 || m.planting || m.defusing || m.saving) continue;
+      const dec = tradeDecision(m, src, t);
+      m.trade = { x: src.x, y: src.y, id: src.id, until: G.time + (dec.act === 'swing' ? 2.5 : 3.5), aimOnly: dec.act !== 'swing', act: dec.act };
+      if (dec.act === 'fall') { const r = retreatPoint(m, src); m.trade.back = r; }
+      if (!logged && (dec.act !== 'swing' || rng() < 0.5)) { logged = true; log(`${m.name} ${dec.why}`, 'trade', m.team); }
+    }
+  }
+  G.feed.unshift({ k: src ? src.name : '燃烧', kt: src ? src.team : -1, v: t.name, vt: t.team, w: wname || '', head, t: G.time, how: t.killedHow || '' });
+  t.killedHow = '';
+  if (G.feed.length > 6) G.feed.pop();
+  G.fx.push({ k: 'death', x: t.x, y: t.y, t: G.time, team: t.team });
+  G.corpses.push({ x: t.x, y: t.y, team: t.team, aim: t.aim });
+  if (G.spike.state === 'carried' && G.spike.carrier === t.id) {
+    G.spike.state = 'dropped'; G.spike.carrier = -1; G.spike.x = t.x; G.spike.y = t.y;
+    log(`${t.name} 阵亡，炸弹掉落在 ${zoneName(t.x, t.y)}`, 'spike');
+  }
+  if (G.spike.defuser === t.id) G.spike.defuser = null;
+}
+
+// 补枪权衡：拉出补枪 / 架住出口 / 后撤
+function tradeDecision(m, k, victim) {
+  if (m.spot[k.id] && m.spot[k.id].vis) return { act: 'swing', why: `已在对枪 ${k.name}` };
+  const now = G.time;
+  const reasons = [];
+  let sc = 0.35 + 0.35 * m.st.team / 100 + 0.15 * m.st.aggr / 100;
+  // 击杀者准星还对着阵亡的队友：补枪者拉出时对方要转身
+  const committed = Math.abs(adiff(k.aim, ang(k, m))) > 0.6;
+  if (committed) sc += 0.2;
+  if (k.reloadUntil > now) { sc += 0.3; reasons.push('对方在换弹'); }
+  if (k.hp < 60) { sc += 0.15; reasons.push('对方残血'); }
+  if (now < k.blindUntil) { sc += 0.3; reasons.push('对方被闪'); }
+  if (m.hp < 40) sc -= 0.3;
+  sc += (m.st.aimD - 75) / 100;
+  if (WEAPONS[m.weapon].type === 'pistol' && WEAPONS[k.weapon].type !== 'pistol') sc -= 0.15;
+  const td = travelDist(m, k);
+  if (td > 11) sc -= 0.35;
+  // 交叉火力：击杀者附近还有其他已知敌人
+  const cross = contactsFor(m, 3).filter(c => c.id !== k.id && D(c, k) < 9).length;
+  sc -= cross * 0.28;
+  const mates = alive(m.team).length, foes = alive(k.team).length;
+  const planted = G.spike.state === 'planted';
+  let hold = null;
+  if (planted && m.team === G.atk) { sc -= 0.35; hold = '已下包，时间在我们这边，架住等对方来拆'; }
+  else if (!planted && m.team !== G.atk && mates < foes) { sc -= 0.25; hold = '人数劣势，不拉，架住等对方推进'; }
+  else if (mates === 1) { sc -= 0.3; hold = '最后一人，不急着拉，架住等机会'; }
+  if (G.spike.state === 'carried' && G.spike.carrier === m.id) { sc -= 0.3; hold = hold || '背着炸弹，不冒险拉'; }
+  if (sc < 0.5 && cross < 2 && rng() < (1 - m.st.disc / 100) * 0.35) return { act: 'swing', why: `没忍住，冲动拉出补枪 → ${k.name}` };
+  if (sc >= 0.5) return { act: 'swing', why: `拉出补枪 → ${k.name}${reasons.length ? '（' + reasons.join('、') + '）' : committed ? '（对方准星还在别处）' : ''}` };
+  if (cross >= 2 && D(m, k) < 8 && m.hp < 70) return { act: 'fall', why: `判断拉出去会被交叉火力，后撤` };
+  if (cross >= 1 && !hold) return { act: 'hold', why: `看到击杀者 ${k.name} 身边还有人，拉出去容易被交叉，选择架住出口` };
+  return { act: 'hold', why: hold || (td > 11 ? `离得太远补不上，架住 ${k.name} 的出口` : `选择架住 ${k.name} 的出口`) };
+}
+
+// ---------- 道具 ----------
+function throwUtil(p, type, target) {
+  if (!p.util[type]) return false;
+  p.util[type]--;
+  if (type === 'dash') { p.dashUntil = G.time + UTIL.dash.dur; return true; }
+  const err = (1 - p.st.util / 100) * 2 + 0.25;
+  const a = rng() * Math.PI * 2, e = rng() * err;
+  let to = P(target.x + Math.cos(a) * e, target.y + Math.sin(a) * e);
+  if (!walkP(to.x, to.y)) { const [nx, ny] = nearestWalk(to.x, to.y); to = P(nx + 0.5, ny + 0.5); }
+  if (type === 'wire') { placeWire(p, to); return true; }
+  const d = D(p, to);
+  G.projs.push({ type, team: p.team, owner: p.id, x0: p.x, y0: p.y, x: to.x, y: to.y, t0: G.time, t1: G.time + 0.25 + d / 16 });
+  p.throwUntil = G.time + 0.45;
+  return true;
+}
+function placeWire(p, at) {
+  // 沿与通道垂直方向拉线
+  const dir = p.wireDir || P(0, 1);
+  const px = -dir.y, py = dir.x;
+  let a = P(at.x, at.y), b = P(at.x, at.y);
+  for (let k = 0; k < 6; k += 0.2) { const x = at.x + px * k, y = at.y + py * k; if (!walkP(x, y)) break; a = P(x, y); }
+  for (let k = 0; k < 6; k += 0.2) { const x = at.x - px * k, y = at.y - py * k; if (!walkP(x, y)) break; b = P(x, y); }
+  G.wires.push({ team: p.team, owner: p.id, a, b, on: true });
+}
+function landProj(pr) {
+  const o = byId(pr.owner);
+  (G.utilLog || (G.utilLog = [])).push({ type: pr.type, x: pr.x, y: pr.y, t: G.time, team: pr.team });
+  if (pr.type === 'smoke') { G.smokes.push({ x: pr.x, y: pr.y, r: UTIL.smoke.r, t0: G.time, t1: G.time + UTIL.smoke.dur, on: true, team: pr.team }); updatePenalty(); }
+  else if (pr.type === 'molly') { G.mollies.push({ x: pr.x, y: pr.y, r: UTIL.molly.r, t0: G.time, t1: G.time + UTIL.molly.dur, team: pr.team, owner: pr.owner }); updatePenalty(); }
+  else if (pr.type === 'flash') {
+    G.fx.push({ k: 'flash', x: pr.x, y: pr.y, t: G.time });
+    let hits = 0;
+    for (const p of G.players) {
+      if (!p.alive) continue;
+      const d = D(p, pr);
+      if (d > UTIL.flash.range || !los(p, pr)) continue;
+      const da = Math.abs(adiff(p.aim, ang(p, pr)));
+      if (da > 1.1) continue;
+      let dur = UTIL.flash.blind * (1 - (da / 1.1) * 0.55) * (1 - d / UTIL.flash.range * 0.3);
+      if (p.team === pr.team) dur *= 0.3;
+      else dur *= 1 - 0.45 * (p.st.sense / 100) * rng(); // 有经验的选手会及时转身
+      if (dur > 0.35) {
+        p.blindUntil = Math.max(p.blindUntil, G.time + dur);
+        p.spot = {};
+        if (p.team !== pr.team) {
+          // 被闪：记下威胁方向，找最近的掩体（对闪光位置和已知敌人都没有视线）
+          p.blindDur = dur; p.blindStart = G.time; p.blindJit = 0; p.blindJitT = 0;
+          const best = flashCover(p, pr, o && o.alive ? o : null);
+          p.blindCover = best; p.blindFrom = o && o.alive ? P(o.x, o.y) : P(pr.x, pr.y);
+          if (!G.fl) G.fl = { n: 0, cover: 0, surv: 0, hold: 0, holdSurv: 0 };
+          G.fl.n++; if (best) G.fl.cover++;
+          p.flashRec = { held: p.speed < 0.5, until: p.blindUntil };
+          if (p.flashRec.held) G.fl.hold++;
+        }
+        if (p.team !== pr.team) hits++;
+      }
+    }
+    if (hits && o) log(`${o.name} 的闪光致盲了 ${hits} 名敌人`, 'util', o.team);
+  } else if (pr.type === 'recon') {
+    G.recons.push({ x: pr.x, y: pr.y, team: pr.team, pulses: [G.time + 0.5, G.time + 2.2], t0: G.time });
+  }
+}
+function updatePenalty() {
+  penalty.fill(0);
+  for (const m of G.mollies) {
+    const r = m.r + 0.5;
+    for (let y = Math.floor(m.y - r); y <= m.y + r; y++) for (let x = Math.floor(m.x - r); x <= m.x + r; x++) {
+      if (x < 0 || y < 0 || x >= MW || y >= MH) continue;
+      if (D2(x + 0.5, y + 0.5, m.x, m.y) < r) penalty[y * MW + x] = 25;
+    }
+  }
+  smokePen[0].fill(0); smokePen[1].fill(0);
+  for (const m of G.smokes) {
+    if (!m.on) continue;
+    const r = m.r;
+    for (let y = Math.floor(m.y - r); y <= m.y + r; y++) for (let x = Math.floor(m.x - r); x <= m.x + r; x++) {
+      if (x < 0 || y < 0 || x >= MW || y >= MH) continue;
+      if (D2(x + 0.5, y + 0.5, m.x, m.y) < r) { const i = y * MW + x; smokePen[1 - m.team][i] = 60; smokePen[m.team][i] = Math.max(smokePen[m.team][i], 25); }
+    }
+  }
+  for (const p of G.players) p.pathT = -9; // 重新规划
+}
+function enemySmokeAt(x, y, team) {
+  for (const s of G.smokes) if (s.on && s.team !== team && D2(x, y, s.x, s.y) < s.r * 0.95) return s;
+  return null;
+}
+// 什么时候可以穿烟：进攻方时间不够、防守方来不及拆包、保枪
+function smokeOK(p) {
+  if (p.saving) return true;
+  if (G.time < (p.diveUntil || 0)) return true;
+  if (p.pushFrom && G.time >= p.pushFrom && G.time < p.pushUntil) return true;
+  const tl = timeLeft();
+  if (p.team === G.atk && G.spike.state !== 'planted' && tl < 25) return true;
+  if (p.team !== G.atk && G.spike.state === 'planted' && RULES.spikeTime - (G.time - G.spike.plantT) < 16) return true;
+  return false;
+}
+function inEnemyMolly(p) {
+  for (const m of G.mollies) if (m.team !== p.team && D(p, m) < m.r) return m;
+  return null;
+}
+function utilStep() {
+  // 投掷物落地
+  for (let i = G.projs.length - 1; i >= 0; i--) {
+    if (G.time >= G.projs[i].t1) { landProj(G.projs[i]); G.projs.splice(i, 1); }
+  }
+  // 烟雾
+  let sch = false;
+  for (const s of G.smokes) { const on = G.time < s.t1; if (on !== s.on) sch = true; s.on = on; }
+  if (sch) updatePenalty();
+  G.smokes = G.smokes.filter(s => G.time < s.t1 + 1.2);
+  // 燃烧
+  let ch = false;
+  for (const m of G.mollies) {
+    if (G.time >= m.t1) { m.dead = true; ch = true; continue; }
+    for (const p of G.players) {
+      if (!p.alive || p.team === m.team) continue;
+      if (D(p, m) < m.r) damage(p, UTIL.molly.dps * DT, byId(m.owner), false, '燃烧');
+    }
+  }
+  if (ch) { G.mollies = G.mollies.filter(m => !m.dead); updatePenalty(); }
+  // 侦察
+  for (const r of G.recons) {
+    while (r.pulses.length && G.time >= r.pulses[0]) {
+      r.pulses.shift();
+      G.fx.push({ k: 'pulse', x: r.x, y: r.y, t: G.time, team: r.team });
+      let n = 0;
+      for (const e of G.players) {
+        if (!e.alive || e.team === r.team) continue;
+        if (D(e, r) < UTIL.recon.r && losGrid(r.x, r.y, e.x, e.y)) { reportContact(r.team, e, 'recon'); e.revealedUntil = G.time + 1.3; n++; }
+      }
+      if (n) log(`侦察箭发现 ${n} 名敌人（${zoneName(r.x, r.y)}）`, 'util', r.team);
+    }
+  }
+  G.recons = G.recons.filter(r => r.pulses.length || G.time - r.t0 < 3.5);
+  // 绊线
+  for (const w of G.wires) {
+    if (!w.on) continue;
+    for (const e of G.players) {
+      if (!e.alive || e.team === w.team) continue;
+      if (segDist(e.x, e.y, w.a.x, w.a.y, w.b.x, w.b.y) < 0.45) {
+        w.on = false; e.slowUntil = G.time + 1.6; e.revealedUntil = G.time + 2;
+        reportContact(w.team, e, 'wire');
+        for (const m of alive(e.team)) if (D(m, e) < 6) reportContact(w.team, m, 'wire');
+        log(`绊线在 ${zoneName(e.x, e.y)} 触发：${e.name}`, 'util', w.team);
+        G.fx.push({ k: 'pulse', x: e.x, y: e.y, t: G.time, team: w.team });
+        break;
+      }
+    }
+  }
+}
+
+function log(msg, kind = '', team = -1) {
+  G.logN = (G.logN || 0) + 1;
+  G.log.push({ id: G.logN, r: G.round, t: G.phase === 'live' ? G.t : 0, msg, kind, team });
+  if (G.log.length > 400) G.log.shift();
+}

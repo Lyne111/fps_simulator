@@ -1,0 +1,268 @@
+// ======================= 比赛流程 / 经济 =======================
+const REASON = { elim: '全歼', detonate: '引爆', defuse: '拆除', time: '超时' };
+const ECON_NAMES = { pistol: '手枪局', eco: '经济局', force: '强起', full: '全起', bonus: '奖励局', anti: '反经济局' };
+const RIFLES = ['falcon', 'longbow'];
+
+function newMatch(seed) {
+  rng = mulberry32(seed);
+  pathCache.clear();
+  G = {
+    seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
+    players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
+    spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
+    log: [], feed: [], history: [], rs: [], stuck: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, duel: { n: 0, hw: 0 }, kills: [], teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0, dlSum: 0, dlN: 0 })), thinkT: 0, firstBlood: false, planted: false,
+    lossStreak: [0, 0],
+    mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0 })),
+  };
+  TEAMS.forEach((t, ti) => t.players.forEach((d, i) => G.players.push(makePlayer(d, ti, i))));
+  startRound();
+}
+
+function attackerOf(r) { return r <= 12 ? 0 : r <= 24 ? 1 : ((r - 25) % 2 === 0 ? 0 : 1); }
+
+function startRound() {
+  G.round++;
+  G.atk = attackerOf(G.round);
+  if (G.round === 13) {
+    log('—— 半场换边 ——', 'big');
+    for (const p of G.players) { p.money = RULES.startMoney; p.weapon = 'pistol'; p.armor = 0; }
+    G.lossStreak = [0, 0];
+  }
+  if (G.round > 24) for (const p of G.players) { p.money = RULES.otMoney; p.weapon = 'pistol'; p.armor = 0; }
+  Object.assign(G, { smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [], intel: [mkIntel(), mkIntel()], clearPts: [[], []], kills: [], heat: null, rinfo: { fwd: 0, fwdRes: '', jig: 0, jigInfo: 0, shift: 0, space: 0, locExec: -1, heardAtk: 0, heardDef: 0, covN: 0, covT: 0, cross: 0, why: '', execT: null, execSet: 0, execUtil: 0, gather: null, lurkCall: 0, fakeBite: 0, rushRead: null, delayUtil: 0 }, firstBlood: false, fkAtk: null, planted: false, feed: [] });
+  penalty.fill(0); smokePen[0].fill(0); smokePen[1].fill(0);
+  G.lastExit = [-9, -9]; G.utilLog = [];
+  for (const p of G.players) { p.pushFrom = 0; p.pushUntil = 0; p.pushGo = false; p.diveUntil = 0; }
+  G.spike = { state: 'none' };
+  const aS = shuffle(ATK_SPAWN.slice()), dS = shuffle(DEF_SPAWN.slice());
+  for (const p of G.players) {
+    const atk = p.team === G.atk;
+    resetPlayer(p, atk ? aS[p.idx] : dS[p.idx], atk ? -Math.PI / 2 : Math.PI / 2);
+  }
+  for (const team of [0, 1]) buy(team);
+  G.phase = 'buy'; G.phaseT = RULES.buyTime; G.t = 0;
+  G.banner = { text: G.round === 13 ? '换边 · 下半场' : G.round > 24 ? `加时赛 · 第 ${G.round} 回合` : `第 ${G.round} 回合`, sub: `${TEAMS[G.atk].name} 进攻`, team: G.atk, t: G.time };
+  log(`第 ${G.round} 回合 · ${TEAMS[G.atk].name} 进攻（${ECON_NAMES[G.brains[G.atk].econ]}） vs ${TEAMS[1 - G.atk].name} 防守（${ECON_NAMES[G.brains[1 - G.atk].econ]}）`, 'big');
+}
+
+function buy(team) {
+  const ps = G.players.filter(p => p.team === team);
+  const avg = ps.reduce((s, p) => s + p.money, 0) / 5;
+  const pistol = G.round === 1 || G.round === 13;
+  const ot = G.round > 24;
+  const kept = ps.filter(p => RIFLES.includes(p.weapon)).length;
+  const opp = 1 - team;
+  const critical = G.score[opp] === RULES.winTo - 1 || G.round === 12 || G.round === 24;
+  let econ;
+  if (pistol) econ = 'pistol';
+  else if ((G.round === 2 || G.round === 14) && G.history.length && G.history[G.history.length - 1].win === team && avg >= 1800) econ = 'anti'; // 手枪局赢了：买冲锋枪打对面的经济局
+  else if (ot || avg >= 3900) econ = 'full';
+  else if (kept >= 3) econ = 'bonus';
+  else if (avg >= 2300 && (critical || G.lossStreak[team] >= 3 || rng() < 0.2)) econ = 'force';
+  else if (critical && avg >= 1400) econ = 'force';
+  else econ = 'eco';
+  G.brains[team] = { econ };
+  const pay = (p, c) => { p.money -= c; };
+  for (const p of ps) {
+    const m = () => p.money;
+    if (econ === 'pistol') {
+      if (p.role === 'awp') { p.weapon = 'magnum'; pay(p, 800); }
+      else if (p.role === 'entry' || rng() < 0.5) { p.armor = 25; pay(p, 400); }
+      else { p.weapon = 'sentry'; pay(p, 500); }
+      continue;
+    }
+    if (econ === 'full' || econ === 'bonus') {
+      if (!RIFLES.includes(p.weapon)) {
+        if (p.role === 'awp' && m() >= 4700 + 400 && econ === 'full') { p.weapon = 'longbow'; pay(p, 4700); }
+        else if (m() >= 2900 + (econ === 'full' ? 400 : 0)) { p.weapon = 'falcon'; pay(p, 2900); }
+        else if (m() >= 1600 + 400) { p.weapon = 'viper'; pay(p, 1600); }
+        else if (m() >= 800 && p.weapon === 'pistol') { p.weapon = 'magnum'; pay(p, 800); }
+      }
+      if (p.armor < 50 && m() >= 1000) { pay(p, 1000 - (p.armor >= 25 ? 0 : 0)); p.armor = 50; }
+      else if (p.armor < 25 && m() >= 400) { p.armor = 25; pay(p, 400); }
+      continue;
+    }
+    if (econ === 'force') {
+      if (!RIFLES.includes(p.weapon)) {
+        if (m() >= 2900 + 400) { p.weapon = 'falcon'; pay(p, 2900); }
+        else if (m() >= 1600 + 400) { p.weapon = 'viper'; pay(p, 1600); }
+        else if (m() >= 800 + 400) { p.weapon = 'magnum'; pay(p, 800); }
+        else if (m() >= 500 && p.weapon === 'pistol') { p.weapon = 'sentry'; pay(p, 500); }
+      }
+      if (p.armor < 25 && m() >= 400) { p.armor = 25; pay(p, 400); }
+      continue;
+    }
+    if (econ === 'anti') {
+      if (m() >= 2000) { p.weapon = 'viper'; pay(p, 1600); }
+      else if (m() >= 900 && p.weapon === 'pistol') { p.weapon = 'sentry'; pay(p, 500); }
+      if (p.armor < 25 && m() >= 400) { p.armor = 25; pay(p, 400); }
+      continue;
+    }
+    // eco：存钱，钱多的人买把手枪
+    if (p.weapon === 'pistol' && m() > 2600) { p.weapon = 'sentry'; pay(p, 500); }
+  }
+  // 有钱的队友帮买枪
+  if (econ === 'full') {
+    for (const p of ps) {
+      if (RIFLES.includes(p.weapon)) continue;
+      const rich = ps.filter(q => q.money >= 2900).sort((a, b) => b.money - a.money)[0];
+      if (rich) { rich.money -= 2900; if (p.weapon === 'viper') p.money += 1600; p.weapon = 'falcon'; log(`${rich.name} 给 ${p.name} 买了一把猎隼`, 'eco', team); }
+    }
+  }
+  for (const p of ps) p.mag = WEAPONS[p.weapon].mag;
+}
+
+// 切换地图：重建地形、点位、情报缓存
+function loadMap(id) {
+  applyMapData(id); buildWallCost(); buildNav(); buildIntelStatic();
+  SUPP_SPOTS = null;
+}
+function step() {
+  G.time += DT;
+  if (G.phase === 'buy') {
+    G.phaseT -= DT;
+    if (G.phaseT <= 0) {
+      G.phase = 'live'; G.t = 0;
+      initAttack(G.brains[G.atk], G.atk);
+      initDefense(G.brains[1 - G.atk], 1 - G.atk);
+      G.mem[G.atk].defStack.A = G.mem[G.atk].defStack.A * 0.6 + (G.brains[1 - G.atk].form[0] - 2) * 0.4;
+      G.mem[G.atk].defStack.B = G.mem[G.atk].defStack.B * 0.6 + (G.brains[1 - G.atk].form[2] - 2) * 0.4;
+    }
+    return;
+  }
+  if (G.phase === 'end') {
+    G.phaseT -= DT;
+    utilStep();
+    if (G.phaseT <= 0) { if (G.over) G.phase = 'over'; else startRound(); }
+    return;
+  }
+  if (G.phase !== 'live') return;
+  G.t += DT;
+  G.thinkT -= DT;
+  if (G.thinkT <= 0) {
+    G.thinkT = 0.25;
+    intelStep();
+    attackTick(G.brains[G.atk], G.atk);
+    if (G.phase !== 'live') return;
+    defenseTick(G.brains[1 - G.atk], 1 - G.atk);
+    supportTick(0); supportTick(1);
+  }
+  visionStep();
+  for (const p of G.players) { playerUpdate(p); if (G.phase !== 'live') return; }
+  // 互相挤开
+  const ps = G.players.filter(p => p.alive);
+  for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++) {
+    const a = ps[i], b = ps[j], d = D(a, b);
+    const rad = a.team === b.team ? 0.42 : 0.55;
+    if (d < rad && d > 1e-4) {
+      const k = (rad - d) / 2, ux = (b.x - a.x) / d, uy = (b.y - a.y) / d;
+      const fixA = a.planting || a.defusing, fixB = b.planting || b.defusing;
+      if (a.team === b.team && !fixA && !fixB) { if (yieldTo(a, b) || yieldTo(b, a)) continue; }
+      if (a.team === b.team && !fixA && !fixB) {
+        // 两个都在走：推开的方向偏一点，像真人一样侧身错过（都靠右）
+        const c = Math.cos(0.6), sn = Math.sin(0.6), rx = ux * c - uy * sn, ry = ux * sn + uy * c;
+        a.x -= rx * k; a.y -= ry * k; pushOutWalls(a);
+        b.x += rx * k; b.y += ry * k; pushOutWalls(b);
+        continue;
+      }
+      if (!fixA) { a.x -= ux * k; a.y -= uy * k; pushOutWalls(a); }
+      if (!fixB) { b.x += ux * k; b.y += uy * k; pushOutWalls(b); }
+    }
+  }
+  utilStep();
+  if (G.spike.state === 'carried') { const c = byId(G.spike.carrier); G.spike.x = c.x; G.spike.y = c.y; }
+  checkEnd();
+}
+
+// 同队：站着的人给路过的队友让路（往路线侧面让开），走路的人不受影响
+function yieldTo(s, m) {
+  if (s.speed > 0.3 || m.speed < 0.3 || !m.path || !m.path.length) return false;
+  const n = m.path[0], dn = D(m, n);
+  if (dn < 1e-3) return false;
+  const hx = (n.x - m.x) / dn, hy = (n.y - m.y) / dn;
+  let nx = -hy, ny = hx;
+  if ((s.x - m.x) * nx + (s.y - m.y) * ny < 0) { nx = -nx; ny = -ny; }
+  const off = (s.x - m.x) * nx + (s.y - m.y) * ny, need = 0.46 - off;
+  if (need <= 0) return true;
+  const step = Math.min(need, 0.12);
+  let tx = s.x + nx * step, ty = s.y + ny * step;
+  if (!walkP(tx + nx * 0.3, ty + ny * 0.3)) { tx = s.x - nx * step; ty = s.y - ny * step; if (!walkP(tx - nx * 0.3, ty - ny * 0.3)) return false; }
+  s.x = tx; s.y = ty; pushOutWalls(s);
+  return true;
+}
+function checkEnd() {
+  if (G.phase !== 'live') return;
+  const a = alive(G.atk).length, d = alive(1 - G.atk).length;
+  if (G.spike.state === 'planted') {
+    if (G.time - G.spike.plantT >= RULES.spikeTime) {
+      G.spike.state = 'exploded';
+      G.fx.push({ k: 'boom', x: G.spike.x, y: G.spike.y, t: G.time });
+      for (const p of G.players) if (p.alive && D(p, G.spike) < 9) { p.alive = false; p.hp = 0; G.corpses.push({ x: p.x, y: p.y, team: p.team, aim: p.aim }); }
+      log('炸弹爆炸！', 'spike', G.atk);
+      endRound(G.atk, 'detonate');
+    } else if (d === 0) endRound(G.atk, 'elim');
+  } else {
+    if (a === 0) endRound(1 - G.atk, 'elim');
+    else if (d === 0) endRound(G.atk, 'elim');
+    else if (G.t >= RULES.roundTime) endRound(1 - G.atk, 'time');
+  }
+}
+
+const MULTI = [0, 150, 280, 390, 480, 560];
+function endRound(win, reason) {
+  if (G.phase !== 'live') return;
+  G.phase = 'end'; G.phaseT = RULES.endTime;
+  const lose = 1 - win;
+  G.score[win]++;
+  G.lossStreak[win] = 0; G.lossStreak[lose]++;
+  { const lp = G.players.filter(p => p.team === lose && p.alive);
+    if (lp.length && lose === G.atk && !G.planted) log(`进攻方没下包：活着的 ${lp.map(p => p.name).join('、')} 下回合没有失败补贴（+0），但留着枪甲`, 'eco', lose);
+    const ss = lp.filter(p => lose !== G.atk && p.saving);
+    if (ss.length) log(`保枪成功：${ss.map(p => p.name + '（' + WEAPONS[p.weapon].name + '）').join('、')} 下回合 +${RULES.saveBonus}`, 'eco', lose);
+    G.rinfo.saveOK = lp.filter(p => p.saving).length; }
+  for (const p of G.players) {
+    p.stats.rounds++;
+    p.stats.cs += p.roundDmg + MULTI[Math.min(5, p.roundKills)] + (p.stats.plants || 0) * 0;
+    if (p.team === win) p.money += RULES.winBonus;
+    else if (p.alive && lose === G.atk && !G.planted) p.money += 0; // 进攻方没下包输掉，活着的人没有补贴
+    else if (p.alive && lose !== G.atk && p.saving) p.money += RULES.saveBonus; // 防守方保枪成功
+    else p.money += RULES.lossBonus[Math.min(2, G.lossStreak[lose] - 1)];
+    p.money = Math.min(RULES.maxMoney, p.money);
+    if (!p.alive) { p.weapon = 'pistol'; p.armor = 0; }
+    p.planting = false; p.defusing = false;
+  }
+  const br = G.brains[G.atk];
+  const site = G.planted ? G.spike.site : br.site;
+  const executed = G.planted || br.phase === 'exec';
+  G.history.push({ r: G.round, win, atk: G.atk, reason, plan: br.plan, site: executed ? site : null, econ: [G.brains[0].econ, G.brains[1].econ] });
+  G.rs.push({ info: { ...G.rinfo }, atkWin: win === G.atk, reason, dur: G.t, planted: G.planted, plan: br.plan, fkAtk: G.fkAtk, econ: br.econ, defEcon: G.brains[1 - G.atk].econ, atkW: G.players.filter(p => p.team === G.atk).map(p => p.weapon).join(','), defW: G.players.filter(p => p.team !== G.atk).map(p => p.weapon).join(',') });
+  // 双方复盘记忆
+  const am = G.mem[G.atk], dm = G.mem[1 - G.atk];
+  for (const k of ['A', 'B']) { am.siteLoss[k] *= 0.8; dm.atkSite[k] *= 0.8; }
+  am.lastPlan = br.plan; am.lastResult = win === G.atk ? 'win' : 'loss';
+  { const ti = G.teamInfo[1 - G.atk], ta = G.teamInfo[G.atk], ri = G.rinfo;
+    ti.fwd += ri.fwd; ti.shift += ri.shift; if (ri.fwdRes === 'kill') ti.fwdKill++; else if (ri.fwdRes === 'death') ti.fwdDeath++; else if (ri.fwdRes === 'info') ti.fwdInfo++;
+    ta.space += ri.space; ta.jigInfo += ri.jigInfo; }
+  // 防守方记住对手是否喜欢慢默认（决定要不要前顶拿信息），以及前顶是否吃亏
+  dm.slow = dm.slow * 0.7 + (br.plan === 'default' ? 0.3 : 0);
+  dm.fwdLast = G.rinfo.fwdRes === 'death';
+  if (G.rinfo.fwdRes === 'death') dm.fwdLoss += 1; else if (G.rinfo.fwdRes) dm.fwdLoss = Math.max(0, dm.fwdLoss - 0.6);
+  dm.fwdLoss *= 0.85;
+  if (executed) {
+    dm.atkSite[site] += 1;
+    if (win !== G.atk) am.siteLoss[site] += 1; else am.siteLoss[site] = Math.max(0, am.siteLoss[site] - 0.5);
+  }
+  log(`${TEAMS[win].name} 赢下第 ${G.round} 回合（${REASON[reason]}）  比分 ${G.score[0]} : ${G.score[1]}`, 'big', win);
+  G.banner = { text: `${TEAMS[win].name} 赢下回合`, sub: REASON[reason], team: win, t: G.time };
+  if (G.score[win] >= RULES.winTo && G.score[win] - G.score[lose] >= 2) {
+    G.over = true; G.winner = win;
+    log(`比赛结束：${TEAMS[win].name} ${G.score[win]} : ${G.score[lose]} 获胜`, 'big', win);
+  }
+}
+
+function simMatch(seed, maxSteps = 3e6) {
+  newMatch(seed);
+  let n = 0;
+  while (G.phase !== 'over' && n < maxSteps) { step(); n++; }
+  return G;
+}
