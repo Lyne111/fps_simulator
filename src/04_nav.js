@@ -92,12 +92,17 @@ function clearLine(ax, ay, bx, by) {
   const len = Math.hypot(bx - ax, by - ay);
   const steps = Math.ceil(len / 0.2);
   const nx = -(by - ay) / (len || 1) * 0.33, ny = (bx - ax) / (len || 1) * 0.33;
-  for (let i = 0; i <= steps; i++) {
+  // 采样点先粗后细地检查（先隔得远的点，再逐步加密）：结果和逐点检查完全一样，但挡住的线能更早发现
+  const bad = i => {
     const t = i / steps, x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
-    if (!walkP(x, y) || !walkP(x + nx, y + ny) || !walkP(x - nx, y - ny)) return false;
+    if (!walkP(x, y) || !walkP(x + nx, y + ny) || !walkP(x - nx, y - ny)) return true;
     const pi = (y | 0) * MW + (x | 0);
-    if (penalty[pi] > 0 || (NAV_TEAM >= 0 && smokePen[NAV_TEAM][pi] > 0)) return false;
-  }
+    return penalty[pi] > 0 || (NAV_TEAM >= 0 && smokePen[NAV_TEAM][pi] > 0);
+  };
+  if (bad(0) || bad(steps)) return false;
+  let st = 1; while (st * 2 < steps) st *= 2;
+  for (let i = st; i < steps; i += st) if (bad(i)) return false;
+  for (; st > 1; st >>= 1) for (let i = st >> 1; i < steps; i += st) if (bad(i)) return false;
   return true;
 }
 

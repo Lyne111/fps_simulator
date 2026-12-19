@@ -256,6 +256,7 @@ function boot(saved) {
       while (UI.acc >= DT && n < 600) { step(); UI.acc -= DT; n++; }
       if (n >= 600) UI.acc = 0;
     }
+    R.alpha = UI.paused || G.phase === 'over' ? 1 : UI.acc / DT;
     render();
     if (!UI.uiT || t - UI.uiT > 120) { UI.uiT = t; updateUI(); }
     requestAnimationFrame(frame);

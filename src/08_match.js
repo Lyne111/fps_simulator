@@ -119,6 +119,7 @@ function loadMap(id) {
   SUPP_SPOTS = null;
 }
 function step() {
+  for (const p of G.players) { p.px = p.x; p.py = p.y; p.pa = p.aim; }
   G.time += DT;
   if (G.phase === 'buy') {
     G.phaseT -= DT;

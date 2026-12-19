@@ -724,12 +724,17 @@ function clearLine(ax, ay, bx, by) {
   const len = Math.hypot(bx - ax, by - ay);
   const steps = Math.ceil(len / 0.2);
   const nx = -(by - ay) / (len || 1) * 0.33, ny = (bx - ax) / (len || 1) * 0.33;
-  for (let i = 0; i <= steps; i++) {
+  // 采样点先粗后细地检查（先隔得远的点，再逐步加密）：结果和逐点检查完全一样，但挡住的线能更早发现
+  const bad = i => {
     const t = i / steps, x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
-    if (!walkP(x, y) || !walkP(x + nx, y + ny) || !walkP(x - nx, y - ny)) return false;
+    if (!walkP(x, y) || !walkP(x + nx, y + ny) || !walkP(x - nx, y - ny)) return true;
     const pi = (y | 0) * MW + (x | 0);
-    if (penalty[pi] > 0 || (NAV_TEAM >= 0 && smokePen[NAV_TEAM][pi] > 0)) return false;
-  }
+    return penalty[pi] > 0 || (NAV_TEAM >= 0 && smokePen[NAV_TEAM][pi] > 0);
+  };
+  if (bad(0) || bad(steps)) return false;
+  let st = 1; while (st * 2 < steps) st *= 2;
+  for (let i = st; i < steps; i += st) if (bad(i)) return false;
+  for (; st > 1; st >>= 1) for (let i = st >> 1; i < steps; i += st) if (bad(i)) return false;
   return true;
 }
 
@@ -3745,6 +3750,7 @@ function loadMap(id) {
   SUPP_SPOTS = null;
 }
 function step() {
+  for (const p of G.players) { p.px = p.x; p.py = p.y; p.pa = p.aim; }
   G.time += DT;
   if (G.phase === 'buy') {
     G.phaseT -= DT;
@@ -4240,7 +4246,23 @@ function directorTick(rdt) {
   R.atFit = false;
 }
 const SRC_GLYPH = { seen: '目视', heard: '脚步', shot: '枪声', recon: '侦察', wire: '绊线' };
+// 模拟每秒 30 步，画面每帧都画：按两步之间的进度插值人物位置和朝向，镜头拉近和慢动作时也顺滑
 function render() {
+  const al = clamp(R.alpha ?? 1, 0, 1), saved = [];
+  for (const p of G.players) {
+    if (p.px === undefined) continue;
+    saved.push([p, p.x, p.y, p.aim]);
+    if (Math.hypot(p.x - p.px, p.y - p.py) < 1.5) { p.x = p.px + (p.x - p.px) * al; p.y = p.py + (p.y - p.py) * al; }
+    p.aim = p.pa + adiff(p.pa, p.aim) * al;
+  }
+  const sp = G.spike, spSaved = [sp.x, sp.y];
+  if (sp.state === 'carried') { const c = byId(sp.carrier); if (c) { sp.x = c.x; sp.y = c.y; } }
+  try { renderFrame(); } finally {
+    for (const [p, x, y, a] of saved) { p.x = x; p.y = y; p.aim = a; }
+    sp.x = spSaved[0]; sp.y = spSaved[1];
+  }
+}
+function renderFrame() {
   const g = R.ctx, now = G.time;
   const tt = performance.now() / 1000, rdt = clamp(tt - (R.lastT || tt), 0, 0.1); R.lastT = tt;
   // 平滑转动：保持屏幕中心看的那个地面点不动
@@ -4784,6 +4806,7 @@ function boot(saved) {
       while (UI.acc >= DT && n < 600) { step(); UI.acc -= DT; n++; }
       if (n >= 600) UI.acc = 0;
     }
+    R.alpha = UI.paused || G.phase === 'over' ? 1 : UI.acc / DT;
     render();
     if (!UI.uiT || t - UI.uiT > 120) { UI.uiT = t; updateUI(); }
     requestAnimationFrame(frame);

@@ -341,7 +341,23 @@ function directorTick(rdt) {
   R.atFit = false;
 }
 const SRC_GLYPH = { seen: '目视', heard: '脚步', shot: '枪声', recon: '侦察', wire: '绊线' };
+// 模拟每秒 30 步，画面每帧都画：按两步之间的进度插值人物位置和朝向，镜头拉近和慢动作时也顺滑
 function render() {
+  const al = clamp(R.alpha ?? 1, 0, 1), saved = [];
+  for (const p of G.players) {
+    if (p.px === undefined) continue;
+    saved.push([p, p.x, p.y, p.aim]);
+    if (Math.hypot(p.x - p.px, p.y - p.py) < 1.5) { p.x = p.px + (p.x - p.px) * al; p.y = p.py + (p.y - p.py) * al; }
+    p.aim = p.pa + adiff(p.pa, p.aim) * al;
+  }
+  const sp = G.spike, spSaved = [sp.x, sp.y];
+  if (sp.state === 'carried') { const c = byId(sp.carrier); if (c) { sp.x = c.x; sp.y = c.y; } }
+  try { renderFrame(); } finally {
+    for (const [p, x, y, a] of saved) { p.x = x; p.y = y; p.aim = a; }
+    sp.x = spSaved[0]; sp.y = spSaved[1];
+  }
+}
+function renderFrame() {
   const g = R.ctx, now = G.time;
   const tt = performance.now() / 1000, rdt = clamp(tt - (R.lastT || tt), 0, 0.1); R.lastT = tt;
   // 平滑转动：保持屏幕中心看的那个地面点不动
