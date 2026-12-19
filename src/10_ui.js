@@ -22,7 +22,7 @@ function buildUI() {
   }
   UI.cards = G.players.map(p => {
     const el = $('c' + p.id);
-    el.addEventListener('click', () => { R.follow = R.follow === p.id ? -1 : p.id; onSelect(R.follow); });
+    el.addEventListener('click', () => { R.follow = R.follow === p.id ? -1 : p.id; if (R.follow >= 0) setDirector(false); onSelect(R.follow); });
     return { el, money: el.querySelector('.money'), hp: el.querySelector('.bar i'), ar: el.querySelector('.bar u'), wpn: el.querySelector('.wpn'), kda: el.querySelector('.kda'), intent: el.querySelector('.intent'), ut: el.querySelector('.ut'), utKey: '' };
   });
 }
@@ -225,7 +225,12 @@ function boot(saved) {
   $('go').onclick = () => { const s = parseInt($('seed').value, 10); startMatch(Number.isFinite(s) ? s : randSeed()); };
   $('cones').onchange = e => { R.cones = e.target.checked; };
   $('labels').onchange = e => { R.labels = e.target.checked; };
-  $('fit').onclick = () => { R.follow = -1; onSelect(-1); fitCam(true); };
+  $('fit').onclick = () => resetCam();
+  $('rotL').onclick = () => rotateBy(-1);
+  $('rotR').onclick = () => rotateBy(1);
+  $('dirb').onclick = () => setDirector(!R.dir.on);
+  window.onDirector = on => { $('dirb').classList.toggle('on', on); $('dirb').setAttribute('aria-pressed', on); $('dirb').textContent = on ? '导播：开' : '导播：关'; };
+  if (saved.director === false) setDirector(false); else onDirector(true);
   $('vw0').textContent = TEAMS[0].name; $('vw1').textContent = TEAMS[1].name;
   const setView = v => { R.view = v; document.querySelectorAll('.vw').forEach(b => { const on = +b.dataset.v === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); };
   document.querySelectorAll('.vw').forEach(b => b.addEventListener('click', () => setView(+b.dataset.v)));
@@ -233,18 +238,20 @@ function boot(saved) {
   addEventListener('keydown', e => {
     if (e.target.tagName === 'INPUT') return;
     if (e.code === 'Space') { e.preventDefault(); $('play').click(); }
+    if (e.code === 'KeyQ') rotateBy(-1);
+    if (e.code === 'KeyE') rotateBy(1);
   });
   if (saved.cones === false) { R.cones = false; $('cones').checked = false; }
   if (saved.labels === false) { R.labels = false; $('labels').checked = false; }
   setSpeed(saved.speed || 2);
   startMatch(G.seed);
-  window.claude?.hot?.snapshot?.(() => ({ map: MAP_ID, seed: G.seed, speed: UI.speed, cones: R.cones, labels: R.labels, view: R.view }));
+  window.claude?.hot?.snapshot?.(() => ({ map: MAP_ID, seed: G.seed, speed: UI.speed, cones: R.cones, labels: R.labels, view: R.view, director: R.dir.on }));
   let last = performance.now();
   UI.acc = 0;
   const frame = t => {
     const dt = Math.min(0.1, (t - last) / 1000); last = t;
     if (!UI.paused && G.phase !== 'over') {
-      UI.acc += dt * UI.speed;
+      UI.acc += dt * UI.speed * (R.dir.on && R.follow < 0 ? R.dir.slowK : 1);
       let n = 0;
       while (UI.acc >= DT && n < 600) { step(); UI.acc -= DT; n++; }
       if (n >= 600) UI.acc = 0;

@@ -147,7 +147,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
       <div class="ov" id="board"></div>
       <div class="ov" id="feed"></div>
       <div class="ov" id="banner"><div class="bt"></div><div class="bs"></div></div>
-      <div class="ov" id="hint">拖动平移 · 滚轮缩放 · 点击选手跟随 · 双击复位</div>
+      <div class="ov" id="hint">左键拖动平移 · 右键拖动或 Q/E 旋转 · 滚轮缩放 · 点击选手跟随 · 双击复位</div>
     </section>
     <aside class="side" id="sideR"></aside>
   </main>
@@ -175,7 +175,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
       <div class="row">
         <span class="vlab">视角</span>
         <span class="seg" role="group" aria-label="情报视角"><button class="btn vw on" data-v="-1">全知</button><button class="btn vw" data-v="0" id="vw0"></button><button class="btn vw" data-v="1" id="vw1"></button></span>
-        <button class="btn" id="fit">复位镜头</button>
+        <button class="btn" id="rotL" title="向左转 90°（Q）">↺</button><button class="btn" id="rotR" title="向右转 90°（E）">↻</button><button class="btn on" id="dirb" aria-pressed="true" title="镜头自动切到交火、下包拆包和残局；手动拖动/缩放/跟随会关掉">导播：开</button><button class="btn" id="fit">复位镜头</button>
       </div>
       <div class="row">
         <label class="tg"><input type="checkbox" id="cones" checked>视野锥</label>

@@ -147,7 +147,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
       <div class="ov" id="board"></div>
       <div class="ov" id="feed"></div>
       <div class="ov" id="banner"><div class="bt"></div><div class="bs"></div></div>
-      <div class="ov" id="hint">拖动平移 · 滚轮缩放 · 点击选手跟随 · 双击复位</div>
+      <div class="ov" id="hint">左键拖动平移 · 右键拖动或 Q/E 旋转 · 滚轮缩放 · 点击选手跟随 · 双击复位</div>
     </section>
     <aside class="side" id="sideR"></aside>
   </main>
@@ -175,7 +175,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
       <div class="row">
         <span class="vlab">视角</span>
         <span class="seg" role="group" aria-label="情报视角"><button class="btn vw on" data-v="-1">全知</button><button class="btn vw" data-v="0" id="vw0"></button><button class="btn vw" data-v="1" id="vw1"></button></span>
-        <button class="btn" id="fit">复位镜头</button>
+        <button class="btn" id="rotL" title="向左转 90°（Q）">↺</button><button class="btn" id="rotR" title="向右转 90°（E）">↻</button><button class="btn on" id="dirb" aria-pressed="true" title="镜头自动切到交火、下包拆包和残局；手动拖动/缩放/跟随会关掉">导播：开</button><button class="btn" id="fit">复位镜头</button>
       </div>
       <div class="row">
         <label class="tg"><input type="checkbox" id="cones" checked>视野锥</label>
@@ -3747,11 +3747,27 @@ function simMatch(seed, maxSteps = 3e6) {
 
 // ======================= 2.5D 等距渲染 =======================
 const TW = 32, TH = 16, ZH = 19;
-const iso = (x, y, z = 0) => [(x - y) * TW / 2, (x + y) * TH / 2 - z * ZH];
+// 视角旋转：先把地图坐标绕地图中心转 yaw，再做等距投影
+const VIEW = { yaw: 0, c: 1, s: 0, cx: 0, cy: 0 };
+function setYaw(a) { VIEW.yaw = a; VIEW.c = Math.cos(a); VIEW.s = Math.sin(a); }
+const iso = (x, y, z = 0) => {
+  const dx = x - VIEW.cx, dy = y - VIEW.cy;
+  const xr = dx * VIEW.c - dy * VIEW.s, yr = dx * VIEW.s + dy * VIEW.c;
+  return [(xr - yr) * TW / 2, (xr + yr) * TH / 2 - z * ZH];
+};
+// 离镜头的远近（越大越靠前），用来排绘制顺序
+const depthOf = (x, y) => { const dx = x - VIEW.cx, dy = y - VIEW.cy; return dx * (VIEW.c + VIEW.s) + dy * (VIEW.c - VIEW.s); };
+// 屏幕上的地面点 → 地图坐标
+function unIso(X, Y) {
+  const A = 2 * X / TW, B = 2 * Y / TH, xr = (A + B) / 2, yr = (B - A) / 2;
+  return P(VIEW.cx + xr * VIEW.c + yr * VIEW.s, VIEW.cy - xr * VIEW.s + yr * VIEW.c);
+}
 const R = {
   cv: null, ctx: null, dpr: 1, w: 0, h: 0,
   cam: { x: 80, y: 470, z: 0.6 }, fit: null, follow: -1,
   cones: true, labels: true, floor: null, diag: null, drag: null, view: -1, zonePaths: null,
+  yawT: 0, diagYaw: null, atFit: true, lastT: 0,
+  dir: { on: true, shot: null, since: 0, label: '', slowK: 1, tgt: null, nextT: 0 },
 };
 const MAT = {
   wallEdge: { top: '#c97a4f', s: '#8f4a2d', e: '#a95d3b' },
@@ -3768,21 +3784,13 @@ function shade(hex, k) {
   return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
 }
 
+// 地面贴图按俯视平面画好，绘制时用仿射变换投到等距画面上（旋转时不用重画）
 function buildFloor() {
-  const S = 2;
-  const W = (MW + MH) * TW / 2, H = (MW + MH) * TH / 2 + 4;
+  const S = 24;
   const c = document.createElement('canvas');
-  c.width = W * S; c.height = H * S;
+  c.width = MW * S; c.height = MH * S;
   const g = c.getContext('2d');
-  g.setTransform(S, 0, 0, S, MH * TW / 2 * S, 0);
-  const quad = (x, y) => {
-    g.beginPath();
-    let [a, b] = iso(x, y); g.moveTo(a, b);
-    [a, b] = iso(x + 1, y); g.lineTo(a, b);
-    [a, b] = iso(x + 1, y + 1); g.lineTo(a, b);
-    [a, b] = iso(x, y + 1); g.lineTo(a, b);
-    g.closePath();
-  };
+  g.setTransform(S, 0, 0, S, 0, 0);
   for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
     const t = grid[y * MW + x];
     if (t === T_WALL) continue;
@@ -3792,88 +3800,91 @@ function buildFloor() {
     if (z && (z.k === 'Asite' || z.k === 'Bsite')) base = '#efd9ad';
     if (z && (z.k === 'mid' || z.k === 'midtop' || z.k === 'midbot')) base = '#e2d2b3';
     if (spawnZ[y * MW + x]) base = '#dcd6c8';
-    quad(x, y);
     g.fillStyle = shade(base, 0.95 + v * 0.08);
-    g.fill();
-    g.strokeStyle = 'rgba(120,80,40,0.08)'; g.lineWidth = 0.6; g.stroke();
-    if (plantZ[y * MW + x]) { quad(x, y); g.fillStyle = 'rgba(200,90,40,0.13)'; g.fill(); }
-    // 墙脚阴影（光从左上来）
+    g.fillRect(x, y, 1, 1);
+    g.strokeStyle = 'rgba(120,80,40,0.08)'; g.lineWidth = 0.04; g.strokeRect(x, y, 1, 1);
+    if (plantZ[y * MW + x]) { g.fillStyle = 'rgba(200,90,40,0.13)'; g.fillRect(x, y, 1, 1); }
+    // 墙脚阴影
     const sh = (!walk(x - 1, y) && grid[y * MW + x - 1] !== T_LOW ? 1 : 0) + (!walk(x, y - 1) && grid[(y - 1) * MW + x] !== T_LOW ? 1 : 0);
-    if (sh) { quad(x, y); g.fillStyle = `rgba(80,40,20,${0.1 * sh})`; g.fill(); }
+    if (sh) { g.fillStyle = `rgba(80,40,20,${0.1 * sh})`; g.fillRect(x, y, 1, 1); }
   }
-  // 包点外框与字母
+  // 包点外框与地面喷涂字母
   for (const k of ['A', 'B']) {
     const r = MAP.plant[k];
-    g.beginPath();
-    let [a, b] = iso(r[0], r[1]); g.moveTo(a, b);
-    [a, b] = iso(r[2], r[1]); g.lineTo(a, b);
-    [a, b] = iso(r[2], r[3]); g.lineTo(a, b);
-    [a, b] = iso(r[0], r[3]); g.lineTo(a, b);
-    g.closePath();
-    g.setLineDash([6, 4]); g.strokeStyle = 'rgba(176,70,30,0.75)'; g.lineWidth = 1.6; g.stroke(); g.setLineDash([]);
-    // 地面喷涂字母：使用等距基向量
-    const cx = (r[0] + r[2]) / 2, cy = (r[1] + r[3]) / 2;
+    g.setLineDash([0.4, 0.27]); g.strokeStyle = 'rgba(176,70,30,0.75)'; g.lineWidth = 0.1;
+    g.strokeRect(r[0], r[1], r[2] - r[0], r[3] - r[1]); g.setLineDash([]);
     g.save();
-    const [ox, oy] = iso(cx, cy);
-    g.transform(TW / 2 / 16, TH / 2 / 16, -TW / 2 / 16, TH / 2 / 16, ox, oy);
+    g.translate((r[0] + r[2]) / 2, (r[1] + r[3]) / 2); g.rotate(Math.PI / 4); g.scale(1 / 16, 1 / 16);
     g.font = '900 64px "Barlow Condensed", sans-serif';
     g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillStyle = 'rgba(176,70,30,0.32)';
     g.fillText(k, 0, 4);
     g.restore();
   }
-  // 出生区条纹
-  return { c, S, ox: MH * TW / 2, W, H };
+  return { c, S };
 }
 
+// 墙体几何按离镜头远近分桶（Path2D），绘制时与人物穿插，实现遮挡；转动视角时重建
+const FACES = [[0, -1], [0, 1], [-1, 0], [1, 0]]; // 北 南 西 东
 function buildDiagonals() {
-  // 按对角线批量生成墙体几何（Path2D），绘制时与人物穿插，实现遮挡
-  const N = MW + MH;
+  const c = VIEW.c, sn = VIEW.s;
+  const corners = [[0, 0], [MW, 0], [0, MH], [MW, MH]].map(([x, y]) => depthOf(x, y));
+  const dmin = Math.floor(Math.min(...corners)) - 1, N = Math.ceil(Math.max(...corners)) - dmin + 2;
   const diag = [];
-  const P2 = () => new Path2D();
   for (let d = 0; d < N; d++) diag.push({});
   const add = (d, key, pts) => {
     const o = diag[d];
-    const p = o[key] || (o[key] = P2());
+    const p = o[key] || (o[key] = new Path2D());
     p.moveTo(pts[0][0], pts[0][1]);
     for (let i = 1; i < pts.length; i++) p.lineTo(pts[i][0], pts[i][1]);
     p.closePath();
   };
+  // 哪些侧面朝向镜头，以及朝左（暗）还是朝右（亮）
+  const vis = FACES.map(([nx, ny]) => {
+    const rx = nx * c - ny * sn, ry = nx * sn + ny * c;
+    return rx + ry > 0.02 ? (rx - ry < 0 ? 's' : 'e') : null;
+  });
   const hAt = (x, y) => (x < 0 || y < 0 || x >= MW || y >= MH ? 1 : THEIGHT[grid[y * MW + x]]);
   for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
     const t = grid[y * MW + x];
     if (t === T_FLOOR) continue;
     const h = THEIGHT[t];
     let mat = t === T_CRATE ? 'crate' : t === T_LOW ? 'low' : 'wall';
+    const d = clamp(Math.floor(depthOf(x + 0.5, y + 0.5)) - dmin, 0, N - 1);
+    const top = [iso(x, y, h), iso(x + 1, y, h), iso(x + 1, y + 1, h), iso(x, y + 1, h)];
     if (t === T_WALL) {
       let edge = false;
       for (let dy = -2; dy <= 2 && !edge; dy++) for (let dx = -2; dx <= 2; dx++) if (walk(x + dx, y + dy)) { edge = true; break; }
       mat = edge ? 'wallEdge' : 'wall';
-      if (!edge) { // 外围实心区：只画顶面
-        add(x + y, mat + ':top', [iso(x, y, h), iso(x + 1, y, h), iso(x + 1, y + 1, h), iso(x, y + 1, h)]);
-        continue;
-      }
+      if (!edge) { add(d, mat + ':top', top); continue; } // 外围实心区：只画顶面
     }
-    const d = x + y;
-    add(d, mat + ':top', [iso(x, y, h), iso(x + 1, y, h), iso(x + 1, y + 1, h), iso(x, y + 1, h)]);
-    const hs = hAt(x, y + 1);
-    if (hs < h) add(d, mat + ':s', [iso(x, y + 1, h), iso(x + 1, y + 1, h), iso(x + 1, y + 1, hs), iso(x, y + 1, hs)]);
-    const he = hAt(x + 1, y);
-    if (he < h) add(d, mat + ':e', [iso(x + 1, y, h), iso(x + 1, y + 1, h), iso(x + 1, y + 1, he), iso(x + 1, y, he)]);
+    // 四个侧面：朝向镜头、而且邻格更矮才画
+    const E = [[[x, y], [x + 1, y]], [[x + 1, y + 1], [x, y + 1]], [[x, y + 1], [x, y]], [[x + 1, y], [x + 1, y + 1]]];
+    for (let i = 0; i < 4; i++) {
+      if (!vis[i]) continue;
+      const hn = hAt(x + FACES[i][0], y + FACES[i][1]);
+      if (hn >= h) continue;
+      const [[ax, ay], [bx, by]] = E[i];
+      add(d, mat + ':' + vis[i], [iso(ax, ay, h), iso(bx, by, h), iso(bx, by, hn), iso(ax, ay, hn)]);
+    }
+    add(d, mat + ':top', top);
   }
+  diag.dmin = dmin;
   return diag;
 }
 
 // 换图后重建地面、墙体和区域缓存
 function rebuildRenderMap() {
   if (!R.cv) return;
-  R.floor = buildFloor(); R.diag = buildDiagonals(); R.zonePaths = null;
+  VIEW.cx = MW / 2; VIEW.cy = MH / 2;
+  R.floor = buildFloor(); R.diag = buildDiagonals(); R.diagYaw = VIEW.yaw; R.zonePaths = null;
   R.follow = -1; fitCam(true);
 }
 function initRender(canvas) {
   R.cv = canvas; R.ctx = canvas.getContext('2d');
+  VIEW.cx = MW / 2; VIEW.cy = MH / 2;
   R.floor = buildFloor();
-  R.diag = buildDiagonals();
+  R.diag = buildDiagonals(); R.diagYaw = VIEW.yaw;
   const resize = () => {
     const r = canvas.getBoundingClientRect();
     R.dpr = window.devicePixelRatio || 1;
@@ -3883,16 +3894,22 @@ function initRender(canvas) {
   };
   new ResizeObserver(resize).observe(canvas);
   resize();
-  // 镜头：拖动平移、滚轮缩放（只影响观看）
-  canvas.addEventListener('pointerdown', e => { R.drag = { x: e.clientX, y: e.clientY, cx: R.cam.x, cy: R.cam.y, moved: false }; canvas.setPointerCapture(e.pointerId); });
+  // 镜头：左键拖动平移、右键拖动旋转、滚轮缩放（只影响观看）；手动操作会关掉导播
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('pointerdown', e => {
+    R.drag = { x: e.clientX, y: e.clientY, cx: R.cam.x, cy: R.cam.y, moved: false, rot: e.button === 2, yaw: R.yawT };
+    canvas.setPointerCapture(e.pointerId);
+  });
   canvas.addEventListener('pointermove', e => {
     if (!R.drag) return;
     const dx = e.clientX - R.drag.x, dy = e.clientY - R.drag.y;
-    if (Math.abs(dx) + Math.abs(dy) > 3) { R.drag.moved = true; R.follow = -1; }
+    if (Math.abs(dx) + Math.abs(dy) > 3 && !R.drag.moved) { R.drag.moved = true; if (!R.drag.rot) { R.follow = -1; R.atFit = false; setDirector(false); } }
+    if (!R.drag.moved) return;
+    if (R.drag.rot) { R.yawT = R.drag.yaw + dx * 0.008; return; }
     R.cam.x = R.drag.cx - dx / R.cam.z; R.cam.y = R.drag.cy - dy / R.cam.z;
   });
   canvas.addEventListener('pointerup', e => {
-    if (R.drag && !R.drag.moved) pickAt(e);
+    if (R.drag && !R.drag.moved && !R.drag.rot) pickAt(e);
     R.drag = null;
   });
   canvas.addEventListener('wheel', e => {
@@ -3902,16 +3919,26 @@ function initRender(canvas) {
     const wx = R.cam.x + (mx - R.w / 2) / R.cam.z, wy = R.cam.y + (my - R.h / 2) / R.cam.z;
     const nz = clamp(R.cam.z * Math.exp(-e.deltaY * 0.0015), R.fit.z * 0.7, 4);
     R.cam.x = wx - (mx - R.w / 2) / nz; R.cam.y = wy - (my - R.h / 2) / nz; R.cam.z = nz;
+    R.atFit = false; setDirector(false);
   }, { passive: false });
-  canvas.addEventListener('dblclick', () => { R.follow = -1; fitCam(true); });
+  canvas.addEventListener('dblclick', () => resetCam());
+}
+// 复位：转回默认角度、看全图、重新打开导播
+function resetCam() { R.follow = -1; R.yawT = 0; setDirector(true); fitCam(true); if (typeof onSelect === 'function') onSelect(-1); }
+function rotateBy(k) { R.yawT = Math.round(R.yawT / (Math.PI / 2)) * (Math.PI / 2) + k * Math.PI / 2; }
+function setDirector(on) {
+  R.dir.on = on; R.dir.shot = null; R.dir.slowK = 1;
+  if (on) { R.follow = -1; }
+  if (typeof onDirector === 'function') onDirector(on);
 }
 function fitCam(apply) {
-  const x0 = -MH * TW / 2, x1 = MW * TW / 2, y0 = -ZH, y1 = (MW + MH) * TH / 2;
-  // 地图外围是实心墙体，裁掉一些空边
-  const pad = 0.9;
-  const z = Math.min(R.w / ((x1 - x0) * 0.82), R.h / ((y1 - y0) * 0.8)) * pad;
-  R.fit = { x: (x0 + x1) / 2 + 4, y: (y0 + y1) / 2 + 6, z };
-  if (apply) { R.cam.x = R.fit.x; R.cam.y = R.fit.y; R.cam.z = z; }
+  // 地图四角投影后的范围（随旋转角度变化）；外围是实心墙体，裁掉一些空边
+  const pts = [[0, 0], [MW, 0], [0, MH], [MW, MH]].map(([x, y]) => iso(x, y));
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys) - ZH, y1 = Math.max(...ys);
+  const z = Math.min(R.w / ((x1 - x0) * 0.82), R.h / ((y1 - y0) * 0.8)) * 0.9;
+  R.fit = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 + 2, z };
+  if (apply) { R.cam.x = R.fit.x; R.cam.y = R.fit.y; R.cam.z = z; R.atFit = true; }
 }
 function toScreen(x, y, z = 0) {
   const [ix, iy] = iso(x, y, z);
@@ -3928,6 +3955,7 @@ function pickAt(e) {
     if (d < bd) { bd = d; best = p.id; }
   }
   R.follow = best === R.follow ? -1 : best;
+  if (R.follow >= 0) setDirector(false);
   if (typeof onSelect === 'function') onSelect(R.follow);
 }
 
@@ -3943,7 +3971,7 @@ function drawPlayer(g, p, now) {
     g.strokeStyle = '#fff'; g.lineWidth = 1.5;
     g.beginPath(); g.ellipse(x, y, 10, 5, 0, 0, Math.PI * 2); g.stroke();
   }
-  const a = p.aim;
+  const a = p.aim + VIEW.yaw;
   let gx = (Math.cos(a) - Math.sin(a)) * TW / 2, gy = (Math.cos(a) + Math.sin(a)) * TH / 2;
   const gl = Math.hypot(gx, gy) || 1; gx /= gl; gy /= gl;
   const back = gy < 0; // 枪朝后方时先画枪再画身体
@@ -3995,9 +4023,83 @@ function buildZonePaths() {
     pth.moveTo(ax, ay); pth.lineTo(bx, by); pth.lineTo(cx, cy); pth.lineTo(dx, dy); pth.closePath();
   }
 }
+// ======================= 自动导播 =======================
+// 每 0.3 秒挑一个"镜头"：拆包/下包 > 残局交火 > 交火 > 下包后守包 > 进点 > 全员取景；
+// 镜头至少停留 2 秒，除非出现更重要的画面。关键交火（残局、拆包时的对枪）放慢到 0.35 倍。
+function shotPoints(list) { return list.filter(Boolean).map(p => P(p.x, p.y)); }
+function pickShot() {
+  const now = G.time, alv = G.players.filter(p => p.alive);
+  if (G.phase !== 'live' || alv.length === 0) return { pri: 0, label: '全景', pts: null };
+  const nA = alv.filter(p => p.team === G.atk).length, nD = alv.length - nA;
+  const clutch = (nA === 1 || nD === 1) && nA > 0 && nD > 0;
+  const near = (c, r) => alv.filter(p => D(p, c) < r);
+  const sp = G.spike;
+  // 下包 / 拆包
+  const act = alv.find(p => p.planting || p.defusing);
+  if (act) return { pri: 100, key: true, label: act.planting ? `${act.name} 下包` : `${act.name} 拆包`, pts: shotPoints(near(act, 16)) };
+  // 交火：最近 1.2 秒开过枪的人，按距离聚成一团
+  const shooters = alv.filter(p => now - p.lastShotT < 1.2);
+  if (shooters.length) {
+    let best = null;
+    for (const s of shooters) {
+      const grp = alv.filter(p => D(p, s) < 13);
+      const sc = grp.filter(p => now - p.lastShotT < 1.2).length * 10 + grp.length;
+      if (!best || sc > best.sc) best = { sc, grp, s };
+    }
+    const z = zoneAt(Math.floor(best.s.x), Math.floor(best.s.y));
+    return { pri: clutch ? 90 : 50 + best.sc, key: clutch || sp.state === 'planted' && nA + nD <= 4, label: (clutch ? '残局交火' : '交火') + (z ? ' · ' + z.n : ''), pts: shotPoints(best.grp) };
+  }
+  if (sp.state === 'planted') return { pri: 45, label: clutch ? `残局 ${nA}v${nD} · 守包` : '下包后', pts: shotPoints(near(sp, 20)).concat([P(sp.x, sp.y)]) };
+  const br = G.brains[G.atk];
+  if (br && br.phase === 'exec') {
+    const S = SITES[br.site];
+    return { pri: 40, label: `进攻 ${br.site} 点`, pts: shotPoints(alv.filter(p => p.team === G.atk || D(p, S.center) < 14)).concat([P(S.center.x, S.center.y)]) };
+  }
+  return { pri: 10, label: '全员', pts: shotPoints(alv) };
+}
+function directorTick(rdt) {
+  const D0 = R.dir, tt = performance.now() / 1000;
+  if (tt >= D0.nextT) {
+    D0.nextT = tt + 0.3;
+    const s = pickShot();
+    const cur = D0.shot;
+    if (!cur || s.pri >= cur.pri + 15 || tt - D0.since > 2 || (s.label === cur.label)) {
+      if (!cur || s.label !== cur.label) D0.since = tt;
+      D0.shot = s;
+    }
+    // 目标镜头：把这些人框进画面
+    const sh = D0.shot;
+    if (!sh.pts || !sh.pts.length) D0.tgt = { x: R.fit.x, y: R.fit.y, z: R.fit.z };
+    else {
+      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+      for (const p of sh.pts) { const [ix, iy] = iso(p.x, p.y); x0 = Math.min(x0, ix); x1 = Math.max(x1, ix); y0 = Math.min(y0, iy - 34); y1 = Math.max(y1, iy); }
+      const pad = 90;
+      const z = clamp(Math.min(R.w / (x1 - x0 + pad * 2), R.h / (y1 - y0 + pad * 2)), R.fit.z, R.fit.z * 2.6);
+      D0.tgt = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z };
+    }
+    D0.label = sh.label;
+    D0.slowK = sh.key && UI.speed <= 4 ? 0.35 : 1;
+  }
+  if (!D0.tgt) return;
+  const k = Math.min(1, rdt * 2.2);
+  R.cam.x += (D0.tgt.x - R.cam.x) * k; R.cam.y += (D0.tgt.y - R.cam.y) * k;
+  R.cam.z = Math.exp(Math.log(R.cam.z) + (Math.log(D0.tgt.z) - Math.log(R.cam.z)) * k);
+  R.atFit = false;
+}
 const SRC_GLYPH = { seen: '目视', heard: '脚步', shot: '枪声', recon: '侦察', wire: '绊线' };
 function render() {
   const g = R.ctx, now = G.time;
+  const tt = performance.now() / 1000, rdt = clamp(tt - (R.lastT || tt), 0, 0.1); R.lastT = tt;
+  // 平滑转动：保持屏幕中心看的那个地面点不动
+  if (Math.abs(R.yawT - VIEW.yaw) > 1e-4) {
+    const w = unIso(R.cam.x, R.cam.y);
+    setYaw(Math.abs(R.yawT - VIEW.yaw) < 0.002 ? R.yawT : VIEW.yaw + (R.yawT - VIEW.yaw) * Math.min(1, rdt * 9));
+    const [ix, iy] = iso(w.x, w.y); R.cam.x = ix; R.cam.y = iy;
+    const keepFit = R.atFit; fitCam(keepFit);
+    R.zonePaths = null;
+  }
+  if (R.diagYaw !== VIEW.yaw) { R.diag = buildDiagonals(); R.diagYaw = VIEW.yaw; }
+  if (R.dir.on && R.follow < 0) directorTick(rdt);
   if (R.follow >= 0) {
     const p = G.players[R.follow];
     if (p && p.alive) { const [ix, iy] = iso(p.x, p.y); R.cam.x += (ix - R.cam.x) * 0.12; R.cam.y += (iy - 30 - R.cam.y) * 0.12; }
@@ -4011,7 +4113,11 @@ function render() {
   // 地面
   const F = R.floor;
   g.imageSmoothingEnabled = true;
-  g.drawImage(F.c, -F.ox, 0, F.W, F.H);
+  {
+    const [ox, oy] = iso(0, 0), [ax, ay] = iso(1, 0), [bx, by] = iso(0, 1);
+    g.save(); g.transform((ax - ox) / F.S, (ay - oy) / F.S, (bx - ox) / F.S, (by - oy) / F.S, ox, oy);
+    g.drawImage(F.c, 0, 0); g.restore();
+  }
   const V = R.view;
   const shown = G.players.map(p => p.alive && (V < 0 || teamSees(V, p)));
   // 情报热度：该队估计敌人在哪
@@ -4090,9 +4196,9 @@ function render() {
     }
   }
   // 墙体与人物按对角线交替绘制
-  const N = MW + MH;
+  const N = R.diag.length, dmin = R.diag.dmin;
   const buckets = Array.from({ length: N }, () => []);
-  for (const p of G.players) if (shown[p.id]) buckets[clamp(Math.floor(p.x) + Math.floor(p.y), 0, N - 1)].push(p);
+  for (const p of G.players) if (shown[p.id]) buckets[clamp(Math.floor(depthOf(Math.floor(p.x) + 0.5, Math.floor(p.y) + 0.5)) - dmin, 0, N - 1)].push(p);
   for (let dd = 0; dd < N; dd++) {
     const o = R.diag[dd];
     for (const m of ['wall', 'wallEdge', 'low', 'crate']) {
@@ -4102,7 +4208,7 @@ function render() {
       if (o[m + ':top']) { g.fillStyle = M.top; g.fill(o[m + ':top']); }
     }
     const b = buckets[dd];
-    if (b.length) { b.sort((p, q) => p.x + p.y - q.x - q.y); for (const p of b) drawPlayer(g, p, now); }
+    if (b.length) { b.sort((p, q) => depthOf(p.x, p.y) - depthOf(q.x, q.y)); for (const p of b) drawPlayer(g, p, now); }
   }
   // 被遮挡的人物：半透明轮廓
   g.globalAlpha = 0.28;
@@ -4246,6 +4352,16 @@ function render() {
       g.beginPath(); g.arc(sx, top - 20, 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k); g.stroke();
     }
   }
+  // 导播状态
+  if (R.dir.on && R.follow < 0 && G.phase === 'live') {
+    const slow = R.dir.slowK < 1;
+    const txt = (slow ? '慢动作 · ' : '导播 · ') + (R.dir.label || '');
+    g.font = '600 12px "Barlow Condensed", system-ui, sans-serif';
+    const tw = g.measureText(txt).width + 14;
+    g.fillStyle = slow ? 'rgba(200,60,40,0.85)' : 'rgba(20,14,10,0.55)';
+    g.beginPath(); g.roundRect(R.w - tw - 10, R.h - 54, tw, 20, 4); g.fill();
+    g.fillStyle = '#fff'; g.textAlign = 'left'; g.fillText(txt, R.w - tw - 3, R.h - 40);
+  }
 }
 
 // ======================= 教练 UI =======================
@@ -4272,7 +4388,7 @@ function buildUI() {
   }
   UI.cards = G.players.map(p => {
     const el = $('c' + p.id);
-    el.addEventListener('click', () => { R.follow = R.follow === p.id ? -1 : p.id; onSelect(R.follow); });
+    el.addEventListener('click', () => { R.follow = R.follow === p.id ? -1 : p.id; if (R.follow >= 0) setDirector(false); onSelect(R.follow); });
     return { el, money: el.querySelector('.money'), hp: el.querySelector('.bar i'), ar: el.querySelector('.bar u'), wpn: el.querySelector('.wpn'), kda: el.querySelector('.kda'), intent: el.querySelector('.intent'), ut: el.querySelector('.ut'), utKey: '' };
   });
 }
@@ -4475,7 +4591,12 @@ function boot(saved) {
   $('go').onclick = () => { const s = parseInt($('seed').value, 10); startMatch(Number.isFinite(s) ? s : randSeed()); };
   $('cones').onchange = e => { R.cones = e.target.checked; };
   $('labels').onchange = e => { R.labels = e.target.checked; };
-  $('fit').onclick = () => { R.follow = -1; onSelect(-1); fitCam(true); };
+  $('fit').onclick = () => resetCam();
+  $('rotL').onclick = () => rotateBy(-1);
+  $('rotR').onclick = () => rotateBy(1);
+  $('dirb').onclick = () => setDirector(!R.dir.on);
+  window.onDirector = on => { $('dirb').classList.toggle('on', on); $('dirb').setAttribute('aria-pressed', on); $('dirb').textContent = on ? '导播：开' : '导播：关'; };
+  if (saved.director === false) setDirector(false); else onDirector(true);
   $('vw0').textContent = TEAMS[0].name; $('vw1').textContent = TEAMS[1].name;
   const setView = v => { R.view = v; document.querySelectorAll('.vw').forEach(b => { const on = +b.dataset.v === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); };
   document.querySelectorAll('.vw').forEach(b => b.addEventListener('click', () => setView(+b.dataset.v)));
@@ -4483,18 +4604,20 @@ function boot(saved) {
   addEventListener('keydown', e => {
     if (e.target.tagName === 'INPUT') return;
     if (e.code === 'Space') { e.preventDefault(); $('play').click(); }
+    if (e.code === 'KeyQ') rotateBy(-1);
+    if (e.code === 'KeyE') rotateBy(1);
   });
   if (saved.cones === false) { R.cones = false; $('cones').checked = false; }
   if (saved.labels === false) { R.labels = false; $('labels').checked = false; }
   setSpeed(saved.speed || 2);
   startMatch(G.seed);
-  window.claude?.hot?.snapshot?.(() => ({ map: MAP_ID, seed: G.seed, speed: UI.speed, cones: R.cones, labels: R.labels, view: R.view }));
+  window.claude?.hot?.snapshot?.(() => ({ map: MAP_ID, seed: G.seed, speed: UI.speed, cones: R.cones, labels: R.labels, view: R.view, director: R.dir.on }));
   let last = performance.now();
   UI.acc = 0;
   const frame = t => {
     const dt = Math.min(0.1, (t - last) / 1000); last = t;
     if (!UI.paused && G.phase !== 'over') {
-      UI.acc += dt * UI.speed;
+      UI.acc += dt * UI.speed * (R.dir.on && R.follow < 0 ? R.dir.slowK : 1);
       let n = 0;
       while (UI.acc >= DT && n < 600) { step(); UI.acc -= DT; n++; }
       if (n >= 600) UI.acc = 0;
