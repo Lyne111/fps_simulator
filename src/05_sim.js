@@ -1,6 +1,8 @@
 // ======================= 模拟：实体、感知、对枪、道具 =======================
 let G = null;
 const FOV_HALF = 0.96; // ~110°
+const XHAIR_TOL = 0.33; // 准星在这个角度内算预瞄到（基本功，人人相同）
+const XHAIR_ON = 0.2; // 统计用：敌人出现时准星偏差小于这个角度算"准星在位"
 const TUNE = { holdMul: 0.76, peekAdv: 0.015, defHome: 0.8, knownStop: 0.8, knownRt: 0.88 };
 const side = p => (p.team === G.atk ? 'atk' : 'def');
 const alive = team => G.players.filter(p => p.alive && p.team === team);
@@ -24,6 +26,7 @@ function resetPlayer(p, pos, facing) {
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
     stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
+    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0,
   });
 }
 
@@ -101,7 +104,7 @@ function noise(src, radius, kind, ring = true) {
 function reactionTime(o, t, d, da, kind) {
   const s = o.st;
   let rt = 0.27 - 0.12 * (s.reaction / 100) + rr(-0.02, 0.035);
-  const tol = 0.12 + 0.28 * (s.sense / 100); // 准星摆放容差
+  const tol = XHAIR_TOL; // 准星摆放容差：基本功，人人相同
   if (da < tol) rt *= kind === 'hold' ? TUNE.holdMul : 0.85;
   else rt += Math.min(da, 2.5) * (0.1 - 0.06 * s.aimD / 100); // 甩枪：动态瞄准
   const c = knownBy(G.intel[o.team].c.get(t.id), o);
@@ -125,11 +128,13 @@ function see(o, t, l, d) {
     vis = da < FOV_HALF || d < 2.0;
   }
   let sp = o.spot[t.id];
+  const sp0 = sp && G.time - sp.last <= 3;
   if (vis) {
     if (!sp || G.time - sp.last > 0.6) {
       const da = Math.abs(adiff(o.aim, ang(o, t)));
-      const kind = o.speed > 0.5 || G.time - (o.smokeExitT || -9) < 0.6 ? 'peek' : (o.stillT > 0.4 && da < 0.12 + 0.28 * o.st.sense / 100 ? 'hold' : 'react');
+      const kind = o.speed > 0.5 || G.time - (o.smokeExitT || -9) < 0.6 ? 'peek' : (o.stillT > 0.4 && da < XHAIR_TOL ? 'hold' : 'react');
       sp = o.spot[t.id] = { first: G.time, last: G.time, ready: G.time + reactionTime(o, t, d, da, kind), vis: true, kind };
+      if (!sp0 && G.phase === 'live') { const V = G.v10; if (kind === 'peek') { V.movN++; if (da < XHAIR_ON) V.movOn++; } else if (o.speed < 0.3) { V.holdN++; if (da < XHAIR_ON) V.holdOn++; } }
     }
     sp.last = G.time; sp.vis = true;
     reportContact(o.team, t, 'seen', 0, o.id);
@@ -287,6 +292,12 @@ function kill(t, src, head, wname) {
     if (thruSmoke) src.stats.bfk = (src.stats.bfk || 0) + 1;
     if (exitSmoke) t.stats.exitD = (t.stats.exitD || 0) + 1;
     t.flashRec = null;
+    if (G.phase === 'live') { // v10 统计：阵亡时同时有几条敌方枪线；一打多的击杀/阵亡
+      const ne = G.players.filter(e => e.alive && e.team !== t.team && los(e, t)).length;
+      G.v10.expo[Math.min(3, ne)]++;
+      if (visibleEnemyCount(t) >= 2) G.v10.multiD++;
+      if (visibleEnemyCount(src) >= 1) G.v10.multiK++;
+    }
     t.killedHow = thruSmoke ? '穿烟' : exitSmoke ? '出烟' : isTrade ? '补枪' : supK ? '支援' : G.time < t.blindUntil ? '闪光' : kk === 'hold' ? '架枪' : kk === 'peek' ? '拉枪' : '';
     G.kills[G.kills.length - 1].how = t.killedHow;
     if (!G.khow) G.khow = {};
@@ -298,7 +309,7 @@ function kill(t, src, head, wname) {
     for (const m of alive(t.team)) {
       if (D(m, t) > 13 || m.planting || m.defusing || m.saving) continue;
       const dec = tradeDecision(m, src, t);
-      m.trade = { x: src.x, y: src.y, id: src.id, until: G.time + (dec.act === 'swing' ? 2.5 : 3.5), aimOnly: dec.act !== 'swing', act: dec.act };
+      m.trade = { x: src.x, y: src.y, vx: t.x, vy: t.y, id: src.id, until: G.time + (dec.act === 'swing' ? 2.5 : 3.5), aimOnly: dec.act !== 'swing', act: dec.act };
       if (dec.act === 'fall') { const r = retreatPoint(m, src); m.trade.back = r; }
       if (!logged && (dec.act !== 'swing' || rng() < 0.5)) { logged = true; log(`${m.name} ${dec.why}`, 'trade', m.team); }
     }

@@ -20,6 +20,7 @@ for (let s = S0; s < S0 + N; s++) {
   for (const p of G.players) for (const k of ['dive', 'bf', 'bfk', 'exitD']) out.smoke[k] = (out.smoke[k] || 0) + (p.stats[k] || 0);
   for (const k in G.v7) out.v7[k] = (out.v7[k] || 0) + G.v7[k];
   { const v = out.v9 || (out.v9 = { dry: 0, better: 0, pdry: 0, pref: 0, pickK: 0, kills: 0, xs: 0 }); v.dry += G.v9.dry; v.better += G.v9.pick.better; v.pdry += G.v9.pick.dry; v.pref += G.v9.pick.pref; v.swap = (v.swap || 0) + G.v9.pick.swap; v.pdie = (v.pdie || 0) + G.v9.pickDie; v.pickK += G.v9.pickK; v.kills += G.players.reduce((a, p) => a + p.stats.k, 0); v.xs += G.v9.xsite || 0; }
+  { const v = out.v10 || (out.v10 = {}); for (const k in G.v10) { const x = G.v10[k]; if (Array.isArray(x)) { v[k] = v[k] || x.map(() => 0); x.forEach((y, i) => v[k][i] += y); } else v[k] = (v[k] || 0) + x; } }
   out.stuck += G.stuck; out.duel.n += G.duel.n; out.duel.hw += G.duel.hw;
   for (const l of G.log) if (l.kind === 'trade') { const k = l.msg.split(' ').slice(1).join(' ').replace(/[ →].*$/, '').slice(0, 8); out.tradeLog[k] = (out.tradeLog[k] || 0) + 1; }
   for (const p of G.players) {
@@ -113,3 +114,6 @@ const F = R.filter(r => r.plan === 'fake');
 console.log(`反经济局 ${n} 回合 胜 ${n ? (w / n * 100).toFixed(0) : '-'}%  假打 ${F.length} 回合 骗动 ${F.filter(r => r.info.fakeBite).length}（${F.length ? (F.filter(r => r.info.fakeBite).length / F.length * 100).toFixed(0) : '-'}%） 回补 ${R.reduce((a, r) => a + (r.info.shiftBack || 0), 0)}`); }
 { const R = res.rounds; const s = k => R.reduce((a, r) => a + ((r.info && r.info[k]) || 0), 0);
 console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回不保 ${s('saveSkip')} 人`); }
+{ const v = res.v10, M = res.matches.length, ex = v.expo, en = ex.reduce((a, b) => a + b, 0);
+  console.log(`v10 首次看到敌人准星在位 移动方 ${pct(v.movOn, v.movN)}（${v.movN}） 站定方 ${pct(v.holdOn, v.holdN)}（${v.holdN}）  阵亡时枪线 0:${pct(ex[0], en)} 1:${pct(ex[1], en)} 2:${pct(ex[2], en)} 3+:${pct(ex[3], en)}  一打多 击杀 ${v.multiK} 阵亡 ${v.multiD}`);
+  console.log(`v10 预瞄 平滑 ${v.smooth} 分段 ${v.seg}（停顿 ${v.segStop}） 大拉补枪 ${v.swing}  拆枪线 ${v.split}（拆开 ${v.splitOK}）  每场耗时 ${(res.ms / M / 1000).toFixed(1)}s`); }

@@ -582,6 +582,44 @@ function renderFrame() {
   }
   // ---- 屏幕空间标签 ----
   g.setTransform(d, 0, 0, d, 0, 0);
+  // 准星落点：平滑预瞄贴在拐角墙边，分段/看得到时落在要清的点上，交火时在目标身上
+  if (G.phase !== 'buy') {
+    g.lineWidth = 1.3;
+    for (const p of G.players) {
+      if (!shown[p.id] || !p.alive || now < p.blindUntil) continue;
+      const tg = p.tgtId >= 0 ? G.players[p.tgtId] : null;
+      const L = tg && tg.alive ? D(p, tg) : p.preAimT > now - 0.2 && p.xhD ? p.xhD : rayDist(p.x, p.y, p.aim, 12);
+      const [cx, cy] = toScreen(p.x + Math.cos(p.aim) * L, p.y + Math.sin(p.aim) * L, 0.6);
+      g.beginPath(); g.moveTo(cx - 5, cy); g.lineTo(cx - 1.5, cy); g.moveTo(cx + 1.5, cy); g.lineTo(cx + 5, cy);
+      g.moveTo(cx, cy - 5); g.lineTo(cx, cy - 1.5); g.moveTo(cx, cy + 1.5); g.lineTo(cx, cy + 5);
+      g.globalAlpha = 0.7; g.strokeStyle = 'rgba(20,20,20,0.9)'; g.lineWidth = 3; g.stroke();
+      g.globalAlpha = 1; g.strokeStyle = TEAMS[p.team].color; g.lineWidth = 1.5; g.stroke();
+    }
+    g.globalAlpha = 1;
+  }
+  // 跟随的选手：画出此刻能看到他的敌方枪线
+  { const F = R.follow >= 0 ? G.players[R.follow] : null;
+    R.expoN = -1;
+    if (F && F.alive && G.phase === 'live') {
+      const foes = G.players.filter(e => e.alive && e.team !== F.team && los(e, F));
+      R.expoN = foes.length;
+      const [fx, fy] = toScreen(F.x, F.y, 0.6);
+      g.setLineDash([4, 3]); g.lineWidth = 1.4;
+      for (const e of foes) {
+        const [ex, ey] = toScreen(e.x, e.y, 0.6);
+        g.strokeStyle = TEAMS[e.team].color; g.globalAlpha = 0.75;
+        g.beginPath(); g.moveTo(ex, ey); g.lineTo(fx, fy); g.stroke();
+      }
+      g.setLineDash([]); g.globalAlpha = 1;
+    } }
+  if (R.expoN >= 0) {
+    const F = G.players[R.follow], [sx, sy] = toScreen(F.x, F.y, 1.4);
+    g.font = '700 12px system-ui, sans-serif'; g.textAlign = 'center';
+    const txt = `暴露枪线 ${R.expoN}`, w = g.measureText(txt).width + 10;
+    g.fillStyle = R.expoN >= 2 ? 'rgba(170,40,25,0.88)' : 'rgba(20,40,45,0.78)';
+    g.beginPath(); g.roundRect(sx - w / 2, sy - 50, w, 17, 4); g.fill();
+    g.fillStyle = '#fff'; g.fillText(txt, sx, sy - 37.5);
+  }
   if (R.labels && R.cam.z > 0.45) {
     g.font = '600 11px "Barlow Condensed", system-ui, sans-serif';
     g.textAlign = 'center';
