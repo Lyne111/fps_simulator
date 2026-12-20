@@ -57,7 +57,7 @@ const TEAMS = [
 
 const RULES = {
   buyTime: 6, roundTime: 100, spikeTime: 45, endTime: 4,
-  plantTime: 4, defuseTime: 7, defuseHalf: 3.5,
+  plantTime: 4, defuseTime: 7, defuseHalf: 3.5, blastR: 9,
   winTo: 13, halfRounds: 12,
   startMoney: 800, otMoney: 5000, maxMoney: 9000,
   winBonus: 3000, lossBonus: [1900, 2400, 2900], killBonus: 200, plantBonus: 300, saveBonus: 1000,

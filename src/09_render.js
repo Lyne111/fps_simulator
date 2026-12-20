@@ -464,9 +464,16 @@ function renderFrame() {
     if (sp.state === 'planted') {
       const left = RULES.spikeTime - (now - sp.plantT);
       const blink = Math.sin(now * (left < 10 ? 18 : 7)) > 0;
+      // v11.4 爆炸范围：地面上的虚线圈，越接近爆炸越红，最后 10 秒闪烁
+      const BR = RULES.blastR, k = clamp(1 - left / RULES.spikeTime, 0, 1);
+      const pulse = left < 10 ? 0.5 + 0.5 * Math.sin(now * (left < 5 ? 16 : 8)) : 0;
+      g.beginPath(); g.ellipse(x, y, BR * TW / 2 * 1.414, BR * TH / 2 * 1.414, 0, 0, Math.PI * 2);
+      g.fillStyle = `rgba(255,60,30,${0.03 + 0.07 * k + 0.07 * pulse})`; g.fill();
+      g.setLineDash([7, 6]); g.lineDashOffset = -now * 12;
+      g.strokeStyle = `rgba(255,70,40,${0.3 + 0.35 * k + 0.3 * pulse})`; g.lineWidth = 1.6 + pulse; g.stroke();
+      g.setLineDash([]); g.lineDashOffset = 0;
       g.strokeStyle = 'rgba(230,50,30,0.5)'; g.lineWidth = 1.5;
-      const rr2 = 9 * 1.414;
-      g.beginPath(); g.ellipse(x, y, rr2 * TW / 2 / 1.414 * 0.25 * (1 + (now * 1.5 % 1)), rr2 * TH / 2 / 1.414 * 0.25 * (1 + (now * 1.5 % 1)), 0, 0, Math.PI * 2); g.stroke();
+      g.beginPath(); g.ellipse(x, y, 3 * TW / 2 * (1 + (now * 1.5 % 1)) * 0.5, 3 * TH / 2 * (1 + (now * 1.5 % 1)) * 0.5, 0, 0, Math.PI * 2); g.stroke();
       g.fillStyle = blink ? '#ff3b1f' : '#8a1a0c';
       g.beginPath(); g.moveTo(x, y - 7); g.lineTo(x + 5, y - 2); g.lineTo(x, y + 3); g.lineTo(x - 5, y - 2); g.closePath(); g.fill();
     } else {
@@ -558,14 +565,27 @@ function renderFrame() {
       const [x, y] = iso(f.x, f.y, 0.6);
       g.strokeStyle = `rgba(255,80,60,${1 - age / 0.6})`; g.lineWidth = 2;
       g.beginPath(); g.arc(x, y, 4 + age * 30, 0, Math.PI * 2); g.stroke();
-    } else if (f.k === 'boom' && age < 1.6) {
-      const [x, y] = iso(f.x, f.y, 0.5);
-      const gr = g.createRadialGradient(x, y, 2, x, y, 30 + age * 220);
-      gr.addColorStop(0, `rgba(255,240,200,${1 - age / 1.6})`); gr.addColorStop(0.4, `rgba(255,120,40,${0.8 * (1 - age / 1.6)})`); gr.addColorStop(1, 'rgba(200,40,10,0)');
-      g.fillStyle = gr; g.beginPath(); g.arc(x, y, 30 + age * 220, 0, Math.PI * 2); g.fill();
+    } else if (f.k === 'boom' && age < 2.4) {
+      // v11.4 爆炸：火球在 0.45 秒内铺满整个爆炸范围，再慢慢褪去；外缘一圈冲击波
+      const [x, y] = iso(f.x, f.y, 0);
+      const BR = RULES.blastR * TW / 2 * 1.414, e = 1 - Math.pow(1 - clamp(age / 0.45, 0, 1), 3), fade = clamp(1 - (age - 0.45) / 1.95, 0, 1);
+      g.save(); g.translate(x, y); g.scale(1, TH / TW);
+      const rr = Math.max(4, BR * e);
+      const gr = g.createRadialGradient(0, 0, 2, 0, 0, rr);
+      gr.addColorStop(0, `rgba(255,245,210,${0.95 * fade})`); gr.addColorStop(0.45, `rgba(255,140,50,${0.75 * fade})`); gr.addColorStop(0.85, `rgba(220,50,20,${0.5 * fade})`); gr.addColorStop(1, 'rgba(160,20,10,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(0, 0, rr, 0, Math.PI * 2); g.fill();
+      const sw = BR * (0.6 + age * 0.9);
+      g.strokeStyle = `rgba(255,220,160,${0.7 * clamp(1 - age / 1.2, 0, 1)})`; g.lineWidth = 4 * TW / TH;
+      g.beginPath(); g.arc(0, 0, sw, 0, Math.PI * 2); g.stroke();
+      g.restore();
+      // 火柱
+      const [hx, hy] = iso(f.x, f.y, 0.5);
+      const col = g.createRadialGradient(hx, hy - 20 * e, 2, hx, hy - 20 * e, 40 + 60 * e);
+      col.addColorStop(0, `rgba(255,250,230,${fade})`); col.addColorStop(1, 'rgba(255,120,40,0)');
+      g.fillStyle = col; g.beginPath(); g.arc(hx, hy - 20 * e, 40 + 60 * e, 0, Math.PI * 2); g.fill();
     }
   }
-  if (G.fx.length > 400) G.fx = G.fx.filter(f => now - f.t < 2);
+  if (G.fx.length > 400) G.fx = G.fx.filter(f => now - f.t < 2.5);
   // 烟雾
   for (const s of G.smokes) {
     const grow = clamp((now - s.t0) / 0.6, 0, 1), fade = clamp((s.t1 + 1.2 - now) / 1.2, 0, 1);

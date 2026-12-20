@@ -316,7 +316,7 @@ const TEAMS = [
 
 const RULES = {
   buyTime: 6, roundTime: 100, spikeTime: 45, endTime: 4,
-  plantTime: 4, defuseTime: 7, defuseHalf: 3.5,
+  plantTime: 4, defuseTime: 7, defuseHalf: 3.5, blastR: 9,
   winTo: 13, halfRounds: 12,
   startMoney: 800, otMoney: 5000, maxMoney: 9000,
   winBonus: 3000, lossBonus: [1900, 2400, 2900], killBonus: 200, plantBonus: 300, saveBonus: 1000,
@@ -1446,7 +1446,7 @@ function resetPlayer(p, pos, facing) {
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
     stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
-    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null,
+    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false,
   });
 }
 
@@ -1730,14 +1730,14 @@ function kill(t, src, head, wname) {
     reportContact(t.team, src, 'shot', 0, t.id);
     let logged = false;
     for (const m of alive(t.team)) {
-      if (D(m, t) > 13 || m.planting || m.defusing || m.saving) continue;
+      if (D(m, t) > 13 || m.planting || m.defusing || m.saving || m.blastEsc) continue;
       const dec = tradeDecision(m, src, t);
       m.trade = { x: src.x, y: src.y, vx: t.x, vy: t.y, id: src.id, until: G.time + (dec.act === 'swing' ? 2.5 : 3.5), aimOnly: dec.act !== 'swing', act: dec.act };
       if (dec.act === 'fall') { const r = retreatPoint(m, src); m.trade.back = r; }
       if (!logged && (dec.act !== 'swing' || rng() < 0.5)) { logged = true; log(`${m.name} ${dec.why}`, 'trade', m.team); }
     }
   }
-  G.feed.unshift({ k: src ? src.name : '燃烧', kt: src ? src.team : -1, v: t.name, vt: t.team, w: wname || '', head, t: G.time, how: t.killedHow || '' });
+  G.feed.unshift({ k: src ? src.name : wname === '爆炸' ? '炸弹' : '燃烧', kt: src ? src.team : -1, v: t.name, vt: t.team, w: wname || '', head, t: G.time, how: t.killedHow || '' });
   t.killedHow = '';
   if (G.feed.length > 6) G.feed.pop();
   G.fx.push({ k: 'death', x: t.x, y: t.y, t: G.time, team: t.team });
@@ -1959,6 +1959,7 @@ function log(msg, kind = '', team = -1) {
 // task: { kind:'go'|'plant'|'defuse'|'pickup', pos, aim, mode:'run'|'walk'|'auto', label, entry }
 // 非交火的站位任务：到了要站着等的点，挪到附近的掩体边（看住任务的瞄准方向，以及 watch 里的其他入口）
 function setTask(p, t) {
+  if (p.blastEsc && !(t && t.blast)) return; // 正在撤出爆炸范围
   if (p.saving && !(t && t.save)) return; // 决定保枪的人不再接别的任务
   if (p.hunting && !(t && t.hunt)) return; // 去搜保枪人员的人同理
   if (t && t.kind === 'go' && t.pos && !t.noCover && !p.saving) {
@@ -2216,7 +2217,7 @@ function pickupTick(p, now) {
   }
   if (now < p.pickT || !G.drops.length || G.phase !== 'live') return;
   p.pickT = now + 0.5;
-  if (p.planting || p.defusing || p.saving || RULES.roundTime - G.t < 5 && G.spike.state !== 'planted') return;
+  if (p.planting || p.defusing || p.saving || p.blastEsc || RULES.roundTime - G.t < 5 && G.spike.state !== 'planted') return;
   const dry = p.mag + p.ammo <= 0 || p.dry;
   // 经济局拿手枪的人更积极去捡长枪：交火间隙更短、范围更大
   const ecoP = WEAPONS[p.weapon].type === 'pistol';
@@ -2411,7 +2412,7 @@ function playerUpdate(p) {
             holdStill = losGrid(p.x, p.y, tr.x, tr.y);
             p.intent = `架住 ${byId(tr.id).name} 的出口`;
           } else p.trade = null;
-          if (p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && p.st.aggr > 62 && p.hp > 60 && (p.team === G.atk || G.spike.state === 'planted') &&
+          if (p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && !p.blastEsc && p.st.aggr > 62 && p.hp > 60 && (p.team === G.atk || G.spike.state === 'planted') &&
             alive(p.team).length >= alive(1 - p.team).length && rng() < 0.03 + p.st.aggr / 2500) {
             p.chase = { x: p.lastEnemy.x, y: p.lastEnemy.y, until: now + 2.5 };
           }
@@ -3151,12 +3152,7 @@ function postPlantTick(br, team) {
   }
   const defuser = G.spike.defuser != null ? byId(G.spike.defuser) : null;
   for (const p of ps) {
-    // 包快炸了：没人拆就撤出爆炸范围保枪
-    if (!defuser && left < RULES.defuseTime + 1.5 && D(p, G.spike) < 10.5 && (!p.task || p.task.label !== '撤出爆炸范围')) {
-      const a = ang(G.spike, p); let q = P(G.spike.x + Math.cos(a) * 12, G.spike.y + Math.sin(a) * 12);
-      if (!walkP(q.x, q.y)) q = br.post && br.post.filter(c => c.d > 10).sort((x, y) => D(x, p) - D(y, p))[0] || q;
-      if (walkP(q.x, q.y)) { setTask(p, goTask(q, G.spike, '撤出爆炸范围', 'run')); continue; }
-    }
+    if (p.blastEsc) continue; // 包快炸了，正在撤出爆炸范围（见 07_blast.js）
     // 关键对枪：有人在拆包，而且拆完时间还够 → 必须去打断
     if (defuser && (G.spike.defProg >= RULES.defuseHalf || RULES.defuseTime - G.spike.defProg < left - 0.5)) {
       if (p.util.molly && !p.utilReq.length && !br.ppMolly) { reqUtil(p, 'molly', G.spike, G.time); br.ppMolly = true; log(`${p.name} 听到拆包，燃烧封拆`, 'call', team); }
@@ -3915,6 +3911,90 @@ function laneTick(br, team, ps) {
   }
 }
 
+// ======================= v11.4 雷包爆炸范围 =======================
+// 包炸的那一刻，RULES.blastR 以内的人全部被炸死（墙挡不住）。
+// 包下了以后算一张"从每一格走出爆炸范围要几步"的距离场，双方按剩余时间判断什么时候必须撤：
+//   进攻方：没人在拆、或者拆包的人拆不完 → 留够走出去的时间就撤；
+//   防守方：自己或队友还拆得完就不撤；拆不完（正在拆的也一样）→ 放弃拆包，撤出范围保命保枪。
+// 纪律高的人留的余量大，纪律低的人更贪，最后一刻才走。
+let BLAST = null; // { x, y, d: Int32Array（到范围外最近安全格的步数） }
+function blastField() {
+  const sp = G.spike;
+  if (BLAST && BLAST.x === sp.x && BLAST.y === sp.y) return BLAST;
+  const d = new Int32Array(MW * MH), safe = [], R = RULES.blastR + 1;
+  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++)
+    if (walk(x, y) && Math.hypot(x + 0.5 - sp.x, y + 0.5 - sp.y) > R) safe.push(P(x + 0.5, y + 0.5));
+  bfsFrom(safe, d);
+  BLAST = { x: sp.x, y: sp.y, d };
+  return BLAST;
+}
+function blastSteps(x, y) { const v = blastField().d[(y | 0) * MW + (x | 0)]; return v >= 1e9 ? 20 : v; }
+const blastExitTime = p => blastSteps(p.x, p.y) / RULES.runSpeed;
+// 沿距离场往下走，找到最近的范围外格子
+function blastExitPoint(p) {
+  const f = blastField().d;
+  let x = p.x | 0, y = p.y | 0;
+  for (let k = 0; k < 80 && f[y * MW + x] > 0; k++) {
+    let bx = x, by = y, bv = f[y * MW + x];
+    for (const [dx, dy] of N8) {
+      if (dx && dy) continue;
+      const nx = x + dx, ny = y + dy;
+      if (walk(nx, ny) && f[ny * MW + nx] < bv) { bv = f[ny * MW + nx]; bx = nx; by = ny; }
+    }
+    if (bx === x && by === y) break;
+    x = bx; y = by;
+  }
+  // 再往外多走一点，别站在边上
+  const a = ang(G.spike, P(x + 0.5, y + 0.5));
+  for (const ext of [1.5, 1, 0.5, 0]) {
+    const q = P(x + 0.5 + Math.cos(a) * ext, y + 0.5 + Math.sin(a) * ext);
+    if (walkP(q.x, q.y)) return q;
+  }
+  return P(x + 0.5, y + 0.5);
+}
+// 还要多少秒才能拆完（拆过一半有进度保留）
+const defuseLeftFor = p => RULES.defuseTime - (p.defusing ? G.spike.defProg : (G.spike.defProg >= RULES.defuseHalf ? RULES.defuseHalf : 0));
+function startBlastEscape(p, why) {
+  if (p.defusing) { p.defusing = false; if (G.spike.defuser === p.id) G.spike.defuser = null; }
+  p.trade = null; p.chase = null; p.pick = null;
+  p.blastEsc = true; G.v11.blastEsc[p.team === G.atk ? 0 : 1]++;
+  const q = blastExitPoint(p);
+  setTask(p, { ...goTask(q, G.spike, '撤出爆炸范围', 'run'), noCover: true, blast: true, save: p.saving, hunt: !!p.hunting });
+  log(`${p.name} ${why}`, 'call', p.team);
+}
+function blastTick(team) {
+  if (G.spike.state !== 'planted') return;
+  const left = spikeLeft();
+  if (left > 15) return;
+  const defuser = G.spike.defuser != null ? byId(G.spike.defuser) : null;
+  const defCanFinish = defuser && defuseLeftFor(defuser) <= left - 0.15;
+  for (const p of alive(team)) {
+    if (p.blastEsc || D(p, G.spike) > RULES.blastR + 0.8) continue;
+    const ex = blastExitTime(p), margin = 0.5 + p.st.disc / 100 * 1.0;
+    if (team === G.atk) {
+      if (defCanFinish) continue; // 有人拆得完：留下来打断（原有逻辑）
+      if (left > ex + margin) continue;
+      startBlastEscape(p, `包还剩 ${left.toFixed(1)} 秒，撤出爆炸范围`);
+    } else {
+      if (defCanFinish) continue; // 队友（或自己）拆得完
+      if (!p.defusing && travelDist(p, G.spike) / RULES.runSpeed + defuseLeftFor(p) < left - 0.3) continue; // 自己赶过去还拆得完
+      if (left > ex + margin) continue;
+      startBlastEscape(p, p.defusing ? `算了一下拆不完（还要 ${defuseLeftFor(p).toFixed(1)} 秒），放弃拆包撤出爆炸范围` : `来不及拆了，撤出爆炸范围`);
+    }
+  }
+}
+// 爆炸：范围内全部阵亡（算进死亡数，击杀栏显示"炸弹"）
+function detonate() {
+  const sp = G.spike, dead = [];
+  G.fx.push({ k: 'boom', x: sp.x, y: sp.y, t: G.time });
+  for (const p of G.players) if (p.alive && D(p, sp) < RULES.blastR) {
+    kill(p, null, false, '爆炸'); dead.push(p.name);
+    G.v11.blastD[p.team === G.atk ? 0 : 1]++;
+  }
+  for (const p of G.players) if (p.alive && p.blastEsc) G.v11.blastOK[p.team === G.atk ? 0 : 1]++;
+  log(dead.length ? `炸弹爆炸！${dead.join('、')} 没撤出爆炸范围，被炸死` : '炸弹爆炸！', 'spike', G.atk);
+}
+
 // ======================= 保枪与缴枪（v11） =======================
 // 保枪：跑到离对方尽量远、入口少、有掩体的角落；离得够远后静步，到位后架住来路；发现有人靠近就换地方
 // 缴枪：对方先要"察觉到"有人在保枪（看到/听到他往远处走，或者到时间还没人来的推断），
@@ -4156,7 +4236,7 @@ function newMatch(seed) {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
-    log: [], feed: [], history: [], rs: [], stuck: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v11: { saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0, dlSum: 0, dlN: 0 })), thinkT: 0, firstBlood: false, planted: false,
+    log: [], feed: [], history: [], rs: [], stuck: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0, dlSum: 0, dlN: 0 })), thinkT: 0, firstBlood: false, planted: false,
     lossStreak: [0, 0],
     mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0 })),
   };
@@ -4262,7 +4342,7 @@ function buy(team) {
 // 切换地图：重建地形、点位、情报缓存
 function loadMap(id) {
   applyMapData(id); buildWallCost(); buildNav(); buildIntelStatic(); resetAimCache();
-  SUPP_SPOTS = null; HIDE_SPOTS = null;
+  SUPP_SPOTS = null; HIDE_SPOTS = null; BLAST = null;
 }
 function step() {
   for (const p of G.players) { p.px = p.x; p.py = p.y; p.pa = p.aim; }
@@ -4294,7 +4374,7 @@ function step() {
     if (G.phase !== 'live') return;
     defenseTick(G.brains[1 - G.atk], 1 - G.atk);
     supportTick(0); supportTick(1);
-    for (const t of [0, 1]) { saveTick(t); inferSavers(t); huntTick(t); }
+    for (const t of [0, 1]) { saveTick(t); inferSavers(t); huntTick(t); blastTick(t); }
   }
   visionStep();
   for (const p of G.players) { playerUpdate(p); if (G.phase !== 'live') return; }
@@ -4345,9 +4425,7 @@ function checkEnd() {
   if (G.spike.state === 'planted') {
     if (G.time - G.spike.plantT >= RULES.spikeTime) {
       G.spike.state = 'exploded';
-      G.fx.push({ k: 'boom', x: G.spike.x, y: G.spike.y, t: G.time });
-      for (const p of G.players) if (p.alive && D(p, G.spike) < 9) { p.alive = false; p.hp = 0; G.corpses.push({ x: p.x, y: p.y, team: p.team, aim: p.aim }); }
-      log('炸弹爆炸！', 'spike', G.atk);
+      detonate();
       endRound(G.atk, 'detonate');
     } else if (d === 0) endRound(G.atk, 'elim');
   } else {
@@ -4886,9 +4964,16 @@ function renderFrame() {
     if (sp.state === 'planted') {
       const left = RULES.spikeTime - (now - sp.plantT);
       const blink = Math.sin(now * (left < 10 ? 18 : 7)) > 0;
+      // v11.4 爆炸范围：地面上的虚线圈，越接近爆炸越红，最后 10 秒闪烁
+      const BR = RULES.blastR, k = clamp(1 - left / RULES.spikeTime, 0, 1);
+      const pulse = left < 10 ? 0.5 + 0.5 * Math.sin(now * (left < 5 ? 16 : 8)) : 0;
+      g.beginPath(); g.ellipse(x, y, BR * TW / 2 * 1.414, BR * TH / 2 * 1.414, 0, 0, Math.PI * 2);
+      g.fillStyle = `rgba(255,60,30,${0.03 + 0.07 * k + 0.07 * pulse})`; g.fill();
+      g.setLineDash([7, 6]); g.lineDashOffset = -now * 12;
+      g.strokeStyle = `rgba(255,70,40,${0.3 + 0.35 * k + 0.3 * pulse})`; g.lineWidth = 1.6 + pulse; g.stroke();
+      g.setLineDash([]); g.lineDashOffset = 0;
       g.strokeStyle = 'rgba(230,50,30,0.5)'; g.lineWidth = 1.5;
-      const rr2 = 9 * 1.414;
-      g.beginPath(); g.ellipse(x, y, rr2 * TW / 2 / 1.414 * 0.25 * (1 + (now * 1.5 % 1)), rr2 * TH / 2 / 1.414 * 0.25 * (1 + (now * 1.5 % 1)), 0, 0, Math.PI * 2); g.stroke();
+      g.beginPath(); g.ellipse(x, y, 3 * TW / 2 * (1 + (now * 1.5 % 1)) * 0.5, 3 * TH / 2 * (1 + (now * 1.5 % 1)) * 0.5, 0, 0, Math.PI * 2); g.stroke();
       g.fillStyle = blink ? '#ff3b1f' : '#8a1a0c';
       g.beginPath(); g.moveTo(x, y - 7); g.lineTo(x + 5, y - 2); g.lineTo(x, y + 3); g.lineTo(x - 5, y - 2); g.closePath(); g.fill();
     } else {
@@ -4980,14 +5065,27 @@ function renderFrame() {
       const [x, y] = iso(f.x, f.y, 0.6);
       g.strokeStyle = `rgba(255,80,60,${1 - age / 0.6})`; g.lineWidth = 2;
       g.beginPath(); g.arc(x, y, 4 + age * 30, 0, Math.PI * 2); g.stroke();
-    } else if (f.k === 'boom' && age < 1.6) {
-      const [x, y] = iso(f.x, f.y, 0.5);
-      const gr = g.createRadialGradient(x, y, 2, x, y, 30 + age * 220);
-      gr.addColorStop(0, `rgba(255,240,200,${1 - age / 1.6})`); gr.addColorStop(0.4, `rgba(255,120,40,${0.8 * (1 - age / 1.6)})`); gr.addColorStop(1, 'rgba(200,40,10,0)');
-      g.fillStyle = gr; g.beginPath(); g.arc(x, y, 30 + age * 220, 0, Math.PI * 2); g.fill();
+    } else if (f.k === 'boom' && age < 2.4) {
+      // v11.4 爆炸：火球在 0.45 秒内铺满整个爆炸范围，再慢慢褪去；外缘一圈冲击波
+      const [x, y] = iso(f.x, f.y, 0);
+      const BR = RULES.blastR * TW / 2 * 1.414, e = 1 - Math.pow(1 - clamp(age / 0.45, 0, 1), 3), fade = clamp(1 - (age - 0.45) / 1.95, 0, 1);
+      g.save(); g.translate(x, y); g.scale(1, TH / TW);
+      const rr = Math.max(4, BR * e);
+      const gr = g.createRadialGradient(0, 0, 2, 0, 0, rr);
+      gr.addColorStop(0, `rgba(255,245,210,${0.95 * fade})`); gr.addColorStop(0.45, `rgba(255,140,50,${0.75 * fade})`); gr.addColorStop(0.85, `rgba(220,50,20,${0.5 * fade})`); gr.addColorStop(1, 'rgba(160,20,10,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(0, 0, rr, 0, Math.PI * 2); g.fill();
+      const sw = BR * (0.6 + age * 0.9);
+      g.strokeStyle = `rgba(255,220,160,${0.7 * clamp(1 - age / 1.2, 0, 1)})`; g.lineWidth = 4 * TW / TH;
+      g.beginPath(); g.arc(0, 0, sw, 0, Math.PI * 2); g.stroke();
+      g.restore();
+      // 火柱
+      const [hx, hy] = iso(f.x, f.y, 0.5);
+      const col = g.createRadialGradient(hx, hy - 20 * e, 2, hx, hy - 20 * e, 40 + 60 * e);
+      col.addColorStop(0, `rgba(255,250,230,${fade})`); col.addColorStop(1, 'rgba(255,120,40,0)');
+      g.fillStyle = col; g.beginPath(); g.arc(hx, hy - 20 * e, 40 + 60 * e, 0, Math.PI * 2); g.fill();
     }
   }
-  if (G.fx.length > 400) G.fx = G.fx.filter(f => now - f.t < 2);
+  if (G.fx.length > 400) G.fx = G.fx.filter(f => now - f.t < 2.5);
   // 烟雾
   for (const s of G.smokes) {
     const grow = clamp((now - s.t0) / 0.6, 0, 1), fade = clamp((s.t1 + 1.2 - now) / 1.2, 0, 1);

@@ -576,12 +576,7 @@ function postPlantTick(br, team) {
   }
   const defuser = G.spike.defuser != null ? byId(G.spike.defuser) : null;
   for (const p of ps) {
-    // 包快炸了：没人拆就撤出爆炸范围保枪
-    if (!defuser && left < RULES.defuseTime + 1.5 && D(p, G.spike) < 10.5 && (!p.task || p.task.label !== '撤出爆炸范围')) {
-      const a = ang(G.spike, p); let q = P(G.spike.x + Math.cos(a) * 12, G.spike.y + Math.sin(a) * 12);
-      if (!walkP(q.x, q.y)) q = br.post && br.post.filter(c => c.d > 10).sort((x, y) => D(x, p) - D(y, p))[0] || q;
-      if (walkP(q.x, q.y)) { setTask(p, goTask(q, G.spike, '撤出爆炸范围', 'run')); continue; }
-    }
+    if (p.blastEsc) continue; // 包快炸了，正在撤出爆炸范围（见 07_blast.js）
     // 关键对枪：有人在拆包，而且拆完时间还够 → 必须去打断
     if (defuser && (G.spike.defProg >= RULES.defuseHalf || RULES.defuseTime - G.spike.defProg < left - 0.5)) {
       if (p.util.molly && !p.utilReq.length && !br.ppMolly) { reqUtil(p, 'molly', G.spike, G.time); br.ppMolly = true; log(`${p.name} 听到拆包，燃烧封拆`, 'call', team); }

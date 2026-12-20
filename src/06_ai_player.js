@@ -2,6 +2,7 @@
 // task: { kind:'go'|'plant'|'defuse'|'pickup', pos, aim, mode:'run'|'walk'|'auto', label, entry }
 // 非交火的站位任务：到了要站着等的点，挪到附近的掩体边（看住任务的瞄准方向，以及 watch 里的其他入口）
 function setTask(p, t) {
+  if (p.blastEsc && !(t && t.blast)) return; // 正在撤出爆炸范围
   if (p.saving && !(t && t.save)) return; // 决定保枪的人不再接别的任务
   if (p.hunting && !(t && t.hunt)) return; // 去搜保枪人员的人同理
   if (t && t.kind === 'go' && t.pos && !t.noCover && !p.saving) {
@@ -259,7 +260,7 @@ function pickupTick(p, now) {
   }
   if (now < p.pickT || !G.drops.length || G.phase !== 'live') return;
   p.pickT = now + 0.5;
-  if (p.planting || p.defusing || p.saving || RULES.roundTime - G.t < 5 && G.spike.state !== 'planted') return;
+  if (p.planting || p.defusing || p.saving || p.blastEsc || RULES.roundTime - G.t < 5 && G.spike.state !== 'planted') return;
   const dry = p.mag + p.ammo <= 0 || p.dry;
   // 经济局拿手枪的人更积极去捡长枪：交火间隙更短、范围更大
   const ecoP = WEAPONS[p.weapon].type === 'pistol';
@@ -454,7 +455,7 @@ function playerUpdate(p) {
             holdStill = losGrid(p.x, p.y, tr.x, tr.y);
             p.intent = `架住 ${byId(tr.id).name} 的出口`;
           } else p.trade = null;
-          if (p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && p.st.aggr > 62 && p.hp > 60 && (p.team === G.atk || G.spike.state === 'planted') &&
+          if (p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && !p.blastEsc && p.st.aggr > 62 && p.hp > 60 && (p.team === G.atk || G.spike.state === 'planted') &&
             alive(p.team).length >= alive(1 - p.team).length && rng() < 0.03 + p.st.aggr / 2500) {
             p.chase = { x: p.lastEnemy.x, y: p.lastEnemy.y, until: now + 2.5 };
           }

@@ -117,6 +117,7 @@ console.log(`反经济局 ${n} 回合 胜 ${n ? (w / n * 100).toFixed(0) : '-'}%
 console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回不保 ${s('saveSkip')} 人`); }
 { const v = res.v11;
   console.log(`v11 保枪 攻${v.saveN[0]}人 保成${v.saveOK[0]} | 守${v.saveN[1]}人 保成${v.saveOK[1]}  换藏身点 ${v.relocate}  察觉 看到${v.det.seen} 听到${v.det.heard} 推断${v.det.infer}  不搜 ${v.skip}  出动 ${v.huntDec} 次 ${v.huntN} 人  搜到击杀 ${v.huntKill}  搜人阵亡 ${v.huntDeath}  缴枪(保枪者被杀) ${v.conf} ${JSON.stringify(v.confW)}`); }
+  { const v = res.v11; console.log(`v11.4 爆炸 撤离 攻${v.blastEsc[0]} 守${v.blastEsc[1]}  撤成 攻${v.blastOK[0]} 守${v.blastOK[1]}  被炸死 攻${v.blastD[0]} 守${v.blastD[1]}`); }
 { const v = res.v10, M = res.matches.length, ex = v.expo, en = ex.reduce((a, b) => a + b, 0);
   console.log(`v10 首次看到敌人准星在位 移动方 ${pct(v.movOn, v.movN)}（${v.movN}） 站定方 ${pct(v.holdOn, v.holdN)}（${v.holdN}）  阵亡时枪线 0:${pct(ex[0], en)} 1:${pct(ex[1], en)} 2:${pct(ex[2], en)} 3+:${pct(ex[3], en)}  一打多 击杀 ${v.multiK} 阵亡 ${v.multiD}`);
   console.log(`v10 预瞄 平滑 ${v.smooth} 分段 ${v.seg}（停顿 ${v.segStop}） 大拉补枪 ${v.swing}  拆枪线 ${v.split}（拆开 ${v.splitOK}）  每场耗时 ${(res.ms / M / 1000).toFixed(1)}s`); }
