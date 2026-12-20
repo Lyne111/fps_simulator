@@ -1028,6 +1028,30 @@ function defenseTick(br, team) {
     G.clearPts[team] = CLEAR_PTS[site].slice(0, 6);
   }
 
+  // v11.5 剩下的进攻方位置都清楚：每个人最后被发现的位置离这边太远，按时间算还走不过来，而且都在另一个点那边
+  // → 这边不用再守了，所有人去那个点（集合后一起进点，没下包就阻止下包）。典型场景：残局 1v1，对面最后一人在 B 点被看到，A 点的人还傻守着
+  if (!br.retake && G.spike.state !== 'planted') {
+    const atk = alive(G.atk), known = new Map(contactsOf(team, 10).map(c => [c.id, c]));
+    if (atk.length && atk.length <= 2 && atk.every(e => known.has(e.id))) {
+      for (const site of ['A', 'B']) {
+        const os = other(site), S = SITES[os];
+        const cs = atk.map(e => known.get(e.id));
+        const far = cs.every(c => inSiteArea(c, os) && travelDist(c, SITES[site].center) / RULES.runSpeed > G.time - c.t + 5);
+        if (!far) continue;
+        const movers = ps.filter(p => br.area[p.id] !== os && !p.saving && !p.hunting);
+        if (!movers.length) continue;
+        for (const p of movers) { br.area[p.id] = os; setTask(p, goTask(nearestRetake(p, os), S.center, `补防 ${os}（对面位置都清楚）`, 'run')); }
+        const prev = br.push && br.push.site === os && !br.push.done ? br.push : null;
+        br.push = { site: os, ids: [...new Set([...(prev ? prev.ids : []), ...movers.map(p => p.id)])], t0: prev ? prev.t0 : G.time };
+        br.rot[os] = G.time; br.rotLevel[os] = 2;
+        G.clearPts[team] = CLEAR_PTS[os].slice(0, 6);
+        G.v11.allKnownRot = (G.v11.allKnownRot || 0) + 1;
+        log(`进攻方剩下 ${atk.length} 人的位置都清楚（都在 ${os} 点那边，赶不过来），${movers.map(p => p.name).join('、')} 不守 ${site} 了，去 ${os} 点`, 'call', team);
+        break;
+      }
+    }
+  }
+
   // 集合完毕后一起进点（未下包时阻止下包）
   const pu = br.push;
   if (pu && !pu.done) {
