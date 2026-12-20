@@ -5,17 +5,33 @@ const PHASE_NAMES = { setup: '准备', control: '控图拿信息', gather: '集�
 const UTIL_SHORT = { smoke: '烟', flash: '闪', molly: '火', recon: '侦', wire: '线', dash: '冲' };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// 枪械剪影（viewBox 48x16，朝右）与小图标
+const GUN_SVG = (() => {
+  const g = d => `<svg viewBox="0 0 48 16" aria-hidden="true"><path fill="currentColor" d="${d}"/></svg>`;
+  return {
+    pistol: g('M14 4h14v4h-8l-1 1v5h-4l1-6h-2z'),
+    sentry: g('M12 4h18v1h2v3h-11l-1 1v5h-4l1-6h-5z'),
+    magnum: g('M10 4h20v3h-6v2l-2 1h-2l-1 4h-4l1-5-2-1h-4z'),
+    viper: g('M4 6h6V4h20v2h4v3H26l-1 6h-3l-1-6h-2l-1 4h-3l1-4H10v2H4z'),
+    falcon: g('M1 6l6-1h4V4h24v1h9v2h-9v2h-7l-2 5h-3l1-5h-3l-1 3h-3l1-3h-6l-6 2H1z'),
+    longbow: g('M1 7l7-2h4V5h6V3h6v2h23v2H26v2h-5l-2 5h-3l1-5h-5l-5 2H1zM18 3h7v1h-7z'),
+  };
+})();
+const ICON = {
+  light: '<svg class="ic" viewBox="0 0 12 14" aria-label="轻甲"><path fill="none" stroke="#9fd3ff" stroke-width="1.4" d="M6 1l4.5 2v4c0 3-2 5-4.5 6-2.5-1-4.5-3-4.5-6V3z"/><path fill="#9fd3ff" d="M6 1v12c-2.5-1-4.5-3-4.5-6V3z"/></svg>',
+  heavy: '<svg class="ic" viewBox="0 0 12 14" aria-label="重甲"><path fill="#9fd3ff" d="M6 1l4.5 2v4c0 3-2 5-4.5 6-2.5-1-4.5-3-4.5-6V3z"/></svg>',
+  bomb: '<svg class="ic" viewBox="0 0 14 14" aria-label="炸弹"><rect x="1.5" y="4" width="11" height="8" rx="1.5" fill="#ff7a5c"/><rect x="5" y="1.5" width="4" height="3" fill="#ffb38a"/></svg>',
+};
 function buildUI() {
   for (const t of [0, 1]) {
     const T = TEAMS[t];
     $(t ? 'sideR' : 'sideL').innerHTML =
       `<div class="th" style="--tc:${T.color}"><span style="color:${T.color};font-size:17px;font-weight:700">${esc(T.name)}</span><span id="ec${t}"></span></div>` +
       T.players.map((d, i) => `<button class="card" id="c${t * 5 + i}" style="--tc:${T.color}">
-        <div class="r1"><span><span class="nm">${esc(d.name)}</span><span class="role" title="用枪偏好：${prefName(d)}">${ROLES[d.role].name} · ${prefName(d)}</span></span><span class="money"></span></div>
+        <div class="r1"><span><span class="nm">${esc(d.name)}</span><span class="role">${ROLES[d.role].name}</span></span><span class="money"></span></div>
         <div class="bar"><i></i><u></u></div>
-        <div class="r2"><span class="wpn"></span><span class="kda"></span></div>
-        <div class="intent"></div><div class="r3"><div class="ut"></div>
-        <div class="att" title="静态瞄准 ${d.aimS} · 动态瞄准 ${d.aimD} · 急停 ${d.stop} · 纪律 ${d.disc}"><span>静<i style="--v:${d.aimS}%"></i></span><span>动<i style="--v:${d.aimD}%"></i></span><span>停<i style="--v:${d.stop}%"></i></span><span>纪<i style="--v:${d.disc}%"></i></span></div></div></button>`).join('');
+        <div class="r2"><span class="wpn"><span class="gun"></span><span class="gtx"></span><span class="gic"></span></span><span class="kda"></span></div>
+        <div class="intent"></div><div class="ut"></div></button>`).join('');
     $(t ? 'tsR' : 'tsL').innerHTML = t
       ? `<div class="num" id="sc1" style="color:${T.color}">0</div><div><div class="tn" title="团队沟通 ${T.comm}（报点传到队友的速度）">${esc(T.name)}</div><span class="sideTag" id="sd1"></span></div>`
       : `<div><div class="tn" title="团队沟通 ${T.comm}（报点传到队友的速度）">${esc(T.name)}</div><span class="sideTag" id="sd0"></span></div><div class="num" id="sc0" style="color:${T.color}">0</div>`;
@@ -23,7 +39,7 @@ function buildUI() {
   UI.cards = G.players.map(p => {
     const el = $('c' + p.id);
     el.addEventListener('click', () => { R.follow = R.follow === p.id ? -1 : p.id; if (R.follow >= 0) setDirector(false); onSelect(R.follow); });
-    return { el, money: el.querySelector('.money'), hp: el.querySelector('.bar i'), ar: el.querySelector('.bar u'), wpn: el.querySelector('.wpn'), kda: el.querySelector('.kda'), intent: el.querySelector('.intent'), ut: el.querySelector('.ut'), utKey: '' };
+    return { el, money: el.querySelector('.money'), hp: el.querySelector('.bar i'), ar: el.querySelector('.bar u'), gun: el.querySelector('.gun'), gtx: el.querySelector('.gtx'), gic: el.querySelector('.gic'), gunKey: '', icKey: '', kda: el.querySelector('.kda'), intent: el.querySelector('.intent'), ut: el.querySelector('.ut'), utKey: '' };
   });
 }
 function onSelect(id) { UI.cards.forEach((c, i) => c.el.classList.toggle('sel', i === id)); }
@@ -106,7 +122,10 @@ function updateUI() {
     c.hp.style.background = p.hp > 50 ? '#7ee081' : p.hp > 25 ? '#ffd166' : '#ff5a4a';
     c.ar.style.width = (p.alive ? p.armor : 0) * 0.4 + '%';
     const w = WEAPONS[p.weapon];
-    c.wpn.textContent = `${w.name}${p.pickedW ? '（捡）' : ''} ${p.dry ? '没子弹' : p.mag + '/' + p.ammo}${p.armor >= 50 ? ' · 重甲' : p.armor > 0 ? ' · 轻甲' : ''}${G.spike.state === 'carried' && G.spike.carrier === p.id ? ' · 炸弹' : ''}`;
+    if (c.gunKey !== p.weapon) { c.gunKey = p.weapon; c.gun.innerHTML = GUN_SVG[p.weapon] || ''; c.gun.title = w.name; }
+    c.gtx.textContent = `${w.name}${p.pickedW ? '·捡' : ''} ${p.dry ? '没子弹' : p.mag + '/' + p.ammo}`;
+    const ik = (p.armor >= 50 ? 'H' : p.armor > 0 ? 'L' : '') + (G.spike.state === 'carried' && G.spike.carrier === p.id ? 'B' : '');
+    if (ik !== c.icKey) { c.icKey = ik; c.gic.innerHTML = (ik.includes('H') ? ICON.heavy : ik.includes('L') ? ICON.light : '') + (ik.includes('B') ? ICON.bomb : ''); }
     c.kda.textContent = `${p.stats.k} / ${p.stats.d} / ${p.stats.a}`;
     c.intent.textContent = p.alive ? (G.phase === 'buy' ? '购买中' : p.intent) : '阵亡';
     const uk = Object.entries(ROLES[p.role].util).map(([k, max]) => k + (p.util[k] || 0)).join();
@@ -213,6 +232,7 @@ function switchMap(id) {
   startMatch(G.seed);
 }
 function boot(saved) {
+  rosterLoad();
   if (saved.map && saved.map !== MAP_ID) loadMap(saved.map);
   newMatch(saved.seed || randSeed());
   buildUI();
@@ -224,6 +244,7 @@ function boot(saved) {
   document.querySelectorAll('.mp').forEach(b => b.addEventListener('click', () => switchMap(b.dataset.m)));
   setMapButtons();
   $('newm').onclick = () => startMatch(randSeed());
+  $('rosb').onclick = rosterOpen;
   $('go').onclick = () => { const s = parseInt($('seed').value, 10); startMatch(Number.isFinite(s) ? s : randSeed()); };
   $('cones').onchange = e => { R.cones = e.target.checked; };
   $('labels').onchange = e => { R.labels = e.target.checked; };
@@ -238,7 +259,7 @@ function boot(saved) {
   document.querySelectorAll('.vw').forEach(b => b.addEventListener('click', () => setView(+b.dataset.v)));
   if (saved.view === 0 || saved.view === 1) setView(saved.view);
   addEventListener('keydown', e => {
-    if (e.target.tagName === 'INPUT') return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || $('ros').classList.contains('show')) return;
     if (e.code === 'Space') { e.preventDefault(); $('play').click(); }
     if (e.code === 'KeyQ') rotateBy(-1);
     if (e.code === 'KeyE') rotateBy(1);

@@ -44,18 +44,34 @@ main{display:grid;grid-template-columns:236px minmax(0,1fr) 236px;min-height:0}
 .bar i{display:block;height:100%;background:#7ee081;transition:width .15s}
 .bar u{display:block;height:100%;background:#9fd3ff}
 .r2{font-size:14px;color:#cfdcd9}
-.wpn{font-weight:600}
+.wpn{display:flex;align-items:center;gap:5px;min-width:0}
+.gun{display:inline-flex;width:44px;height:15px;color:#e6efed;flex:none}
+.gun svg{width:100%;height:100%}
+.gtx{font-size:11px;color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
+.gic{display:inline-flex;gap:3px;align-items:center}
+.ic{width:11px;height:13px;display:block}
 .kda{font-variant-numeric:tabular-nums}
 .intent{font-size:13px;color:#ffd9a8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
 .ut{display:flex;gap:4px;margin-top:4px;flex-wrap:wrap}
 .ut span{font-size:12px;padding:0 5px;border-radius:3px;background:#06191d;color:#a9c4c8}
 .ut span.z{opacity:.35}
-.r3{display:flex;gap:8px;align-items:center;margin-top:4px}
-.r3 .ut{margin-top:0;flex:none}
-.att{display:flex;gap:5px;flex:1;font-size:11px;color:var(--mute);min-width:0}
-.att span{flex:1;display:flex;align-items:center;gap:3px;white-space:nowrap}
-.att i{flex:1;height:4px;background:#06191d;border-radius:2px;position:relative;min-width:14px}
-.att i::after{content:'';position:absolute;left:0;top:0;bottom:0;width:var(--v);background:var(--tc);border-radius:2px}
+#ros{position:fixed;inset:0;background:rgba(3,14,17,.78);display:none;place-items:center;z-index:6;padding:16px}
+#ros.show{display:grid}
+#rosBox{background:#0d2c33;border:1px solid var(--line);border-radius:12px;padding:16px 20px;width:min(980px,100%);max-height:92vh;overflow:auto}
+#rosBox h2{margin:0 0 4px;font-size:22px}
+#rosBox .note{font-size:12px;color:var(--mute);margin:0 0 10px}
+.rtw{overflow-x:auto;margin-bottom:12px}
+.rt{border-collapse:collapse;font-size:13px;min-width:760px}
+.rt th{font-weight:600;color:var(--mute);padding:3px 4px;text-align:center;cursor:help;white-space:nowrap}
+.rt th:first-child,.rt td:first-child{text-align:left}
+.rt td{padding:2px 3px;border-top:1px solid var(--line);white-space:nowrap}
+#rosBox .rt input{width:52px;min-height:0;font-size:13px;background:#06191d;color:#e6efed;border:1px solid var(--line);border-radius:4px;padding:2px 4px;font:inherit;text-align:right}
+.rt select{background:#06191d;color:#e6efed;border:1px solid var(--line);border-radius:4px;font:inherit}
+.rth{display:flex;align-items:center;gap:10px;margin:6px 0 4px;font-weight:700;font-size:16px}
+#rosBox .rth input{width:52px;min-height:0;font-size:13px;background:#06191d;color:#e6efed;border:1px solid var(--line);border-radius:4px;padding:2px 4px;font:inherit;text-align:right}
+.rth label{font-size:13px;font-weight:500;color:var(--mute);display:flex;gap:5px;align-items:center}
+#rosBox .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+#rosJson{width:100%;min-height:70px;margin-top:8px;background:#06191d;color:#cfdcd9;border:1px solid var(--line);border-radius:6px;font:12px/1.4 ui-monospace,monospace;display:none}
 #stage{position:relative;min-height:0;overflow:hidden}
 #cv{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
 #cv:active{cursor:grabbing}
@@ -165,6 +181,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
       <div class="row">
         <button class="btn" id="skip">跳过本回合</button>
         <button class="btn" id="newm">新比赛</button>
+        <button class="btn" id="rosb" title="查看和修改选手属性（下一场比赛生效）">选手数据</button>
         <input type="number" id="seed" aria-label="随机种子" inputmode="numeric">
         <button class="btn" id="go">按种子重开</button>
       </div>
@@ -189,3 +206,4 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
   </footer>
 </div>
 <div id="sum"><div id="sumBox"></div></div>
+<div id="ros" role="dialog" aria-modal="true" aria-label="选手数据"><div id="rosBox"></div></div>

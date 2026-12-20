@@ -44,18 +44,34 @@ main{display:grid;grid-template-columns:236px minmax(0,1fr) 236px;min-height:0}
 .bar i{display:block;height:100%;background:#7ee081;transition:width .15s}
 .bar u{display:block;height:100%;background:#9fd3ff}
 .r2{font-size:14px;color:#cfdcd9}
-.wpn{font-weight:600}
+.wpn{display:flex;align-items:center;gap:5px;min-width:0}
+.gun{display:inline-flex;width:44px;height:15px;color:#e6efed;flex:none}
+.gun svg{width:100%;height:100%}
+.gtx{font-size:11px;color:var(--mute);white-space:nowrap;font-variant-numeric:tabular-nums}
+.gic{display:inline-flex;gap:3px;align-items:center}
+.ic{width:11px;height:13px;display:block}
 .kda{font-variant-numeric:tabular-nums}
 .intent{font-size:13px;color:#ffd9a8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
 .ut{display:flex;gap:4px;margin-top:4px;flex-wrap:wrap}
 .ut span{font-size:12px;padding:0 5px;border-radius:3px;background:#06191d;color:#a9c4c8}
 .ut span.z{opacity:.35}
-.r3{display:flex;gap:8px;align-items:center;margin-top:4px}
-.r3 .ut{margin-top:0;flex:none}
-.att{display:flex;gap:5px;flex:1;font-size:11px;color:var(--mute);min-width:0}
-.att span{flex:1;display:flex;align-items:center;gap:3px;white-space:nowrap}
-.att i{flex:1;height:4px;background:#06191d;border-radius:2px;position:relative;min-width:14px}
-.att i::after{content:'';position:absolute;left:0;top:0;bottom:0;width:var(--v);background:var(--tc);border-radius:2px}
+#ros{position:fixed;inset:0;background:rgba(3,14,17,.78);display:none;place-items:center;z-index:6;padding:16px}
+#ros.show{display:grid}
+#rosBox{background:#0d2c33;border:1px solid var(--line);border-radius:12px;padding:16px 20px;width:min(980px,100%);max-height:92vh;overflow:auto}
+#rosBox h2{margin:0 0 4px;font-size:22px}
+#rosBox .note{font-size:12px;color:var(--mute);margin:0 0 10px}
+.rtw{overflow-x:auto;margin-bottom:12px}
+.rt{border-collapse:collapse;font-size:13px;min-width:760px}
+.rt th{font-weight:600;color:var(--mute);padding:3px 4px;text-align:center;cursor:help;white-space:nowrap}
+.rt th:first-child,.rt td:first-child{text-align:left}
+.rt td{padding:2px 3px;border-top:1px solid var(--line);white-space:nowrap}
+#rosBox .rt input{width:52px;min-height:0;font-size:13px;background:#06191d;color:#e6efed;border:1px solid var(--line);border-radius:4px;padding:2px 4px;font:inherit;text-align:right}
+.rt select{background:#06191d;color:#e6efed;border:1px solid var(--line);border-radius:4px;font:inherit}
+.rth{display:flex;align-items:center;gap:10px;margin:6px 0 4px;font-weight:700;font-size:16px}
+#rosBox .rth input{width:52px;min-height:0;font-size:13px;background:#06191d;color:#e6efed;border:1px solid var(--line);border-radius:4px;padding:2px 4px;font:inherit;text-align:right}
+.rth label{font-size:13px;font-weight:500;color:var(--mute);display:flex;gap:5px;align-items:center}
+#rosBox .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+#rosJson{width:100%;min-height:70px;margin-top:8px;background:#06191d;color:#cfdcd9;border:1px solid var(--line);border-radius:6px;font:12px/1.4 ui-monospace,monospace;display:none}
 #stage{position:relative;min-height:0;overflow:hidden}
 #cv{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
 #cv:active{cursor:grabbing}
@@ -165,6 +181,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
       <div class="row">
         <button class="btn" id="skip">跳过本回合</button>
         <button class="btn" id="newm">新比赛</button>
+        <button class="btn" id="rosb" title="查看和修改选手属性（下一场比赛生效）">选手数据</button>
         <input type="number" id="seed" aria-label="随机种子" inputmode="numeric">
         <button class="btn" id="go">按种子重开</button>
       </div>
@@ -189,6 +206,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
   </footer>
 </div>
 <div id="sum"><div id="sumBox"></div></div>
+<div id="ros" role="dialog" aria-modal="true" aria-label="选手数据"><div id="rosBox"></div></div>
 <script>
 {
 // ======================= 核心工具 =======================
@@ -5049,6 +5067,112 @@ function renderFrame() {
   }
 }
 
+// ======================= 选手数据面板（v11.1） =======================
+// 查看/修改选手属性，"应用"后从下一场比赛起生效；保存在本浏览器（localStorage 不可用时只在本次打开有效）
+const ROSTER_KEY = 'fpsSim.roster.v1';
+const ROSTER_COLS = [
+  ['aimS', '静瞄', '静态瞄准：站定架枪时的首发精度和预瞄准确度'],
+  ['aimD', '动瞄', '动态瞄准：拉枪、甩枪、打移动目标'],
+  ['stop', '急停', '急停：从移动到能精准开枪要多久'],
+  ['reaction', '反应', '反应：看到敌人到开第一枪的时间'],
+  ['sense', '意识', '意识：站位、预判、读对手'],
+  ['util', '道具', '道具：投掷道具的准确度'],
+  ['comp', '心态', '心态：残局和多人交火时的稳定性'],
+  ['aggr', '侵略', '侵略性：前压、主动拉枪的倾向'],
+  ['team', '配合', '配合：听懂队友报点的速度、补枪意愿'],
+  ['disc', '纪律', '纪律：该静步时不跑、不该拉时不乱拉'],
+];
+const ROSTER_DEFAULT = JSON.stringify(rosterData());
+let rosterStoreOK = true;
+
+function rosterData() {
+  return TEAMS.map(T => ({ comm: T.comm, players: T.players.map(d => { const o = { name: d.name }; for (const [k] of ROSTER_COLS) o[k] = d[k]; o.pref = d.pref || 'flex'; return o; }) }));
+}
+const clamp100 = v => { v = Math.round(+v); return Number.isFinite(v) ? Math.max(1, Math.min(100, v)) : null; };
+// 写回 TEAMS（按顺序对应，名字只用来核对；未知字段忽略）
+function rosterApply(data) {
+  if (!Array.isArray(data)) return false;
+  data.slice(0, 2).forEach((t, ti) => {
+    if (!t) return;
+    const T = TEAMS[ti];
+    const c = clamp100(t.comm); if (c !== null) T.comm = c;
+    (t.players || []).slice(0, T.players.length).forEach((p, i) => {
+      if (!p) return;
+      const d = T.players[i];
+      for (const [k] of ROSTER_COLS) { const v = clamp100(p[k]); if (v !== null) d[k] = v; }
+      if (PREF_NAMES[p.pref]) d.pref = p.pref;
+    });
+  });
+  return true;
+}
+function rosterSave() {
+  try { localStorage.setItem(ROSTER_KEY, JSON.stringify(rosterData())); rosterStoreOK = true; } catch (e) { rosterStoreOK = false; }
+}
+function rosterLoad() {
+  try { const s = localStorage.getItem(ROSTER_KEY); if (s) rosterApply(JSON.parse(s)); } catch (e) { rosterStoreOK = false; }
+}
+function rosterRender(data) {
+  const box = $('rosBox');
+  box.innerHTML = `<h2>选手数据</h2>
+    <p class="note">修改后点"应用并开始新比赛"才生效（用当前种子 ${G.seed} 重开，方便对比）。${rosterStoreOK ? '改动会保存在本浏览器。' : '这个环境不能保存到浏览器，改动只在本次打开期间有效，可用"导出"自己保存。'}把鼠标停在表头上可以看每项的说明。</p>` +
+    data.map((t, ti) => `<div class="rth" style="color:${TEAMS[ti].color}">${esc(TEAMS[ti].name)}
+      <label title="团队沟通：报点传到队友的速度">沟通 <input type="number" min="1" max="100" data-t="${ti}" data-k="comm" value="${t.comm}"></label></div>
+      <div class="rtw"><table class="rt"><thead><tr><th>选手</th>${ROSTER_COLS.map(([k, n, tip]) => `<th title="${esc(tip)}">${n}</th>`).join('')}<th title="用枪偏好：会不会捡/换狙、残局用什么枪">用枪偏好</th></tr></thead><tbody>
+      ${t.players.map((p, i) => `<tr><td><b>${esc(p.name)}</b> <span class="role">${ROLES[TEAMS[ti].players[i].role].name}</span></td>
+        ${ROSTER_COLS.map(([k]) => `<td><input type="number" min="1" max="100" data-t="${ti}" data-i="${i}" data-k="${k}" value="${p[k]}" aria-label="${esc(p.name)} ${k}"></td>`).join('')}
+        <td><select data-t="${ti}" data-i="${i}" data-k="pref" aria-label="${esc(p.name)} 用枪偏好">${Object.entries(PREF_NAMES).map(([v, n]) => `<option value="${v}"${p.pref === v ? ' selected' : ''}>${n}</option>`).join('')}</select></td></tr>`).join('')}
+      </tbody></table></div>`).join('') +
+    `<div class="row"><button class="btn on" id="rosApply">应用并开始新比赛</button><button class="btn" id="rosReset">恢复默认</button><button class="btn" id="rosExp">导出 JSON</button><button class="btn" id="rosImp">导入 JSON</button><button class="btn" id="rosClose">关闭</button><span class="note" id="rosMsg"></span></div>
+    <textarea id="rosJson" spellcheck="false" aria-label="选手数据 JSON"></textarea>`;
+  const msg = m => { $('rosMsg').textContent = m; };
+  $('rosApply').onclick = () => { rosterApply(rosterRead()); rosterSave(); rosterClose(); startMatch(G.seed); buildUI(); };
+  $('rosReset').onclick = () => { rosterRender(JSON.parse(ROSTER_DEFAULT)); msg('已填回默认值，点"应用"后生效'); };
+  $('rosExp').onclick = () => {
+    const s = JSON.stringify(rosterRead(), null, 1), ta = $('rosJson');
+    ta.style.display = 'block'; ta.value = s; ta.select();
+    (navigator.clipboard ? navigator.clipboard.writeText(s) : Promise.reject()).then(() => msg('已复制到剪贴板'), () => msg('已放进下面的文本框，请手动复制'));
+  };
+  $('rosImp').onclick = () => {
+    const ta = $('rosJson');
+    if (ta.style.display !== 'block' || !ta.value.trim()) { ta.style.display = 'block'; ta.value = ''; ta.focus(); msg('把 JSON 粘贴到下面，再点一次"导入 JSON"'); return; }
+    try {
+      const d = JSON.parse(ta.value), cur = rosterRead();
+      if (!Array.isArray(d)) throw 0;
+      // 先合并进当前表格（数值限制在 1–100），确认后再点"应用"
+      const tmp = JSON.parse(JSON.stringify(cur));
+      d.slice(0, 2).forEach((t, ti) => { if (!t) return; const c = clamp100(t.comm); if (c !== null) tmp[ti].comm = c;
+        (t.players || []).slice(0, tmp[ti].players.length).forEach((p, i) => { if (!p) return; for (const [k] of ROSTER_COLS) { const v = clamp100(p[k]); if (v !== null) tmp[ti].players[i][k] = v; } if (PREF_NAMES[p.pref]) tmp[ti].players[i].pref = p.pref; }); });
+      rosterRender(tmp); $('rosMsg').textContent = '已导入到表格，点"应用"后生效';
+    } catch (e) { msg('JSON 格式不对，没有导入'); }
+  };
+  $('rosClose').onclick = rosterClose;
+}
+// 读表格里的当前值
+function rosterRead() {
+  const d = JSON.parse(JSON.stringify(rosterData()));
+  document.querySelectorAll('#rosBox [data-k]').forEach(el => {
+    const t = d[+el.dataset.t], k = el.dataset.k;
+    if (k === 'comm') { const v = clamp100(el.value); if (v !== null) t.comm = v; return; }
+    const p = t.players[+el.dataset.i];
+    if (k === 'pref') p.pref = el.value;
+    else { const v = clamp100(el.value); if (v !== null) p[k] = v; }
+  });
+  return d;
+}
+let rosterWasPaused = false;
+function rosterOpen() {
+  rosterWasPaused = UI.paused;
+  if (!UI.paused) $('play').click();
+  rosterRender(rosterData());
+  $('ros').classList.add('show');
+  $('rosApply').focus();
+}
+function rosterClose() {
+  $('ros').classList.remove('show');
+  if (UI.paused && !rosterWasPaused) $('play').click();
+}
+addEventListener('keydown', e => { if (e.key === 'Escape' && $('ros').classList.contains('show')) rosterClose(); });
+
 // ======================= 教练 UI =======================
 const $ = id => document.getElementById(id);
 const UI = { speed: 2, paused: false, cards: [], lastLog: 0, histN: -1, sumShown: false, feedKey: '' };
@@ -5056,17 +5180,33 @@ const PHASE_NAMES = { setup: '准备', control: '控图拿信息', gather: '集�
 const UTIL_SHORT = { smoke: '烟', flash: '闪', molly: '火', recon: '侦', wire: '线', dash: '冲' };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+// 枪械剪影（viewBox 48x16，朝右）与小图标
+const GUN_SVG = (() => {
+  const g = d => `<svg viewBox="0 0 48 16" aria-hidden="true"><path fill="currentColor" d="${d}"/></svg>`;
+  return {
+    pistol: g('M14 4h14v4h-8l-1 1v5h-4l1-6h-2z'),
+    sentry: g('M12 4h18v1h2v3h-11l-1 1v5h-4l1-6h-5z'),
+    magnum: g('M10 4h20v3h-6v2l-2 1h-2l-1 4h-4l1-5-2-1h-4z'),
+    viper: g('M4 6h6V4h20v2h4v3H26l-1 6h-3l-1-6h-2l-1 4h-3l1-4H10v2H4z'),
+    falcon: g('M1 6l6-1h4V4h24v1h9v2h-9v2h-7l-2 5h-3l1-5h-3l-1 3h-3l1-3h-6l-6 2H1z'),
+    longbow: g('M1 7l7-2h4V5h6V3h6v2h23v2H26v2h-5l-2 5h-3l1-5h-5l-5 2H1zM18 3h7v1h-7z'),
+  };
+})();
+const ICON = {
+  light: '<svg class="ic" viewBox="0 0 12 14" aria-label="轻甲"><path fill="none" stroke="#9fd3ff" stroke-width="1.4" d="M6 1l4.5 2v4c0 3-2 5-4.5 6-2.5-1-4.5-3-4.5-6V3z"/><path fill="#9fd3ff" d="M6 1v12c-2.5-1-4.5-3-4.5-6V3z"/></svg>',
+  heavy: '<svg class="ic" viewBox="0 0 12 14" aria-label="重甲"><path fill="#9fd3ff" d="M6 1l4.5 2v4c0 3-2 5-4.5 6-2.5-1-4.5-3-4.5-6V3z"/></svg>',
+  bomb: '<svg class="ic" viewBox="0 0 14 14" aria-label="炸弹"><rect x="1.5" y="4" width="11" height="8" rx="1.5" fill="#ff7a5c"/><rect x="5" y="1.5" width="4" height="3" fill="#ffb38a"/></svg>',
+};
 function buildUI() {
   for (const t of [0, 1]) {
     const T = TEAMS[t];
     $(t ? 'sideR' : 'sideL').innerHTML =
       `<div class="th" style="--tc:${T.color}"><span style="color:${T.color};font-size:17px;font-weight:700">${esc(T.name)}</span><span id="ec${t}"></span></div>` +
       T.players.map((d, i) => `<button class="card" id="c${t * 5 + i}" style="--tc:${T.color}">
-        <div class="r1"><span><span class="nm">${esc(d.name)}</span><span class="role" title="用枪偏好：${prefName(d)}">${ROLES[d.role].name} · ${prefName(d)}</span></span><span class="money"></span></div>
+        <div class="r1"><span><span class="nm">${esc(d.name)}</span><span class="role">${ROLES[d.role].name}</span></span><span class="money"></span></div>
         <div class="bar"><i></i><u></u></div>
-        <div class="r2"><span class="wpn"></span><span class="kda"></span></div>
-        <div class="intent"></div><div class="r3"><div class="ut"></div>
-        <div class="att" title="静态瞄准 ${d.aimS} · 动态瞄准 ${d.aimD} · 急停 ${d.stop} · 纪律 ${d.disc}"><span>静<i style="--v:${d.aimS}%"></i></span><span>动<i style="--v:${d.aimD}%"></i></span><span>停<i style="--v:${d.stop}%"></i></span><span>纪<i style="--v:${d.disc}%"></i></span></div></div></button>`).join('');
+        <div class="r2"><span class="wpn"><span class="gun"></span><span class="gtx"></span><span class="gic"></span></span><span class="kda"></span></div>
+        <div class="intent"></div><div class="ut"></div></button>`).join('');
     $(t ? 'tsR' : 'tsL').innerHTML = t
       ? `<div class="num" id="sc1" style="color:${T.color}">0</div><div><div class="tn" title="团队沟通 ${T.comm}（报点传到队友的速度）">${esc(T.name)}</div><span class="sideTag" id="sd1"></span></div>`
       : `<div><div class="tn" title="团队沟通 ${T.comm}（报点传到队友的速度）">${esc(T.name)}</div><span class="sideTag" id="sd0"></span></div><div class="num" id="sc0" style="color:${T.color}">0</div>`;
@@ -5074,7 +5214,7 @@ function buildUI() {
   UI.cards = G.players.map(p => {
     const el = $('c' + p.id);
     el.addEventListener('click', () => { R.follow = R.follow === p.id ? -1 : p.id; if (R.follow >= 0) setDirector(false); onSelect(R.follow); });
-    return { el, money: el.querySelector('.money'), hp: el.querySelector('.bar i'), ar: el.querySelector('.bar u'), wpn: el.querySelector('.wpn'), kda: el.querySelector('.kda'), intent: el.querySelector('.intent'), ut: el.querySelector('.ut'), utKey: '' };
+    return { el, money: el.querySelector('.money'), hp: el.querySelector('.bar i'), ar: el.querySelector('.bar u'), gun: el.querySelector('.gun'), gtx: el.querySelector('.gtx'), gic: el.querySelector('.gic'), gunKey: '', icKey: '', kda: el.querySelector('.kda'), intent: el.querySelector('.intent'), ut: el.querySelector('.ut'), utKey: '' };
   });
 }
 function onSelect(id) { UI.cards.forEach((c, i) => c.el.classList.toggle('sel', i === id)); }
@@ -5157,7 +5297,10 @@ function updateUI() {
     c.hp.style.background = p.hp > 50 ? '#7ee081' : p.hp > 25 ? '#ffd166' : '#ff5a4a';
     c.ar.style.width = (p.alive ? p.armor : 0) * 0.4 + '%';
     const w = WEAPONS[p.weapon];
-    c.wpn.textContent = `${w.name}${p.pickedW ? '（捡）' : ''} ${p.dry ? '没子弹' : p.mag + '/' + p.ammo}${p.armor >= 50 ? ' · 重甲' : p.armor > 0 ? ' · 轻甲' : ''}${G.spike.state === 'carried' && G.spike.carrier === p.id ? ' · 炸弹' : ''}`;
+    if (c.gunKey !== p.weapon) { c.gunKey = p.weapon; c.gun.innerHTML = GUN_SVG[p.weapon] || ''; c.gun.title = w.name; }
+    c.gtx.textContent = `${w.name}${p.pickedW ? '·捡' : ''} ${p.dry ? '没子弹' : p.mag + '/' + p.ammo}`;
+    const ik = (p.armor >= 50 ? 'H' : p.armor > 0 ? 'L' : '') + (G.spike.state === 'carried' && G.spike.carrier === p.id ? 'B' : '');
+    if (ik !== c.icKey) { c.icKey = ik; c.gic.innerHTML = (ik.includes('H') ? ICON.heavy : ik.includes('L') ? ICON.light : '') + (ik.includes('B') ? ICON.bomb : ''); }
     c.kda.textContent = `${p.stats.k} / ${p.stats.d} / ${p.stats.a}`;
     c.intent.textContent = p.alive ? (G.phase === 'buy' ? '购买中' : p.intent) : '阵亡';
     const uk = Object.entries(ROLES[p.role].util).map(([k, max]) => k + (p.util[k] || 0)).join();
@@ -5264,6 +5407,7 @@ function switchMap(id) {
   startMatch(G.seed);
 }
 function boot(saved) {
+  rosterLoad();
   if (saved.map && saved.map !== MAP_ID) loadMap(saved.map);
   newMatch(saved.seed || randSeed());
   buildUI();
@@ -5275,6 +5419,7 @@ function boot(saved) {
   document.querySelectorAll('.mp').forEach(b => b.addEventListener('click', () => switchMap(b.dataset.m)));
   setMapButtons();
   $('newm').onclick = () => startMatch(randSeed());
+  $('rosb').onclick = rosterOpen;
   $('go').onclick = () => { const s = parseInt($('seed').value, 10); startMatch(Number.isFinite(s) ? s : randSeed()); };
   $('cones').onchange = e => { R.cones = e.target.checked; };
   $('labels').onchange = e => { R.labels = e.target.checked; };
@@ -5289,7 +5434,7 @@ function boot(saved) {
   document.querySelectorAll('.vw').forEach(b => b.addEventListener('click', () => setView(+b.dataset.v)));
   if (saved.view === 0 || saved.view === 1) setView(saved.view);
   addEventListener('keydown', e => {
-    if (e.target.tagName === 'INPUT') return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || $('ros').classList.contains('show')) return;
     if (e.code === 'Space') { e.preventDefault(); $('play').click(); }
     if (e.code === 'KeyQ') rotateBy(-1);
     if (e.code === 'KeyE') rotateBy(1);
