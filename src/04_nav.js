@@ -1,0 +1,468 @@
+// ======================= 导航 / 视线 =======================
+const walk = (x, y) => x >= 0 && y >= 0 && x < MW && y < MH && grid[y * MW + x] === T_FLOOR;
+const walkP = (x, y) => walk(Math.floor(x), Math.floor(y));
+const penalty = new Float32Array(MW * MH); // 动态代价（燃烧区）
+// 烟的代价按队伍分：敌方烟很贵（尊重烟），己方烟略贵；NAV_TEAM=-1 表示允许穿烟
+const smokePen = [new Float32Array(MW * MH), new Float32Array(MW * MH)];
+let NAV_TEAM = -1;
+
+const N8 = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.4142], [1, -1, 1.4142], [-1, 1, 1.4142], [-1, -1, 1.4142]];
+const gS = new Float32Array(MW * MH), parS = new Int32Array(MW * MH), stampS = new Uint32Array(MW * MH), closedS = new Uint32Array(MW * MH);
+let navGen = 0;
+// 墙边代价：让路径不要贴墙走
+const wallCost = new Float32Array(MW * MH);
+function buildWallCost() {
+  wallCost.fill(0);
+  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
+    if (!walk(x, y)) continue;
+    let c = 0;
+    for (const [dx, dy] of N8) if (!walk(x + dx, y + dy)) c++;
+    wallCost[y * MW + x] = c ? 0.35 : 0;
+  }
+}
+buildWallCost();
+
+function nearestWalk(x, y) {
+  x = clamp(Math.floor(x), 0, MW - 1); y = clamp(Math.floor(y), 0, MH - 1);
+  if (walk(x, y)) return [x, y];
+  for (let r = 1; r < 12; r++)
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+      if (walk(x + dx, y + dy)) return [x + dx, y + dy];
+    }
+  return [x, y];
+}
+
+// 二叉堆
+const heapI = new Int32Array(MW * MH * 8), heapF = new Float32Array(MW * MH * 8);
+function astar(sx, sy, gx, gy, expW = 0) {
+  navGen++;
+  const start = sy * MW + sx, goal = gy * MW + gx;
+  let n = 0;
+  const push = (i, f) => {
+    let k = n++;
+    while (k > 0) { const p = (k - 1) >> 1; if (heapF[p] <= f) break; heapF[k] = heapF[p]; heapI[k] = heapI[p]; k = p; }
+    heapF[k] = f; heapI[k] = i;
+  };
+  const pop = () => {
+    const top = heapI[0]; n--;
+    if (n > 0) {
+      const li = heapI[n], lf = heapF[n]; let k = 0;
+      while (true) {
+        let c = 2 * k + 1; if (c >= n) break;
+        if (c + 1 < n && heapF[c + 1] < heapF[c]) c++;
+        if (heapF[c] >= lf) break;
+        heapF[k] = heapF[c]; heapI[k] = heapI[c]; k = c;
+      }
+      heapF[k] = lf; heapI[k] = li;
+    }
+    return top;
+  };
+  const h = (i) => { const dx = Math.abs((i % MW) - gx), dy = Math.abs(((i / MW) | 0) - gy); return dx + dy + (1.4142 - 2) * Math.min(dx, dy); };
+  stampS[start] = navGen; gS[start] = 0; parS[start] = -1;
+  push(start, h(start));
+  while (n > 0) {
+    const cur = pop();
+    if (closedS[cur] === navGen) continue;
+    closedS[cur] = navGen;
+    if (cur === goal) break;
+    const cx = cur % MW, cy = (cur / MW) | 0;
+    for (const [dx, dy, c] of N8) {
+      const nx = cx + dx, ny = cy + dy;
+      if (!walk(nx, ny)) continue;
+      if (dx && dy && (!walk(cx + dx, cy) || !walk(cx, cy + dy))) continue;
+      const ni = ny * MW + nx;
+      if (closedS[ni] === navGen) continue;
+      const g = gS[cur] + c + penalty[ni] + (NAV_TEAM >= 0 ? smokePen[NAV_TEAM][ni] : 0) + wallCost[ni] + (expW ? exposure[ni] * expW : 0);
+      if (stampS[ni] !== navGen || g < gS[ni]) {
+        stampS[ni] = navGen; gS[ni] = g; parS[ni] = cur;
+        push(ni, g + h(ni));
+      }
+    }
+  }
+  if (closedS[goal] !== navGen) return null;
+  const out = [];
+  for (let i = goal; i !== -1; i = parS[i]) out.push(i);
+  out.reverse();
+  return out;
+}
+
+// 检查一条胖线段是否可走（用于路径拉直）
+function clearLine(ax, ay, bx, by) {
+  const len = Math.hypot(bx - ax, by - ay);
+  const steps = Math.ceil(len / 0.2);
+  const nx = -(by - ay) / (len || 1) * 0.33, ny = (bx - ax) / (len || 1) * 0.33;
+  // 采样点先粗后细地检查（先隔得远的点，再逐步加密）：结果和逐点检查完全一样，但挡住的线能更早发现
+  const bad = i => {
+    const t = i / steps, x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
+    if (!walkP(x, y) || !walkP(x + nx, y + ny) || !walkP(x - nx, y - ny)) return true;
+    const pi = (y | 0) * MW + (x | 0);
+    return penalty[pi] > 0 || (NAV_TEAM >= 0 && smokePen[NAV_TEAM][pi] > 0);
+  };
+  if (bad(0) || bad(steps)) return false;
+  let st = 1; while (st * 2 < steps) st *= 2;
+  for (let i = st; i < steps; i += st) if (bad(i)) return false;
+  for (; st > 1; st >>= 1) for (let i = st >> 1; i < steps; i += st) if (bad(i)) return false;
+  return true;
+}
+
+function findPath(from, to, expW = 0) {
+  let [sx, sy] = nearestWalk(from.x, from.y);
+  let [gx, gy] = nearestWalk(to.x, to.y);
+  const idx = astar(sx, sy, gx, gy, expW);
+  if (!idx) return null;
+  const pts = idx.map(i => P((i % MW) + 0.5, ((i / MW) | 0) + 0.5));
+  if (walkP(to.x, to.y)) pts[pts.length - 1] = P(to.x, to.y);
+  // 拉直
+  const out = [];
+  let cur = P(from.x, from.y), i = 0;
+  while (i < pts.length) {
+    let j = Math.min(pts.length - 1, i + 24);
+    while (j > i && !clearLine(cur.x, cur.y, pts[j].x, pts[j].y)) j--;
+    out.push(pts[j]); cur = pts[j]; i = j + 1;
+  }
+  return out;
+}
+function pathLen(from, path) {
+  if (!path) return 999;
+  let l = 0, c = from;
+  for (const p of path) { l += D(c, p); c = p; }
+  return l;
+}
+const pathCache = new Map();
+function travelDist(a, b) { // 粗略路径距离（带缓存，按格子）
+  const k = ((a.x | 0) * 100 + (a.y | 0)) * 10000 + (b.x | 0) * 100 + (b.y | 0);
+  let v = pathCache.get(k);
+  if (v === undefined) { v = pathLen(a, findPath(a, b)); if (pathCache.size > 20000) pathCache.clear(); pathCache.set(k, v); }
+  return v;
+}
+
+// ---- 视线 ----
+const blocksLOS = t => t === T_WALL || t === T_CRATE;
+function losGrid(x0, y0, x1, y1) {
+  let x = Math.floor(x0), y = Math.floor(y0);
+  const ex = Math.floor(x1), ey = Math.floor(y1);
+  const dx = x1 - x0, dy = y1 - y0;
+  const sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
+  const tdx = dx !== 0 ? Math.abs(1 / dx) : Infinity, tdy = dy !== 0 ? Math.abs(1 / dy) : Infinity;
+  let tmx = dx !== 0 ? (dx > 0 ? x + 1 - x0 : x0 - x) * tdx : Infinity;
+  let tmy = dy !== 0 ? (dy > 0 ? y + 1 - y0 : y0 - y) * tdy : Infinity;
+  const n = Math.abs(ex - x) + Math.abs(ey - y) + 2;
+  for (let i = 0; i < n; i++) {
+    if (x < 0 || y < 0 || x >= MW || y >= MH) return false;
+    if (blocksLOS(grid[y * MW + x])) return false;
+    if (x === ex && y === ey) return true;
+    if (Math.abs(tmx - tmy) < 1e-9) { // 穿过角点：两侧都挡则不可见
+      if (blocksLOS(grid[y * MW + x + sx]) && blocksLOS(grid[(y + sy) * MW + x])) return false;
+    }
+    if (tmx < tmy) { tmx += tdx; x += sx; } else { tmy += tdy; y += sy; }
+  }
+  return true;
+}
+// 沿方向投射到墙的距离（渲染视野锥用）
+function rayDist(x0, y0, a, max) {
+  const c = Math.cos(a), s = Math.sin(a);
+  for (let d = 0.3; d < max; d += 0.3) {
+    const x = x0 + c * d, y = y0 + s * d;
+    const xi = x | 0, yi = y | 0;
+    if (xi < 0 || yi < 0 || xi >= MW || yi >= MH || blocksLOS(grid[yi * MW + xi])) return d;
+    if (G && smokeAt(x, y)) return d;
+  }
+  return max;
+}
+function smokeAt(x, y) {
+  for (const s of G.smokes) if (s.on && D2(x, y, s.x, s.y) < s.r * 0.9) return true;
+  return false;
+}
+function smokeBlocks(ax, ay, bx, by) {
+  if (!G) return false;
+  for (const s of G.smokes) {
+    if (!s.on) continue;
+    if (segDist(s.x, s.y, ax, ay, bx, by) < s.r * 0.9) {
+      if (D2(ax, ay, bx, by) < 1.4) continue;
+      return true;
+    }
+  }
+  return false;
+}
+const los = (a, b) => losGrid(a.x, a.y, b.x, b.y) && !smokeBlocks(a.x, a.y, b.x, b.y);
+// 目标是否躲在矮掩体后（相对射手）
+function coverBetween(s, t) {
+  const d = D(s, t); if (d < 1.5) return false;
+  const ux = (s.x - t.x) / d, uy = (s.y - t.y) / d;
+  for (let k = 0.4; k <= 1.5; k += 0.25) {
+    const x = t.x + ux * k, y = t.y + uy * k;
+    if (grid[(y | 0) * MW + (x | 0)] === T_LOW) return true;
+  }
+  return false;
+}
+function coverScore(x, y) {
+  let c = 0;
+  for (const [dx, dy] of N8) { const t = grid[(y + dy) * MW + x + dx]; if (t !== T_FLOOR) c += t === T_CRATE || t === T_LOW ? 1.3 : 1; }
+  return c;
+}
+
+// ---- 预计算：防守架点 ----
+function genHolds(rects, target, minD, maxD, maxN, avoid = []) {
+  const cands = [];
+  for (const r of rects)
+    for (let y = r[1]; y < r[3]; y++) for (let x = r[0]; x < r[2]; x++) {
+      if (!walk(x, y)) continue;
+      const c = P(x + 0.5, y + 0.5);
+      const d = D(c, target);
+      if (d < minD || d > maxD) continue;
+      if (!losGrid(c.x, c.y, target.x, target.y)) continue;
+      const cs = coverScore(x, y);
+      if (cs > 5) continue; // 太挤
+      // 不站能被对方纵深看到的位置（avoid 为矩形区域）
+      let exp = false;
+      for (const r of avoid) {
+        for (let yy = r[1]; yy < r[3] && !exp; yy++) for (let xx = r[0]; xx < r[2]; xx++)
+          if (walk(xx, yy) && losGrid(c.x, c.y, xx + 0.5, yy + 0.5)) { exp = true; break; }
+        if (exp) break;
+      }
+      if (exp) continue;
+      const sc = cs * 0.55 + (1 - Math.abs(d - (minD + maxD) / 2) / maxD) * 2 + (cs >= 1 ? 0.8 : 0);
+      cands.push({ x: c.x, y: c.y, sc, aim: target });
+    }
+  cands.sort((a, b) => b.sc - a.sc);
+  const out = [];
+  for (const c of cands) { if (out.every(o => D(o, c) > 2.2)) out.push(c); if (out.length >= maxN) break; }
+  return out;
+}
+let HOLDS = null, CTRL_SPOTS = null, PROBES = null, CLEAR_PTS = null;
+// ---- 防守覆盖：入口标签、同时看两个入口的位置 ----
+function seesRects(c, rects) {
+  for (const r of rects) for (let yy = r[1]; yy < r[3]; yy++) for (let xx = r[0]; xx < r[2]; xx++)
+    if (walk(xx, yy) && losGrid(c.x, c.y, xx + 0.5, yy + 0.5)) return true;
+  return false;
+}
+// deep：两个入口在同一视野里（夹角 ≤ 1.5），站得深、安全，但准星不在任一入口上
+// wide：离入口近、要来回转头才能看两个入口（轮看，高风险）
+function genBothHolds(k, avoid) {
+  const S = SITES[k], m = S.entries.main.choke, l = S.entries.link.choke;
+  const deep = [], wide = [];
+  for (let y = S.rect[1]; y < S.rect[3]; y++) for (let x = S.rect[0]; x < S.rect[2]; x++) {
+    if (!walk(x, y)) continue;
+    const c = P(x + 0.5, y + 0.5);
+    const dm = D(c, m), dl = D(c, l);
+    if (dm < 4 || dl < 4 || dm > 17 || dl > 17) continue;
+    if (!losGrid(c.x, c.y, m.x, m.y) || !losGrid(c.x, c.y, l.x, l.y)) continue;
+    const am = ang(c, m), da = Math.abs(adiff(am, ang(c, l)));
+    if (da <= 1.5 && seesRects(c, avoid)) continue;
+    if (da > 1.5 && (dm > 12 || dl > 12)) continue;
+    const cs = coverScore(x, y);
+    if (da <= 1.5) {
+      const bis = am + adiff(am, ang(c, l)) / 2;
+      deep.push({ x: c.x, y: c.y, aim: P(c.x + Math.cos(bis) * 6, c.y + Math.sin(bis) * 6), ent: 'both', sc: cs * 0.5 + (1.5 - da) * 1.2 + Math.min(dm, dl) * 0.1 });
+    } else {
+      wide.push({ x: c.x, y: c.y, aim: m, watch: [m, l], ent: 'both', sc: cs * 0.5 - (dm + dl) * 0.08 });
+    }
+  }
+  const top = list => { list.sort((a, b) => b.sc - a.sc); const out = []; for (const c of list) { if (out.every(o => D(o, c) > 2.2)) out.push(c); if (out.length >= 5) break; } return out; };
+  return { deep: top(deep), wide: top(wide) };
+}
+// 入口归属：任务在看哪个入口
+function entOf(task, site) {
+  if (!task) return null;
+  if (task.ent) return task.ent;
+  if (task.watch) return 'both';
+  if (!task.aim || !SITES[site]) return null;
+  const S = SITES[site];
+  if (D(task.aim, S.entries.main.choke) < 0.6) return 'main';
+  if (D(task.aim, S.entries.link.choke) < 0.6) return 'link';
+  return null;
+}
+
+// ---- 进攻方保守控图位：能看到咽喉点，但对面纵深能看到的格子尽量少，靠墙/箱子，不站路中间 ----
+function genCtrlSpots(rect, target, region, minD, maxD, maxN = 4) {
+  const regionTiles = [];
+  for (const r of region) for (let y = r[1]; y < r[3]; y++) for (let x = r[0]; x < r[2]; x++) if (walk(x, y)) regionTiles.push(P(x + 0.5, y + 0.5));
+  const cands = [];
+  for (let y = rect[1]; y < rect[3]; y++) for (let x = rect[0]; x < rect[2]; x++) {
+    if (!walk(x, y)) continue;
+    const c = P(x + 0.5, y + 0.5), d = D(c, target);
+    if (d < minD || d > maxD || !losGrid(c.x, c.y, target.x, target.y)) continue;
+    let expo = 0;
+    for (const q of regionTiles) if (losGrid(c.x, c.y, q.x, q.y)) expo++;
+    const cs = coverScore(x, y);
+    if (cs < 1) continue; // 必须贴着点东西
+    cands.push({ x: c.x, y: c.y, aim: target, expo, sc: -expo / Math.max(1, regionTiles.length) * 14 + cs * 0.3 - Math.abs(d - (minD + maxD) / 2) * 0.05 });
+  }
+  cands.sort((a, b) => b.sc - a.sc);
+  const out = [];
+  for (const c of cands) { if (out.every(o => D(o, c) > 1.8)) out.push(c); if (out.length >= maxN) break; }
+  return out;
+}
+// 前探小拉点：每条路咽喉附近（进攻方一侧）能看到最多防守常用位置的格子
+function genProbes() {
+  const tg = [];
+  for (const k of ['A', 'B']) tg.push(...HOLDS[k].main, ...HOLDS[k].link, ...HOLDS[k].both.deep, ...HOLDS[k].both.wide, SITES[k].forward.pos);
+  tg.push(...HOLDS.mid, MID.forward.pos);
+  const CH = { Amain: SITES.A.entries.main, Bmain: SITES.B.entries.main, mid: MID };
+  const out = {};
+  for (const k in CH) {
+    const c = CH[k].choke, dir = CH[k].dir || P(0, 1), tiles = [];
+    for (let y = Math.floor(c.y - 8); y <= c.y + 8; y++) for (let x = Math.floor(c.x - 8); x <= c.x + 8; x++) {
+      if (!walk(x, y)) continue;
+      const q = P(x + 0.5, y + 0.5);
+      if ((q.x - c.x) * dir.x + (q.y - c.y) * dir.y < -0.6 || D(q, c) > 8) continue; // 只在进攻方一侧
+      const seen = tg.filter(t => D(q, t) < 34 && losGrid(q.x, q.y, t.x, t.y));
+      tiles.push({ x: q.x, y: q.y, n: seen.length, seen });
+    }
+    // 探身点：看得到 ≥3 个防守位；掩体点：3.5 格内、直线可达、几乎看不到防守位（最多 2 个或探身点的 20%）
+    const cand = [];
+    for (const q of tiles) {
+      if (q.n < 3) continue;
+      let pre = null, bd = 9;
+      for (const r of tiles) { const d = D(q, r); if (r.n <= Math.max(2, q.n * 0.2) && d >= 1 && d < Math.min(bd, 3.6) && clearLine(q.x, q.y, r.x, r.y)) { bd = d; pre = r; } }
+      if (!pre) continue;
+      cand.push({ x: q.x, y: q.y, n: q.n, pre: P(pre.x, pre.y), aim: q.seen.sort((a, b) => D(q, a) - D(q, b))[0], sc: Math.min(q.n, 12) - bd * 2 });
+    }
+    cand.sort((a, b) => b.sc - a.sc);
+    out[k] = [];
+    for (const q of cand) { if (out[k].every(o => D(o, q) > 1.5)) out[k].push(q); if (out[k].length >= 2) break; }
+  }
+  return out;
+}
+// 进攻方集合点：离入口最近、且包点防守位看不到的位置
+function fixStaging() {
+  const spawn = P(ATK_SPAWN.reduce((a, q) => a + q.x, 0) / ATK_SPAWN.length, ATK_SPAWN.reduce((a, q) => a + q.y, 0) / ATK_SPAWN.length);
+  for (const k of ['A', 'B']) {
+    const S = SITES[k], E = S.entries.main;
+    const watch = [...HOLDS[k].main, ...HOLDS[k].link, S.center];
+    for (let y = S.rect[1]; y < S.rect[3]; y += 1) for (let x = S.rect[0]; x < S.rect[2]; x += 1) if (walk(x, y)) watch.push(P(x + 0.5, y + 0.5));
+    const dc = travelDist(E.choke, spawn);
+    let best = null, bd = 1e9;
+    for (let y = Math.floor(E.choke.y) - 16; y < E.choke.y + 16; y++) for (let x = Math.floor(E.choke.x) - 16; x < E.choke.x + 16; x++) {
+      if (!walk(x, y) || coverScore(x, y) > 4) continue;
+      const c = P(x + 0.5, y + 0.5), d = D(c, E.choke);
+      if ((c.x - E.choke.x) * E.dir.x + (c.y - E.choke.y) * E.dir.y < -2) continue; // 进攻方一侧
+      if (d < 3 || d > 14) continue;
+      if (travelDist(c, spawn) > dc) continue;
+      if (watch.some(h => losGrid(c.x, c.y, h.x, h.y))) continue;
+      const td = travelDist(c, E.choke);
+      if (td < bd) { bd = td; best = c; }
+    }
+    if (best) E.staging = best;
+  }
+}
+// 进攻方需要检查的“常见防守点位”
+// 下包后进攻方守包位
+function genPostPlant(spike, site) {
+  const S = SITES[site];
+  const rects = [S.rect, MAP.nav.ppRects[site][0]];
+  const cands = [];
+  for (const r of rects)
+    for (let y = r[1]; y < r[3]; y++) for (let x = r[0]; x < r[2]; x++) {
+      if (!walk(x, y)) continue;
+      const c = P(x + 0.5, y + 0.5), d = D(c, spike);
+      if (d < 4.5 || d > 15) continue;
+      if (!losGrid(c.x, c.y, spike.x, spike.y)) continue;
+      const cs = coverScore(x, y);
+      if (cs > 5) continue;
+      // 远离防守方回防入口
+      let exp = 0;
+      for (const rp of S.retake) if (losGrid(c.x, c.y, rp.x, rp.y)) exp++;
+      cands.push({ x: c.x, y: c.y, sc: cs * 0.6 + (d > 7 ? 1 : 0) - exp * 0.9 + rng() * 0.8 });
+    }
+  cands.sort((a, b) => b.sc - a.sc);
+  const out = [];
+  for (const c of cands) { if (out.every(o => D(o, c) > 3)) out.push(c); if (out.length >= 6) break; }
+  return out;
+}
+
+// 防守方暴露图：能被进攻方纵深（主道/中路）看到的格子，防守方走位时尽量绕开
+const exposure = new Uint8Array(MW * MH);
+// 每格离两边出生点的步数（BFS），用来判断"防守方一侧"
+const sideD = [new Int32Array(MW * MH), new Int32Array(MW * MH)];
+function bfsFrom(pts, out) {
+  out.fill(1e9);
+  const q = [];
+  for (const p of pts) { const i = (p.y | 0) * MW + (p.x | 0); if (walk(p.x | 0, p.y | 0)) { out[i] = 0; q.push(i); } }
+  for (let h = 0; h < q.length; h++) {
+    const i = q[h], x = i % MW, y = (i / MW) | 0;
+    for (const [dx, dy] of N8) {
+      if (dx && dy) continue;
+      const nx = x + dx, ny = y + dy;
+      if (!walk(nx, ny)) continue;
+      const j = ny * MW + nx;
+      if (out[j] > out[i] + 1) { out[j] = out[i] + 1; q.push(j); }
+    }
+  }
+}
+// 防守方暴露图：能被进攻方纵深（主道/中路）看到的、属于防守方一侧的格子，防守方走位时尽量绕开
+function buildExposure() {
+  exposure.fill(0);
+  bfsFrom(ATK_SPAWN, sideD[0]); bfsFrom(DEF_SPAWN, sideD[1]);
+  const pts = [];
+  for (const r of MAP.nav.danger) for (let y = r[1]; y < r[3]; y += 2) for (let x = r[0]; x < r[2]; x += 2) if (walk(x, y)) pts.push([x + 0.5, y + 0.5]);
+  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
+    if (!walk(x, y)) continue;
+    const i = y * MW + x;
+    if (sideD[1][i] >= sideD[0][i]) continue;
+    for (const [px, py] of pts) if (Math.abs(px - x) < 40 && losGrid(x + 0.5, y + 0.5, px, py)) { exposure[i] = 1; break; }
+  }
+}
+
+// ---- 贴掩体：把一个站位挪到附近贴墙/箱子、还能看到要看的方向的格子 ----
+const coverCache = new Map(), HOLD_TILES = new Set();
+function coverSpot(pos, watch, team) {
+  const x0 = Math.floor(pos.x), y0 = Math.floor(pos.y);
+  if (!walk(x0, y0)) return pos;
+  if (HOLD_TILES.has(y0 * MW + x0)) return pos; // 预先算好的架点本身就是选过角度的，不挪
+  const ws = (watch || []).filter(Boolean);
+  const key = x0 * 64 + y0 + '|' + ws.map(w => (w.x | 0) * 64 + (w.y | 0)).join(',') + '|' + team;
+  let v = coverCache.get(key);
+  if (v === undefined) {
+    const sees = (x, y) => ws.every((w, i) => i > 0 ? true : losGrid(x + 0.5, y + 0.5, w.x, w.y));
+    const csHere = coverScore(x0, y0);
+    const isDef = team != null && team !== G.atk;
+    let best = null, bs = -1e9;
+    for (let y = y0 - 3; y <= y0 + 3; y++) for (let x = x0 - 3; x <= x0 + 3; x++) {
+      if (!walk(x, y)) continue;
+      const cs = coverScore(x, y);
+      if (cs < 1 || cs > 5) continue;
+      const d = Math.hypot(x - x0, y - y0);
+      if (d > 3.2 || !clearLine(x0 + 0.5, y0 + 0.5, x + 0.5, y + 0.5)) continue;
+      if (ws.length && !sees(x, y)) continue;
+      let sc = Math.min(cs, 3) - d * 0.55 + ws.slice(1).filter(w => losGrid(x + 0.5, y + 0.5, w.x, w.y)).length * 0.6;
+      if (isDef && exposure[y * MW + x]) sc -= 1.5;
+      if (sc > bs) { bs = sc; best = P(x + 0.5, y + 0.5); }
+    }
+    v = csHere >= 1 && (!ws.length || sees(x0, y0)) ? null : best;
+    coverCache.set(key, v);
+  }
+  return v ? P(v.x, v.y) : pos;
+}
+
+// 换图后重新生成所有由地形推出来的点位
+function buildNav() {
+  coverCache.clear();
+  const N = MAP.nav, H = N.holds, pt = a => P(a[0], a[1]);
+  if (typeof pathCache !== 'undefined') pathCache.clear();
+  HOLDS = {
+    A: { main: genHolds(H.A.main.rects, SITES.A.entries.main.choke, 3, 15, 10, H.A.main.avoid), link: genHolds(H.A.link.rects, SITES.A.entries.link.choke, 3, 14, 10, H.A.link.avoid) },
+    B: { main: genHolds(H.B.main.rects, SITES.B.entries.main.choke, 3, 15, 10, H.B.main.avoid), link: genHolds(H.B.link.rects, SITES.B.entries.link.choke, 3, 14, 10, H.B.link.avoid) },
+    mid: genHolds(H.mid.rects, MID.choke, 3, 11, 8, H.mid.avoid),
+  };
+  for (const k of ['A', 'B']) { HOLDS[k].main.forEach(h => { h.ent = 'main'; }); HOLDS[k].link.forEach(h => { h.ent = 'link'; }); }
+  HOLDS.mid.forEach(h => { h.ent = 'mid'; });
+  HOLDS.A.both = genBothHolds('A', H.A.both);
+  HOLDS.B.both = genBothHolds('B', H.B.both);
+  CTRL_SPOTS = {};
+  for (const k in N.ctrl) {
+    const c = N.ctrl[k];
+    CTRL_SPOTS[k] = { hold: genCtrlSpots(c.hold[0], pt(c.hold[1]), c.hold[2], c.hold[3], c.hold[4]), deep: c.deep ? genCtrlSpots(c.deep[0], pt(c.deep[1]), c.deep[2], c.deep[3], c.deep[4]) : [], name: c.name };
+  }
+  PROBES = genProbes();
+  fixStaging();
+  CLEAR_PTS = {};
+  for (const k of ['A', 'B']) CLEAR_PTS[k] = [...HOLDS[k].main.slice(0, 5), ...HOLDS[k].link.slice(0, 4), ...N.clearExtra[k].map(pt)].map(p => P(p.x, p.y));
+  buildExposure();
+  HOLD_TILES.clear();
+  for (const k of ['A', 'B']) for (const h of [...HOLDS[k].main, ...HOLDS[k].link, ...HOLDS[k].both.deep, ...HOLDS[k].both.wide]) HOLD_TILES.add((h.y | 0) * MW + (h.x | 0));
+  for (const h of HOLDS.mid) HOLD_TILES.add((h.y | 0) * MW + (h.x | 0));
+  for (const k in CTRL_SPOTS) for (const h of [...CTRL_SPOTS[k].hold, ...CTRL_SPOTS[k].deep]) HOLD_TILES.add((h.y | 0) * MW + (h.x | 0));
+}
+buildNav();

@@ -1,0 +1,123 @@
+// 无头批量测试：node tools/test.js [场数] [起始种子] [地图 port|mist]
+const fs = require('fs'), path = require('path'), vm = require('vm');
+const dir = path.join(__dirname, '..', 'src');
+const files = fs.readdirSync(dir).filter(f => /^0[1-8]_.*\.js$/.test(f)).sort();
+const code = files.map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
+const N = +process.argv[2] || 5, S0 = +process.argv[3] || 1, MAPID = process.argv[4] || 'port';
+const harness = `
+const out = { v7: {}, still: [], how: {}, fl: {}, smoke: {}, teamInfo: [{}, {}], names: TEAMS.map(t => t.name), matches: [], rounds: [], players: {}, stuck: 0, util: {}, duel: { n: 0, hw: 0 }, tradeLog: {} };
+loadMap(MAPID);
+out.sv = (() => { let n = 0; const A = [], B = []; for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) if (walk(x, y)) { const z = plantZ[y * MW + x]; if (z === 1) A.push([x + .5, y + .5]); if (z === 2) B.push([x + .5, y + .5]); } for (const a of A) for (const b of B) if (losGrid(a[0], a[1], b[0], b[1])) n++; return n; })();
+const t0 = Date.now();
+for (let s = S0; s < S0 + N; s++) {
+  simMatch(s);
+  out.matches.push({ seed: s, score: G.score.slice(), rounds: G.round, winner: G.winner });
+  out.rounds.push(...G.rs);
+  G.teamInfo.forEach((ti, i) => { for (const k in ti) out.teamInfo[i][k] = (out.teamInfo[i][k] || 0) + ti[k]; });
+  for (const k in (G.khow || {})) out.how[k] = (out.how[k] || 0) + G.khow[k];
+  if (G.stillMax) out.still.push(...G.stillMax);
+  if (G.fl) for (const k in G.fl) out.fl[k] = (out.fl[k] || 0) + G.fl[k];
+  for (const p of G.players) for (const k of ['dive', 'bf', 'bfk', 'exitD']) out.smoke[k] = (out.smoke[k] || 0) + (p.stats[k] || 0);
+  for (const k in G.v7) out.v7[k] = (out.v7[k] || 0) + G.v7[k];
+  { const v = out.v9 || (out.v9 = { dry: 0, better: 0, pdry: 0, pref: 0, pickK: 0, kills: 0, xs: 0 }); v.dry += G.v9.dry; v.better += G.v9.pick.better; v.pdry += G.v9.pick.dry; v.pref += G.v9.pick.pref; v.swap = (v.swap || 0) + G.v9.pick.swap; v.pdie = (v.pdie || 0) + G.v9.pickDie; v.pickK += G.v9.pickK; v.kills += G.players.reduce((a, p) => a + p.stats.k, 0); v.xs += G.v9.xsite || 0; }
+  { const add = (o, x) => { for (const k in x) { if (typeof x[k] === 'object') add(o[k] = o[k] || (Array.isArray(x[k]) ? [] : {}), x[k]); else o[k] = (o[k] || 0) + x[k]; } }; add(out.v11 = out.v11 || {}, G.v11); }
+  { const v = out.v10 || (out.v10 = {}); for (const k in G.v10) { const x = G.v10[k]; if (Array.isArray(x)) { v[k] = v[k] || x.map(() => 0); x.forEach((y, i) => v[k][i] += y); } else v[k] = (v[k] || 0) + x; } }
+  out.stuck += G.stuck; out.duel.n += G.duel.n; out.duel.hw += G.duel.hw;
+  for (const l of G.log) if (l.kind === 'trade') { const k = l.msg.split(' ').slice(1).join(' ').replace(/[ →].*$/, '').slice(0, 8); out.tradeLog[k] = (out.tradeLog[k] || 0) + 1; }
+  for (const p of G.players) {
+    const o = out.players[p.name] || (out.players[p.name] = { k: 0, d: 0, a: 0, dmg: 0, r: 0, hs: 0, hits: 0, fk: 0, tr: 0, trd: 0, hw: 0, hl: 0, pw: 0, pl: 0 });
+    for (const k of ['tr', 'trd', 'hw', 'hl', 'pw', 'pl', 'loud']) o[k] = (o[k] || 0) + p.stats[k];
+    o.k += p.stats.k; o.d += p.stats.d; o.a += p.stats.a; o.dmg += p.stats.dmg; o.r += p.stats.rounds; o.hs += p.stats.hs; o.hits += p.stats.hits; o.fk += p.stats.fk;
+  }
+  for (const l of G.log) { const m = l.msg.match(/投掷(\\S+?) →/); if (m) out.util[m[1]] = (out.util[m[1]] || 0) + 1; }
+}
+out.ms = Date.now() - t0;
+out;
+`;
+const ctx = { console, S0, N, MAPID };
+vm.createContext(ctx);
+const res = vm.runInContext(code + '\n' + harness, ctx);
+const R = res.rounds;
+const pct = (n, d) => (100 * n / Math.max(1, d)).toFixed(1) + '%';
+console.log('比赛', res.matches.map(m => `#${m.seed} ${m.score.join(':')}`).join('  '));
+console.log(`耗时 ${res.ms}ms，每场 ${(res.ms / N).toFixed(0)}ms`);
+console.log(`回合 ${R.length}  进攻胜率 ${pct(R.filter(r => r.atkWin).length, R.length)}  下包率 ${pct(R.filter(r => r.planted).length, R.length)}`);
+const by = {};
+for (const r of R) by[r.reason] = (by[r.reason] || 0) + 1;
+console.log('结束方式', Object.entries(by).map(([k, v]) => `${k} ${pct(v, R.length)}`).join('  '));
+console.log(`平均回合时长 ${(R.reduce((s, r) => s + r.dur, 0) / R.length).toFixed(1)}s`);
+const bp = {};
+for (const r of R) { const o = bp[r.plan] || (bp[r.plan] = [0, 0]); o[0]++; if (r.atkWin) o[1]++; }
+console.log('战术', Object.entries(bp).map(([k, v]) => `${k} ${v[0]}局 胜${pct(v[1], v[0])}`).join('  '));
+console.log('道具', JSON.stringify(res.util));
+console.log('卡住次数', res.stuck);
+{ const v = res.v7; console.log(`v7 站定贴掩体 ${(v.covY / Math.max(1, v.covN) * 100).toFixed(1)}%（${v.covN}）  防守在敌烟里 ${v.smkN} 次 平均 ${(v.smkT / Math.max(1, v.smkN)).toFixed(2)}s`);
+  const R = res.rounds, wr = f => { const rr = R.filter(f); return rr.length + '局 进攻胜' + (rr.filter(r => r.atkWin).length / Math.max(1, rr.length) * 100).toFixed(0) + '%'; };
+  console.log(`v7 出烟进点 ${wr(r => r.info.smkOut)}  退出放点 ${wr(r => r.info.smkBack)}  进攻默认 ${wr(r => r.info.atkDef)}（抢点 ${R.reduce((a, r) => a + (r.info.atkDef || 0), 0)} 有接触 ${R.reduce((a, r) => a + (r.info.atkDefHit || 0), 0)}） 防守默认道具 ${R.reduce((a, r) => a + (r.info.defDef || 0), 0)}  默认道具(攻) ${R.reduce((a, r) => a + (r.info.defUtilA || 0), 0)}`); }
+for (const [n, o] of Object.entries(res.players))
+  console.log(n.padEnd(8), `K/D/A ${o.k}/${o.d}/${o.a}  ADR ${(o.dmg / o.r).toFixed(0)}  HS ${pct(o.hs, o.hits)}  FK ${o.fk}`);
+const fk = R.filter(r => r.fkAtk !== null && r.fkAtk !== undefined);
+console.log(`首杀进攻方 ${pct(fk.filter(r => r.fkAtk).length, fk.length)}  首杀方赢回合 ${pct(fk.filter(r => r.fkAtk === r.atkWin).length, fk.length)}`);
+const ec = {};
+for (const r of R) { const o = ec[r.econ] || (ec[r.econ] = [0, 0]); o[0]++; if (r.atkWin) o[1]++; }
+console.log('进攻经济', Object.entries(ec).map(([k, v]) => `${k} ${v[0]}局 胜${pct(v[1], v[0])}`).join('  '));
+{ const v = res.v9, M = res.matches.length;
+  // 经济局：进攻或防守一方是 eco/force，看这一方的胜率
+  let en = 0, ew = 0; for (const r of R) { if (r.econ === 'eco' || r.econ === 'force') { en++; if (r.atkWin) ew++; } if (r.defEcon === 'eco' || r.defEcon === 'force') { en++; if (!r.atkWin) ew++; } }
+  console.log(`v9 捡枪 更好的枪 ${v.better} · 没子弹 ${v.pdry} · 偏好换枪 ${v.pref} · 打空弹匣直接捡 ${v.swap}（每场 ${((v.better + v.pdry + v.pref + v.swap) / M).toFixed(1)}）  捡枪途中阵亡 ${v.pdie}  用捡来的枪击杀 ${v.pickK}  打空子弹 ${v.dry}（每场 ${(v.dry / M).toFixed(1)}）  经济局胜率 ${pct(ew, en)}（${en}）  A区↔B区击杀 ${pct(v.xs, v.kills)}`);
+  console.log(`v9 下包区互相可见格子对 ${res.sv}`);
+}
+const pl = R.filter(r => r.planted), np = R.filter(r => !r.planted);
+console.log(`下包后进攻胜 ${pct(pl.filter(r => r.atkWin).length, pl.length)}（${pl.length}）  未下包进攻胜 ${pct(np.filter(r => r.atkWin).length, np.length)}（${np.length}）`);
+
+const T = Object.values(res.players).reduce((a, o) => { for (const k in o) a[k] = (a[k] || 0) + o[k]; return a; }, {});
+console.log(`被补率 ${pct(T.trd, T.d)}  补枪击杀占比 ${pct(T.tr, T.k)}  架枪vs拉枪对枪 架枪方胜 ${pct(res.duel.hw, res.duel.n)}（${res.duel.n}）`);
+console.log(`架枪击杀 ${T.hw} 架枪阵亡 ${T.hl}  拉枪击杀 ${T.pw} 拉枪阵亡 ${T.pl}`);
+console.log('补枪决策', JSON.stringify(res.tradeLog));
+const I = R.map(r => r.info).filter(Boolean);
+const fw = I.filter(i => i.fwd > 0);
+const fr = {}; for (const i of fw) fr[i.fwdRes || '-'] = (fr[i.fwdRes || '-'] || 0) + 1;
+console.log(`防守前顶 ${pct(fw.length, I.length)}回合  结果 ${JSON.stringify(fr)}  前顶回合防守胜 ${pct(R.filter(r => r.info && r.info.fwd && !r.atkWin).length, fw.length)}`);
+console.log(`进攻小拉 ${I.reduce((s, i) => s + i.jig, 0)} 次 看到人 ${I.reduce((s, i) => s + i.jigInfo, 0)}  控图推进 ${I.reduce((s, i) => s + i.space, 0)}  防守提前补位 ${I.reduce((s, i) => s + i.shift, 0)}`);
+const le = I.filter(i => i.locExec >= 0);
+console.log(`默认控图后决策时平均已定位 ${(le.reduce((s, i) => s + i.locExec, 0) / Math.max(1, le.length)).toFixed(2)} 人（${le.length}）`);
+console.log(`听声定位 进攻方 ${(I.reduce((s, i) => s + i.heardAtk, 0) / I.length).toFixed(2)}/回合 防守方 ${(I.reduce((s, i) => s + i.heardDef, 0) / I.length).toFixed(2)}/回合  跑步暴露 ${Object.entries(res.players).map(([n, o]) => n + ' ' + o.loud).join(' ')}`);
+const cv = I.filter(i => i.covT > 0);
+if (cv.length) console.log(`防守入口覆盖率 ${pct(cv.reduce((s, i) => s + i.covN, 0), cv.reduce((s, i) => s + i.covT, 0))}`);
+console.log(`开局交叉位 ${(I.reduce((s, i) => s + (i.cross || 0), 0) / I.length).toFixed(2)}/回合`);
+{
+  const by = {};
+  for (const r of R) { if (!r.info || r.info.execT == null) continue; const b = by[r.plan] = by[r.plan] || { n: 0, t: 0, set: 0, util: 0, g: 0, gn: 0 }; b.n++; b.t += r.info.execT; b.set += r.info.execSet; b.util += r.info.execUtil; if (r.info.gather != null) { b.g += r.info.gather; b.gn++; } }
+  console.log('进点时 ' + Object.entries(by).map(([k, b]) => `${k} t${(b.t / b.n).toFixed(1)}s 站定防守${(b.set / b.n).toFixed(1)} 道具${(b.util / b.n).toFixed(1)}${b.gn ? ' 集合' + (b.g / b.gn).toFixed(1) + 's' : ''}`).join(' | '));
+  const why = {}; for (const i of I) if (i.why) why[i.why] = (why[i.why] || 0) + 1;
+  const jg = I.reduce((s, i) => s + i.jig, 0), ji = I.reduce((s, i) => s + i.jigInfo, 0);
+  const fk = R.filter(r => r.plan === 'fake');
+  console.log(`小拉信息率 ${pct(ji, jg)}  决策理由 ${JSON.stringify(why)}  牵制报转点 ${I.reduce((s, i) => s + (i.lurkCall || 0), 0)}  假打骗到补位 ${fk.filter(r => r.info && r.info.fakeBite).length}/${fk.length}`);
+}
+{
+  const fast = R.filter(r => ['rush', 'exec', 'split'].includes(r.plan));
+  const rd = fast.filter(r => r.info && r.info.rushRead != null);
+  const fake = R.filter(r => r.plan === 'default' && r.info && r.info.rushRead != null);
+  const mol = R.reduce((s, r) => s + ((r.info && r.info.delayUtil) || 0), 0);
+  console.log(`读快攻 快类战术 ${rd.length}/${fast.length}（读到时 ${(rd.reduce((s, r) => s + r.info.rushRead, 0) / Math.max(1, rd.length)).toFixed(1)}s）  误判 default ${fake.length}  拖延道具 ${mol}`);
+}
+console.log('报点延迟/支援 ' + [0, 1].map(t => { const a = res.teamInfo ? res.teamInfo[t] : null; return a ? `${res.names[t]} 延迟${(a.dlSum / Math.max(1, a.dlN)).toFixed(2)}s 支援${a.supp} 支援击杀${a.suppK}` : ''; }).join(' | '));
+console.log(`被闪 ${res.fl.n} 次 找到掩体 ${res.fl.cover} 活过致盲 ${(res.fl.surv / Math.max(1, res.fl.n) * 100).toFixed(0)}%（架枪中被闪 ${res.fl.hold} 次 活过 ${(res.fl.holdSurv / Math.max(1, res.fl.hold) * 100).toFixed(0)}%）  钻烟 ${res.smoke.dive} 打烟 ${res.smoke.bf} 打烟击杀 ${res.smoke.bfk} 出烟阵亡 ${res.smoke.exitD}`);
+console.log('击杀类型 ' + JSON.stringify(res.how));
+{ const I2 = res.rounds.map(r => r.info); const st = I2.flatMap(i => Object.values(i.still || {})).sort((a, b) => a - b);
+console.log(`动态防守 重新分配 ${I2.reduce((a, i) => a + (i.reassign || 0), 0)} 换架点/前压后撤 ${I2.reduce((a, i) => a + (i.reHold || 0), 0)}  单人最长静止 中位 ${st[st.length >> 1]}s  90分位 ${st[Math.floor(st.length * 0.9)]}s`); }
+{ const R = res.rounds.filter(r => r.planted && r.info.ppMode); const g = m => R.filter(r => r.info.ppMode === m); const pct = a => a.length ? (a.filter(r => r.atkWin).length / a.length * 100).toFixed(0) + '%' : '-';
+console.log(`下包后 进攻胜 ${pct(R)}（铺开 ${g('spread').length}局 ${pct(g('spread'))} · 截杀 ${g('cut').length}局 ${pct(g('cut'))} · 独守 ${g('solo').length}局 ${pct(g('solo'))}） 拖时间换位 ${R.reduce((a, r) => a + (r.info.ppRet || 0), 0)} 拆包被打断 ${res.rounds.reduce((a, r) => a + (r.info.defStop || 0), 0)}`); }
+{ const R = res.rounds.filter(r => r.info.smokePush); console.log(`突烟 ${R.length} 回合 进攻胜 ${R.length ? (R.filter(r => r.atkWin).length / R.length * 100).toFixed(0) : '-'}%`); }
+{ const R = res.rounds; const a = R.filter(r => r.econ === 'anti'), d = R.filter(r => r.defEcon === 'anti');
+const n = a.length + d.length, w = a.filter(r => r.atkWin).length + d.filter(r => !r.atkWin).length;
+const F = R.filter(r => r.plan === 'fake');
+console.log(`反经济局 ${n} 回合 胜 ${n ? (w / n * 100).toFixed(0) : '-'}%  假打 ${F.length} 回合 骗动 ${F.filter(r => r.info.fakeBite).length}（${F.length ? (F.filter(r => r.info.fakeBite).length / F.length * 100).toFixed(0) : '-'}%） 回补 ${R.reduce((a, r) => a + (r.info.shiftBack || 0), 0)}`); }
+{ const R = res.rounds; const s = k => R.reduce((a, r) => a + ((r.info && r.info[k]) || 0), 0);
+console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回不保 ${s('saveSkip')} 人`); }
+{ const v = res.v11;
+  console.log(`v11 保枪 攻${v.saveN[0]}人 保成${v.saveOK[0]} | 守${v.saveN[1]}人 保成${v.saveOK[1]}  换藏身点 ${v.relocate}  察觉 看到${v.det.seen} 听到${v.det.heard} 推断${v.det.infer}  不搜 ${v.skip}  出动 ${v.huntDec} 次 ${v.huntN} 人  搜到击杀 ${v.huntKill}  搜人阵亡 ${v.huntDeath}  缴枪(保枪者被杀) ${v.conf} ${JSON.stringify(v.confW)}`); }
+  { const v = res.v11; console.log(`v11.4 爆炸 撤离 攻${v.blastEsc[0]} 守${v.blastEsc[1]}  撤成 攻${v.blastOK[0]} 守${v.blastOK[1]}  被炸死 攻${v.blastD[0]} 守${v.blastD[1]}`); }
+{ const v = res.v10, M = res.matches.length, ex = v.expo, en = ex.reduce((a, b) => a + b, 0);
+  console.log(`v10 首次看到敌人准星在位 移动方 ${pct(v.movOn, v.movN)}（${v.movN}） 站定方 ${pct(v.holdOn, v.holdN)}（${v.holdN}）  阵亡时枪线 0:${pct(ex[0], en)} 1:${pct(ex[1], en)} 2:${pct(ex[2], en)} 3+:${pct(ex[3], en)}  一打多 击杀 ${v.multiK} 阵亡 ${v.multiD}`);
+  console.log(`v10 预瞄 平滑 ${v.smooth} 分段 ${v.seg}（停顿 ${v.segStop}） 大拉补枪 ${v.swing}  拆枪线 ${v.split}（拆开 ${v.splitOK}）  每场耗时 ${(res.ms / M / 1000).toFixed(1)}s`); }
