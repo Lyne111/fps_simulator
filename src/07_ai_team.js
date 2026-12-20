@@ -297,9 +297,19 @@ function attackTick(br, team) {
     br.gatherT += 0.25;
     const grpOf = id => br.groups.main.includes(id) ? 'main' : br.groups.link.includes(id) ? 'link' : null;
     const gm = ps.filter(p => grpOf(p.id) && !(br.lurker === p.id && br.plan === 'default'));
-    const late = lateMates(gm, p => p.task && p.task.pos ? p.task.pos : S.entries[grpOf(p.id)].staging, br.plan === 'rush' ? 5 : 14);
-    const groupsReady = late.length === 0;
-    holdForMates(br, 'atk', gm, late, `进 ${br.site} 点`);
+    let groupsReady;
+    if (br.plan === 'rush') { // 快攻靠的是快：每组 7 成人到了就冲，不等人齐
+      groupsReady = ['main', 'link'].every(g => {
+        const ids = br.groups[g].filter(id => byId(id).alive);
+        if (!ids.length) return true;
+        const st = S.entries[g].staging;
+        return ids.filter(id => D(byId(id), st) < 3.2).length >= Math.ceil(ids.length * 0.7);
+      });
+    } else {
+      const late = lateMates(gm, p => p.task && p.task.pos ? p.task.pos : S.entries[grpOf(p.id)].staging, 14);
+      groupsReady = late.length === 0;
+      holdForMates(br, 'atk', gm, late, `进 ${br.site} 点`);
+    }
     const anyArrived = ps.some(p => D(p, S.entries.main.staging) < 3.5 || D(p, S.entries.link.staging) < 3.5);
     if (anyArrived && br.firstArrive == null) br.firstArrive = G.t;
     const waitMax = br.plan === 'rush' ? 3 : br.plan === 'default' ? 6 : 10;

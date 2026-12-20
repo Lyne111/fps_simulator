@@ -110,12 +110,14 @@ function reactionTime(o, t, d, da, kind) {
   else rt += Math.min(da, 2.5) * (0.1 - 0.06 * s.aimD / 100); // 甩枪：动态瞄准
   const c = knownBy(G.intel[o.team].c.get(t.id), o);
   const known = c && (c.src === 'seen' || c.src === 'recon' || c.src === 'wire') && G.time - c.t < 4 && D(c, t) < 2.2; // 精确情报（目视/侦察/绊线），声音不算
+  // v12.2 非预瞄位开了枪就暴露：枪声/击杀报出的位置，对一个没处躲、原地不动的人来说就是精确位置
+  const offShot = !known && c && c.src === 'shot' && G.time - c.t < 3 && D(c, t) < 2.2 && t.task && t.task.hk === 'off' && D(t, t.task.pos) < 1.5;
   // 急停：60→0.16s 80→0.11s 95→0.07s；已知位置时可以掐准节奏急停（提前枪）
-  if (kind === 'peek') rt += (0.3 - 0.24 * (s.stop / 100)) * (known ? TUNE.knownStop : 1);
-  if (known) rt *= kind === 'peek' ? TUNE.knownRt : 0.9;
+  if (kind === 'peek') rt += (0.3 - 0.24 * (s.stop / 100)) * (known || offShot ? TUNE.knownStop : 1);
+  if (known || offShot) rt *= kind === 'peek' ? TUNE.knownRt : 0.9;
   if (t.speed > 2.6 && o.speed < 0.5) rt += TUNE.peekAdv;      // 拉枪者先手
   // v12 非预瞄位：拉枪的人没想到那里有人（准星也不在那），要多愣一下才反应过来；知道位置就没有这个惊讶
-  if (kind !== 'hold' && !known && da >= tol && t.task && t.task.hk === 'off' && t.speed < 0.3 && D(t, t.task.pos) < 1.5) rt += TUNE.offSurprise;
+  if (kind !== 'hold' && !known && !offShot && da >= tol && t.task && t.task.hk === 'off' && t.speed < 0.3 && D(t, t.task.pos) < 1.5) rt += TUNE.offSurprise;
   if (G.time < o.blindUntil + 0.3) rt += 0.15;
   if (G.time - (o.smokeExitT || -9) < 0.6) rt += 0.06; // 刚出烟：不知道人在哪
   const stress = (o.hp < 45 ? 1 : 0) + (alive(o.team).length === 1 ? 1 : 0);
