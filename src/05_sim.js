@@ -26,7 +26,7 @@ function resetPlayer(p, pos, facing) {
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
     stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
-    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0,
+    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null,
   });
 }
 
@@ -51,6 +51,7 @@ function reportContact(team, e, src, dist = 0, by = -1) {
   // 保留上一条队友已经能用的版本，新点还没传到时先用旧点
   const keep = prev ? (G.time >= prev.t + prev.dl * 1.3 ? prev : prev.prev) : null;
   I.c.set(e.id, { id: e.id, x: e.x + (err ? rr(-err, err) : 0), y: e.y + (err ? rr(-err, err) : 0), t: G.time, src, by, dl, run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, prev: keep ? { ...keep, prev: null } : null });
+  if (e.saving && (src === 'seen' || src === 'heard') && G.phase === 'live') noteSaver(team, e, src);
 }
 // 某个人眼里的这条情报（自己报的立刻知道，队友报的要等延迟）
 function knownBy(c, p) {
@@ -138,6 +139,7 @@ function see(o, t, l, d) {
     }
     sp.last = G.time; sp.vis = true;
     reportContact(o.team, t, 'seen', 0, o.id);
+    G.seenW[o.team][t.id] = t.weapon;
   } else if (sp) sp.vis = false;
 }
 function visionStep() {
@@ -257,6 +259,7 @@ function damage(t, dmg, src, head, wname) {
   if (src) {
     src.stats.dmg += Math.min(real, 150); src.roundDmg += Math.min(real, 150);
     t.damagedBy[src.id] = G.time;
+    G.seenW[t.team][src.id] = src.weapon;
   }
   if (head) G.fx.push({ k: 'hs', x: t.x, y: t.y, t: G.time });
   if (t.hp <= 0) kill(t, src, head, wname);
@@ -323,6 +326,12 @@ function kill(t, src, head, wname) {
   if (t.reloadUntil) finishReload(t);
   if (t.mag + t.ammo > 0) G.drops.push({ id: G.dropSeq++, w: t.weapon, mag: t.mag, ammo: t.ammo, x: t.x, y: t.y, from: t.name, claim: -1 });
   if (src && src.pickedW && src.team !== t.team) G.v9.pickK++;
+  if (t.saving && src && src.team !== t.team && G.phase === 'live') {
+    G.v11.conf++; G.v11.confW[t.weapon] = (G.v11.confW[t.weapon] || 0) + 1; if (src.hunting) G.v11.huntKill++;
+    log(`${src.name} 缴了 ${t.name} 的${WEAPONS[t.weapon].name}${src.hunting ? '（搜到了）' : ''}`, 'kill', src.team);
+  }
+  if (t.hunting && src && src.saving) { G.v11.huntDeath++; log(`${t.name} 去搜人反被保枪的 ${src.name} 打死`, 'kill', src.team); }
+  t.hunting = null;
   if (t.pick && !t.pick.quick) G.v9.pickDie++;
   if (src && src.team !== t.team) { // A 区 ↔ B 区之间的击杀（两点间对枪）
     const side = q => { const z = zoneName(q.x, q.y); return /A/.test(z) && !/B/.test(z) ? 1 : /B/.test(z) && !/A/.test(z) ? 2 : 0; };

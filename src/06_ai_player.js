@@ -3,6 +3,7 @@
 // 非交火的站位任务：到了要站着等的点，挪到附近的掩体边（看住任务的瞄准方向，以及 watch 里的其他入口）
 function setTask(p, t) {
   if (p.saving && !(t && t.save)) return; // 决定保枪的人不再接别的任务
+  if (p.hunting && !(t && t.hunt)) return; // 去搜保枪人员的人同理
   if (t && t.kind === 'go' && t.pos && !t.noCover && !p.saving) {
     const watch = [t.aim, ...(t.watch || [])].filter(Boolean);
     const q = coverSpot(t.pos, watch, p.team);

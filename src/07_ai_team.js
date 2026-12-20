@@ -209,7 +209,8 @@ function attackTick(br, team) {
   }
 
   // 保枪判断（枪不值钱就不保，打到最后）
-  if (!br.saveChecked && G.spike.state !== 'planted' && ((tl < 14 && ps.length + 1 < defAlive) || (tl < 8 && ps.length < defAlive && br.phase !== 'exec'))) {
+  // 人数差太大（1v3、2v4 这种）或时间快到还人数劣势 → 没机会了
+  if (!br.saveChecked && G.spike.state !== 'planted' && ((tl < 14 && ps.length + 1 < defAlive) || (tl < 8 && ps.length < defAlive && br.phase !== 'exec') || (ps.length + 2 <= defAlive && (ps.length === 1 || tl < 35) && ps.every(p => !canSeeAnyEnemy(p))))) {
     br.saveChecked = true;
     const r = decideSaves(team, ps, SAVE_SPOTS.atk, `进攻方没机会了（${ps.length}v${defAlive}，剩 ${Math.ceil(tl)} 秒）`);
     if (!r.go.length) br.saving = true;
@@ -1098,7 +1099,8 @@ function shouldSave(p) {
 // 局面没救时逐人决定：买不回的人去保枪，买得回的人继续打
 function decideSaves(team, ps, spots, why) {
   const sv = ps.filter(shouldSave), go = ps.filter(p => !shouldSave(p));
-  sv.forEach((p, i) => { setTask(p, goTask(spots[i % spots.length], null, '保枪', 'run', { save: true })); p.saving = true; });
+  sv.forEach(p => { p.saving = true; p.hunting = null; setSaveTask(p, 'init'); });
+  G.v11.saveN[team === G.atk ? 0 : 1] += sv.length;
   G.rinfo.saveN = (G.rinfo.saveN || 0) + sv.length; G.rinfo.saveSkip = (G.rinfo.saveSkip || 0) + go.length;
   const fmt = p => `${p.name}（${WEAPONS[p.weapon].name}，死了下回合 ¤${moneyIfDie(p)} ${moneyIfDie(p) >= loadoutCost(p) ? '≥' : '<'} 配置 ¤${loadoutCost(p)}）`;
   if (sv.length) log(`${why}：${sv.map(fmt).join('、')} 买不回来，保枪`, 'eco', team);

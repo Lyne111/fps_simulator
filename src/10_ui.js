@@ -63,6 +63,8 @@ function updateUI() {
     else if (db.retake) dh += ` · 回防 ${db.retake.site}（${db.retake.phase === 'go' ? '进点' : '集合中'}）`;
     else if (db.push && !db.push.done) dh += ` · ${db.push.site} 点集合回防`;
   }
+  { const hn = t => G.players.filter(p => p.alive && p.team === t && p.hunting).length, ha = hn(G.atk), hd = hn(1 - G.atk);
+    if (ha) ah += ` · 派 ${ha} 人搜保枪人员`; if (hd) dh += ` · 派 ${hd} 人搜保枪人员`; }
   let ch = '';
   if (G.phase === 'live' && G.spike.state !== 'planted') {
     const dt = 1 - G.atk, dps = alive(dt);
