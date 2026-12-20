@@ -86,7 +86,19 @@ main{display:grid;grid-template-columns:236px minmax(0,1fr) 236px;min-height:0}
 .seg .btn:last-child{border-radius:0 6px 6px 0}
 .vlab{font-size:14px;color:var(--mute);margin-right:2px}
 #feed{right:10px;top:10px;display:flex;flex-direction:column;gap:4px;align-items:flex-end}
-.kf{background:rgba(6,25,29,.85);border-radius:5px;padding:3px 9px;font-size:15px;display:flex;gap:7px;align-items:center;animation:in .25s}
+.kf{background:linear-gradient(90deg,#0a2028f5,#0a191ef2);border-left:3px solid var(--side);border-radius:3px;padding:5px 9px;font-size:14px;display:flex;gap:6px;align-items:center;animation:in .25s;max-width:100%;white-space:nowrap}
+.kf b,.gtx,.r1>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kf b{max-width:9em}
+#feed{max-width:calc(100% - 20px);pointer-events:none}
+.card{min-width:0;flex-shrink:0}
+.status{display:flex;align-items:center;gap:4px}
+.form{margin-left:auto;font-size:11px;color:#99cfff;flex:none}
+.form.hot{color:#ffb55f}
+.kda,.money{flex:none;white-space:nowrap}
+.kda{font-size:12px}
+.gun{width:34px}
+.gic{flex:none}
+.r2{gap:4px}
 .kf .w{color:var(--mute);font-size:13px}
 .kf .hs{color:#ff5a3a;font-weight:800;font-size:12px}
 .kf .how{font-size:12px;padding:0 5px;border-radius:3px;background:#2e2a4a;color:#d8ccff}
@@ -130,6 +142,16 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
 #sumBox th:first-child,#sumBox td:first-child{text-align:left}
 .mvp{color:var(--accent);font-weight:800;font-size:12px;margin-left:6px}
 .scroll{overflow-x:auto}
+.card.tagged .bar{outline:1px solid #ff986a}
+.kf .w,.kf .how,.kf .hs{flex:none}
+@media(min-width:1051px) and (max-height:850px){
+  .side{gap:4px;padding:5px}
+  .card{padding:3px 7px}
+  .nm{font-size:15px}
+  .ut{margin-top:2px}
+  .ut span,.intent{font-size:11px}
+  .bar{height:5px;margin:2px 0}
+}
 @media(max-width:1050px){
   body{overflow:auto}
   #app{height:auto;min-height:100vh}
@@ -1124,7 +1146,7 @@ buildNav();
 // 优势枪位（离拐角比对方远）平滑预瞄，劣势枪位（贴拐角、对面纵深大）分段清点（一步只开一个点）；补枪大拉；一打多拆枪线
 
 // ---- 每个点的可见格子（懒加载缓存，换图清空） ----
-let VIS_CACHE = new Map();
+let VIS_CACHE = new Map(), staticVisibility = null;
 function visOf(q) {
   const k = (q.x * 10 | 0) * 10000 + (q.y * 10 | 0);
   let v = VIS_CACHE.get(k);
@@ -1145,6 +1167,12 @@ function resetAimCache() {
   // 静态点位载入地图时先算好，免得开局第一次用时卡一下
   for (const k of ['A', 'B']) for (const q of [...CLEAR_PTS[k], ...HOLDS[k].main, ...HOLDS[k].link, ...SITES[k].retake]) visOf(q);
   for (const q of HOLDS.mid) visOf(q);
+  staticVisibility = new Map(VIS_CACHE);
+}
+// 地图的只读可见格可复用，临时目标的缓存只在本场有效。
+function beginAimMatch() {
+  if (!staticVisibility) resetAimCache();
+  else VIS_CACHE = new Map(staticVisibility);
 }
 
 // 沿某个方向走多远会撞到挡视线的格子
@@ -1445,7 +1473,9 @@ function resetPlayer(p, pos, facing) {
     utilReq: [], planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, dashUntil: 0,
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9, tagUntil: 0, punchUntil: 0, defuseHeard: -99,
-    stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
+    escape: null,
+    silent: false, switchUntil: 0, bolt: null, dodge: null, baitEnd: 0, tradeEnd: 0, pickupEnd: 0,
+    excursion: 0, stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
     split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false,
   });
 }
@@ -1467,6 +1497,8 @@ function reportContact(team, e, src, dist = 0, by = -1) {
   if (prev && prev.t === G.time && err > 0) return;
   if (src === 'heard' && (!prev || G.time - prev.t > 4)) { G.teamInfo[team].heard++; if (team === G.atk) G.rinfo.heardAtk++; else G.rinfo.heardDef++; }
   const dl = src === 'recon' || src === 'wire' ? 0 : commBase(team);
+  if (src === 'seen' && (!prev || G.time - prev.t > 3))
+    G.fx.push({ k: 'call', team, x: e.x, y: e.y, t: G.time });
   if (dl && (!prev || G.time - prev.t > 2)) { G.teamInfo[team].dlSum += dl * 0.85; G.teamInfo[team].dlN++; }
   // 保留上一条队友已经能用的版本，新点还没传到时先用旧点
   const keep = prev ? (G.time >= prev.t + prev.dl * 1.3 ? prev : prev.prev) : null;
@@ -1573,12 +1605,15 @@ function visionStep() {
 
 // ---------- 对枪 ----------
 // 瞄准能力：站定架枪用静态瞄准，移动/甩枪/打移动目标用动态瞄准
+function currentForm(p) {
+  return clamp(p.form + p.confidence * (1 - 0.6 * p.st.comp / 100), -4, 4);
+}
 function aimSkill(p, t) {
   const sp = p.spot[t.id];
   let ws = 0;
   if (p.speed < 0.3) ws = !sp ? 0.45 : sp.kind === 'hold' ? 1 : sp.kind === 'peek' ? 0.15 : 0.45;
   if (t.speed > 1.5) ws *= 0.5;
-  return (p.st.aimS * ws + p.st.aimD * (1 - ws)) / 100;
+  return clamp((p.st.aimS * ws + p.st.aimD * (1 - ws) + currentForm(p)) / 100, 0, 1);
 }
 function hitChance(p, t, d, w) {
   const a = aimSkill(p, t);
@@ -1640,7 +1675,14 @@ function fire(p, t) {
     const off = rr(0.6, 1.8) * (rng() < 0.5 ? -1 : 1), a = ang(p, t) + Math.PI / 2;
     tx += Math.cos(a) * off; ty += Math.sin(a) * off;
   }
-  G.fx.push({ k: 'tracer', x1: p.x, y1: p.y, x2: tx, y2: ty, t: G.time, hit, head, team: p.team, sn: w.type === 'sniper' });
+  G.fx.push({ k: 'tracer', x1: p.x, y1: p.y, x2: tx, y2: ty, t: G.time, hit, head, team: p.team, type: w.type });
+  if (w.type === 'sniper' && !p.saving && !p.blastEsc) {
+    const back = flashCover(p, t, null);
+    if (back && clearLine(p.x, p.y, back.x, back.y) && !losGrid(back.x, back.y, t.x, t.y)) {
+      p.bolt = { back, until: p.nextShot - 0.12, angle: ang(p, t) };
+      G.rinfo.bolt = (G.rinfo.bolt || 0) + 1;
+    }
+  }
   if (hit && t.alive) { // 未命中只能通过声音感知
     t.lastHitBy = p.id; t.lastHitT = G.time;
   }
@@ -1674,7 +1716,7 @@ function fireBlind(p, c) {
     if (hit) { e.smokeShotT = G.time; p.stats.hits++; damage(e, d > w.eff * 1.2 ? Math.round(w.body * w.falloff) : w.body, p, false, w.name); }
   }
   const off = rr(-1.2, 1.2), a = ang(p, c) + Math.PI / 2;
-  G.fx.push({ k: 'tracer', x1: p.x, y1: p.y, x2: c.x + (hit ? 0 : Math.cos(a) * off), y2: c.y + (hit ? 0 : Math.sin(a) * off), t: G.time, hit, head: false, team: p.team, sn: w.type === 'sniper' });
+  G.fx.push({ k: 'tracer', x1: p.x, y1: p.y, x2: c.x + (hit ? 0 : Math.cos(a) * off), y2: c.y + (hit ? 0 : Math.sin(a) * off), t: G.time, hit, head: false, team: p.team, type: w.type });
 }
 function damage(t, dmg, src, head, wname) {
   if (!t.alive) return;
@@ -1683,6 +1725,8 @@ function damage(t, dmg, src, head, wname) {
     if (!t.armor) t.punchUntil = G.time + 0.24;
     G.rinfo.tags = (G.rinfo.tags || 0) + 1;
   }
+  if (src && wname === WEAPONS[src.weapon].name)
+    G.fx.push({ k: 'impact', t: G.time, x: t.x, y: t.y, armor: t.armor > 0, head });
   let rem = dmg;
   const real = Math.min(dmg, t.hp + t.armor);
   if (t.armor > 0) { const ab = Math.min(t.armor, rem); t.armor -= ab; rem -= ab; }
@@ -1702,8 +1746,10 @@ function kill(t, src, head, wname) {
   }
   t.alive = false; t.hp = 0; t.planting = false; t.defusing = false;
   t.stats.d++;
+  let isTrade = false;
   if (src && src.team !== t.team) {
     src.stats.k++; src.roundKills++;
+    src.confidence = Math.min(3, src.confidence + 0.85);
     src.money = Math.min(RULES.maxMoney, src.money + RULES.killBonus);
     if (!G.firstBlood) { G.firstBlood = true; src.stats.fk++; G.fkAtk = src.team === G.atk; }
     for (const id in t.damagedBy) {
@@ -1711,9 +1757,8 @@ function kill(t, src, head, wname) {
       if (q !== src && q.team !== t.team && G.time - t.damagedBy[id] < 6) q.stats.a++;
     }
     // 补枪统计：击杀了刚杀死自己队友的人
-    let isTrade = false;
     for (const e of G.kills) if (e.k === t.id && e.vt === src.team && G.time - e.t < 3 && !e.traded) { e.traded = true; isTrade = true; byId(e.v).stats.trd++; }
-    if (isTrade) src.stats.tr++;
+    if (isTrade) { src.stats.tr++; src.tradeEnd = G.time + 0.85; }
     G.kills.push({ k: src.id, v: t.id, vt: t.team, t: G.time, traded: false, blind: G.time < t.blindUntil + 0.3 });
     // 对枪统计：架枪 vs 拉枪
     const ks = src.spot[t.id], vs = t.spot[src.id];
@@ -1751,7 +1796,7 @@ function kill(t, src, head, wname) {
       if (!logged && (dec.act !== 'swing' || rng() < 0.5)) { logged = true; log(`${m.name} ${dec.why}`, 'trade', m.team); }
     }
   }
-  G.feed.unshift({ k: src ? src.name : wname === '爆炸' ? '炸弹' : '燃烧', kt: src ? src.team : -1, v: t.name, vt: t.team, w: wname || '', head, t: G.time, how: t.killedHow || '' });
+  G.feed.unshift({ k: src ? src.name : wname === '爆炸' ? '炸弹' : '燃烧', kt: src ? src.team : -1, v: t.name, vt: t.team, w: wname || '', head, t: G.time, trade: isTrade, smoke: G.time - (t.smokeShotT ?? -9) < 0.05, blind: !!src && G.time < src.blindUntil, how: t.killedHow || '' });
   t.killedHow = '';
   if (G.feed.length > 6) G.feed.pop();
   G.fx.push({ k: 'death', x: t.x, y: t.y, t: G.time, team: t.team });
@@ -1849,10 +1894,13 @@ function landProj(pr) {
       const d = D(p, pr);
       if (d > UTIL.flash.range || !los(p, pr)) continue;
       const da = Math.abs(adiff(p.aim, ang(p, pr)));
-      if (da > 1.1) continue;
+      if (da > 1.1) {
+        if (p.dodge?.pr === pr) G.rinfo.dodged = (G.rinfo.dodged || 0) + 1;
+        continue;
+      }
       let dur = UTIL.flash.blind * (1 - (da / 1.1) * 0.55) * (1 - d / UTIL.flash.range * 0.3);
       if (p.team === pr.team) dur *= 0.3;
-      else dur *= 1 - 0.45 * (p.st.sense / 100) * rng(); // 有经验的选手会及时转身
+      else dur *= 1 - 0.18 * (p.st.sense / 100) * rng();
       if (dur > 0.35) {
         p.blindUntil = Math.max(p.blindUntil, G.time + dur);
         p.spot = {};
@@ -2017,11 +2065,41 @@ function mollyUrgent(p) {
   if (G.spike.state === 'planted') return p.team !== G.atk && RULES.spikeTime - (G.time - G.spike.plantT) < RULES.defuseTime + 3;
   return p.team === G.atk && RULES.roundTime - G.t < 18;
 }
+// 在燃烧区内直接选可走的出口。常规 clearLine 会排除着火的起点。
+function escapeFire(p, fire) {
+  if (p.escape?.fire === fire && D(p, p.escape.goal) > 0.3) return p.escape.goal;
+  let best = null, distance = 10;
+  for (let i = 0; i < 16; i++) {
+    const a = ang(fire, p) + i * Math.PI / 8;
+    const q = P(fire.x + (fire.r + 0.65) * Math.cos(a), fire.y + (fire.r + 0.65) * Math.sin(a));
+    const len = D(p, q);
+    if (len >= distance || inEnemyMolly({ ...q, team: p.team })) continue;
+    let clear = true;
+    for (let j = 1, n = Math.ceil(len / 0.2); j <= n; j++) {
+      const x = lerp(p.x, q.x, j / n), y = lerp(p.y, q.y, j / n);
+      if (!walkP(x + 0.28, y) || !walkP(x - 0.28, y) || !walkP(x, y + 0.28) || !walkP(x, y - 0.28)) {
+        clear = false; break;
+      }
+    }
+    if (clear) { best = q; distance = len; }
+  }
+  if (best) p.escape = { fire, goal: best };
+  return best;
+}
 function stepMove(p, pos, speed) {
   if (!walkP(pos.x, pos.y)) { const [wx, wy] = nearestWalk(pos.x, pos.y); pos = P(wx + 0.5, wy + 0.5); }
-  ensurePath(p, pos);
+  if (pos === p.escape?.goal) {
+    p.pathGoal = null;
+    p.path = [pos];
+  } else ensurePath(p, pos);
   if (!p.path || !p.path.length) return false;
   // 两人挤在同一拐角时，不必同时踩到格心。只在下一段可直达时略过中间点。
+  // 一段时间没有净位移时重新从当前位置寻路，保留原三秒检测。
+  if (p.stuckT > 1 && D(p, p.lastPos) < 0.22 && G.time - p.pathT > 0.9 &&
+      G.time - (p.waitSmokeT || -9) > 1) {
+    p.path = null; ensurePath(p, pos);
+    if (!p.path?.length) return false;
+  }
   if (p.path.length > 1 && D(p, p.path[0]) < 0.42 &&
       matesOf(p).some(q => D(p, q) < 0.65) &&
       clearLine(p.x, p.y, p.path[1].x, p.path[1].y)) p.path.shift();
@@ -2065,8 +2143,14 @@ function pickTarget(p) {
     if (!sp.vis) continue;
     const e = byId(+id);
     if (!e.alive) continue;
-    const s = -D(p, e) + (+id === p.tgtId ? 6 : 0) + (e.tgtId === p.id ? 3 : 0) - Math.max(0, sp.ready - G.time) * 8;
+    const s = -D(p, e) + (+id === p.tgtId ? 6 : 0) + (e.tgtId === p.id ? 5 : 0) + (e.defusing ? 12 : 0) - Math.max(0, sp.ready - G.time) * 8;
     if (s > bs) { bs = s; best = e; }
+  }
+  if (best && p.tgtId >= 0 && p.tgtId !== best.id) {
+    // 已看见的第二人也需要重新压准，转角越大耗时越长。
+    const turn = Math.abs(adiff(p.aim, ang(p, best)));
+    p.switchUntil = G.time + 0.07 + 0.1 * (1 - p.st.reaction / 100) + Math.min(turn, 1.5) * 0.07;
+    G.rinfo.transfers = (G.rinfo.transfers || 0) + 1;
   }
   p.tgtId = best ? best.id : -1;
   return best;
@@ -2211,6 +2295,7 @@ function pickupTick(p, now) {
         if (old.mag + old.ammo > 0) G.drops.push({ id: G.dropSeq++, w: old.w, mag: old.mag, ammo: old.ammo, x: p.x + 0.2, y: p.y + 0.2, from: p.name, claim: -1 });
         G.drops.splice(G.drops.indexOf(d), 1);
         p.weapon = d.w; p.mag = d.mag; p.ammo = d.ammo; p.dry = false; p.pickedW = true; p.reloadUntil = 0;
+        p.pickupEnd = now + 0.8;
         if (p.mag <= 0) startReload(p);
         G.v9.pick[p.pick.why]++;
         log(`${p.name} 捡起 ${d.from} 的${WEAPONS[d.w].name}（原来是${WEAPONS[old.w].name}${old.mag + old.ammo > 0 ? '' : '，没子弹了'}）`, 'eco', p.team);
@@ -2261,6 +2346,25 @@ function pickupTick(p, now) {
   if (dry) log(`${p.name} 没子弹了，去捡 ${best.from} 的${WEAPONS[best.w].name}`, 'eco', p.team);
   else if (why === 'pref') log(`${p.name}（${prefName(p.st)}）换 ${best.from} 的${WEAPONS[best.w].name}`, 'eco', p.team);
 }
+// 来弹只判断一次。只对视野内、弹道无遮挡且有反应时间的闪光转身。
+function watchFlash(p, now) {
+  if (p.dodge && now > p.dodge.until) p.dodge = null;
+  if (p.dodge || p.planting || p.defusing || p.blindUntil > now) return;
+  for (const pr of G.projs) {
+    const left = pr.t1 - now;
+    if (pr.type !== 'flash' || pr.team === p.team || left > 0.32 || left < 0.15 ||
+        D(p, pr) > UTIL.flash.range || pr.checked?.has(p.id)) continue;
+    const k = 1 - left / (pr.t1 - pr.t0);
+    const q = P(lerp(pr.x0, pr.x, k), lerp(pr.y0, pr.y, k));
+    if (Math.abs(adiff(p.aim, ang(p, q))) > FOV_HALF || !los(p, q) ||
+        Math.abs(adiff(p.aim, ang(p, pr))) > 1.1) continue;
+    (pr.checked ||= new Set()).add(p.id);
+    if (chance(p.st.sense * p.st.reaction / 10000 * (canSeeAnyEnemy(p) ? 0.22 : 0.55))) {
+      p.dodge = { pr, angle: ang(p, pr) + 1.75, until: pr.t1 + 0.07 };
+      break;
+    }
+  }
+}
 function playerUpdate(p) {
   if (!p.alive) return;
   const now = G.time;
@@ -2282,6 +2386,7 @@ function playerUpdate(p) {
       lx[p.team] = now;
     }
     p.wasInSmoke = inS; }
+  if (G.projs.length || p.dodge) watchFlash(p, now);
   const tgt = blind ? null : pickTarget(p);
   if (blind) p.tgtId = -1;
   let wantAim = null, moveTo = null, mode = 'run', moveDir = null, taskMove = false;
@@ -2350,7 +2455,7 @@ function playerUpdate(p) {
       }
     }
     const sp = p.spot[tgt.id];
-    if (!p.planting && !p.defusing && !reloading && now >= sp.ready && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
+    if (!p.planting && !p.defusing && !p.dodge && now >= p.switchUntil && !reloading && now >= sp.ready && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
       Math.abs(adiff(p.aim, wantAim)) < 0.16 && !(moveTo && w.type === 'sniper')) {
       const d = D(p, tgt);
       // spray 从 0 开始。远距离双发，中距离四发，冲锋枪六发，近距离持续扫射。
@@ -2367,7 +2472,7 @@ function playerUpdate(p) {
         const a = ang(molly, p);
         let q = P(molly.x + Math.cos(a) * (molly.r + 1.2), molly.y + Math.sin(a) * (molly.r + 1.2));
         if (!walkP(q.x, q.y)) q = p.trail.length ? p.trail[0] : q;
-        moveTo = q; mode = 'run'; p.intent = '躲避燃烧';
+        moveTo = escapeFire(p, molly) || q; mode = 'run'; p.intent = '躲避燃烧';
       } else if (blind) {
         p.intent = '被闪，往掩体挪';
         const c = p.blindCover;
@@ -2514,6 +2619,12 @@ function playerUpdate(p) {
       if (pa.label) p.intent = pa.label;
     }
   }
+  if (p.bolt && now < p.bolt.until && p.weapon === 'longbow' && !p.saving && !p.blastEsc &&
+      !p.planting && !p.defusing && !blind && !inEnemyMolly(p) && !mollyUrgent(p)) {
+    moveTo = D(p, p.bolt.back) > 0.25 ? p.bolt.back : null;
+    mode = 'run'; wantAim = p.bolt.angle; p.intent = '收身拉栓';
+  }
+  if (p.dodge) { wantAim = p.dodge.angle; p.intent = '甩头背闪'; }
   // ---- 移动 ----
   let moved = false;
   // 闪光刚结束：先在掩体边稳住 0.8 秒，再按原任务走
@@ -2526,6 +2637,7 @@ function playerUpdate(p) {
   if (moved) pushOutWalls(p);
   const dist = Math.hypot(p.x - ox, p.y - oy);
   p.speed = dist / DT;
+  p.silent = mode === 'walk' && p.speed > 0.1;
   p.stillT = p.speed < 0.1 ? p.stillT + DT : 0;
   if (p.stillT > 1 && !tgt && !p.planting && !p.defusing && G.phase === 'live' && ((G.t * 30) | 0) % 15 === 0) {
     G.v7.covN++; if (coverScore(p.x | 0, p.y | 0) >= 1) G.v7.covY++;
@@ -2541,9 +2653,13 @@ function playerUpdate(p) {
   // 卡住检测
   if (moveTo && D(p, moveTo) > 1) {
     p.stuckT += DT;
+    p.excursion = Math.max(p.excursion, D(p, p.lastPos));
     if (p.stuckT > 3) {
       if (D(p, p.lastPos) < 0.3 && G.time - (p.waitSmokeT || -9) > 1) {
-        G.stuck++; p.pathT = -9; p.path = null;
+        // 同一时间窗跑出一格又折返（绕烟、退枪等）单列，仍执行原来的解困逻辑。
+        if (p.excursion >= 1) G.rinfo.returns = (G.rinfo.returns || 0) + 1;
+        G.stuck++;
+        p.pathT = -9; p.path = null;
         // 和队友正面顶住：往侧面让半格（两人往相反方向让）
         const mate = G.players.find(q => q !== p && q.alive && q.team === p.team && D(q, p) < 0.7);
         if (mate) {
@@ -2551,9 +2667,9 @@ function playerUpdate(p) {
           if (walkP(q.x, q.y)) { p.x = q.x; p.y = q.y; pushOutWalls(p); }
         }
       }
-      p.stuckT = 0; p.lastPos = P(p.x, p.y);
+      p.stuckT = 0; p.excursion = 0; p.lastPos = P(p.x, p.y);
     }
-  } else { p.stuckT = 0; p.lastPos = P(p.x, p.y); }
+  } else { p.stuckT = 0; p.excursion = 0; p.lastPos = P(p.x, p.y); }
 
   // ---- 转向 ----
   if (wantAim === null) wantAim = idleAim(p, moved ? moveDir : null, !moveTo);
@@ -2576,6 +2692,7 @@ function startDefuse(p) {
       chance(0.65 * p.st.sense / 100)) {
     bomb.baitUntil = G.time + 1.15;
     G.rinfo.fakeDefuse = 1;
+    p.baitEnd = bomb.baitUntil;
     log(`${p.name} 假拆，架住守包方`, 'spike', p.team);
     return;
   }
@@ -3056,9 +3173,11 @@ function startExecute(br, team) {
     else if (smoker.util.smoke > 1) reqUtil(smoker, 'smoke', MID.choke, now + 0.35);
   }
   const ini = roleP(ps, 'init');
-  if (ini && !rush) reqUtil(ini, 'recon', S.recon, now + 0.1);
-  const flasherMain = mainGroup.find(p => p.util.flash && p.role !== 'entry') || mainGroup.find(p => p.util.flash);
-  if (flasherMain) reqUtil(flasherMain, 'flash', S.entries.main.flash, now + 0.9);
+  if (ini) reqUtil(ini, 'recon', S.recon, now + 0.1);
+  // 快攻首闪交给不用同时发侦察的队友，避免两件道具在同一个投掷队列里等候。
+  const flasherMain = (rush && mainGroup.find(p => p !== ini && p.util.flash && p.role !== 'entry')) ||
+    mainGroup.find(p => p.util.flash && p.role !== 'entry') || mainGroup.find(p => p.util.flash);
+  if (flasherMain) reqUtil(flasherMain, 'flash', S.entries.main.flash, now + (rush ? 0.45 : 0.9));
   const ent = mainGroup.find(p => p.role === 'entry');
   if (ent && ent !== flasherMain && ent.util.flash) reqUtil(ent, 'flash', S.entries.main.flash, now + 2.2);
   const flasherLink = linkGroup.find(p => p.util.flash);
@@ -3071,7 +3190,7 @@ function startExecute(br, team) {
   const isC = p => G.spike.state === 'carried' && G.spike.carrier === p.id;
   const sortG = g => [...g].sort((a, b) => (isC(a) - isC(b)) || ((b.role === 'entry') - (a.role === 'entry')) || (b.st.aggr - a.st.aggr));
   // 补枪间距：后一个人在前一人身后约 2.5–4 格（约 0.8–1.2s），能补上又不会被一梭子带走两个
-  const pushG = g => { let at = goAt; sortG(g).forEach((p, i) => { if (i) at += rush ? rr(0.6, 0.9) : rr(0.8, 1.2); order.push({ id: p.id, at, spot: spots[order.length % spots.length] }); }); };
+  const pushG = g => { let at = goAt; sortG(g).forEach((p, i) => { if (i) at += rush ? rr(0.42, 0.68) : rr(0.8, 1.2); order.push({ id: p.id, at, spot: spots[order.length % spots.length] }); }); };
   pushG(mainGroup); pushG(linkGroup);
   br.exec = { order, goAt };
   G.clearPts[team] = CLEAR_PTS[br.site].slice();
@@ -4265,7 +4384,8 @@ const RIFLES = ['falcon', 'longbow'];
 
 function newMatch(seed) {
   rng = mulberry32(seed);
-  pathCache.clear();
+  // 掩体和预瞄缓存含取整后的动态目标，不得串到下一场。
+  pathCache.clear(); coverCache.clear(); beginAimMatch();
   G = {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
@@ -4275,6 +4395,12 @@ function newMatch(seed) {
     mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0 })),
   };
   TEAMS.forEach((t, ti) => t.players.forEach((d, i) => G.players.push(makePlayer(d, ti, i))));
+  // 独立随机流，避免手感抽样改变出生点和开局战术。
+  const formRoll = mulberry32(seed ^ 0x54321);
+  for (const p of G.players) {
+    p.form = (formRoll() + formRoll() - 1) * 3;
+    p.confidence = 0;
+  }
   startRound();
 }
 
@@ -4498,6 +4624,8 @@ function endRound(win, reason) {
     for (const p of G.players) if (p.alive && p.saving) G.v11.saveOK[p.team === G.atk ? 0 : 1]++; }
   for (const p of G.players) {
     p.stats.rounds++;
+    if (Math.abs(currentForm(p)) >= 2) G.rinfo.formSwing = (G.rinfo.formSwing || 0) + 1;
+    p.confidence = clamp(p.confidence * 0.55 - (!p.alive && !p.roundKills ? 1 : 0), -3, 3);
     p.stats.cs += p.roundDmg + MULTI[Math.min(5, p.roundKills)] + (p.stats.plants || 0) * 0;
     if (p.team === win) p.money += RULES.winBonus;
     else if (p.alive && lose === G.atk && !G.planted) p.money += 0; // 进攻方没下包输掉，活着的人没有补贴
@@ -4728,7 +4856,7 @@ function initRender(canvas) {
 function resetCam() { R.follow = -1; R.yawT = 0; setDirector(true); fitCam(true); if (typeof onSelect === 'function') onSelect(-1); }
 function rotateBy(k) { R.yawT = Math.round(R.yawT / (Math.PI / 2)) * (Math.PI / 2) + k * Math.PI / 2; }
 function setDirector(on) {
-  R.dir.on = on; R.dir.shot = null; R.dir.slowK = 1;
+  R.dir.on = on; R.dir.nextT = 0; R.dir.shot = null; R.dir.slowK = 1;
   if (on) { R.follow = -1; }
   if (typeof onDirector === 'function') onDirector(on);
 }
@@ -4762,50 +4890,75 @@ function pickAt(e) {
 
 function teamCol(t) { return TEAMS[t].color; }
 
+// 只读比赛状态。所有动作相位来自比赛时钟，暂停时保持当前姿势。
 function drawPlayer(g, p, now) {
   const [x, y] = iso(p.x, p.y);
-  const col = TEAMS[p.team].color, dk = TEAMS[p.team].dark;
-  // 阴影
-  g.fillStyle = 'rgba(40,20,10,0.28)';
-  g.beginPath(); g.ellipse(x, y, 6.5, 3.2, 0, 0, Math.PI * 2); g.fill();
-  if (R.follow === p.id) {
-    g.strokeStyle = '#fff'; g.lineWidth = 1.5;
-    g.beginPath(); g.ellipse(x, y, 10, 5, 0, 0, Math.PI * 2); g.stroke();
-  }
-  const a = p.aim + VIEW.yaw;
-  let gx = (Math.cos(a) - Math.sin(a)) * TW / 2, gy = (Math.cos(a) + Math.sin(a)) * TH / 2;
-  const gl = Math.hypot(gx, gy) || 1; gx /= gl; gy /= gl;
-  const back = gy < 0; // 枪朝后方时先画枪再画身体
-  const gun = () => {
-    g.strokeStyle = '#2a2624'; g.lineWidth = p.weapon === 'longbow' ? 2.6 : 2.2; g.lineCap = 'round';
-    const L = p.weapon === 'longbow' ? 13 : p.weapon === 'falcon' ? 10 : p.weapon === 'viper' ? 8 : 6;
-    g.beginPath(); g.moveTo(x + gx * 2, y - 10 + gy * 2); g.lineTo(x + gx * (2 + L), y - 10 + gy * (2 + L)); g.stroke();
+  const { color, dark, light } = TEAMS[p.team];
+  const a = p.aim + VIEW.yaw, u = Math.cos(a), v = Math.sin(a);
+  const axis = Math.atan2((u + v) * TH, (u - v) * TW);
+  const dx = Math.cos(axis), dy = Math.sin(axis);
+  const jig = p.jiggle && p.jiggle.until > now;
+  const busy = p.planting || p.defusing || now < p.baitEnd;
+  const stride = Math.sin(now * (p.silent ? 10 : 17) + p.id) * Math.min(1, p.speed / RULES.runSpeed);
+  const punch = clamp((p.punchUntil - now) / 0.24, 0, 1);
+  const lean = (jig ? 3 : 0) - punch * 2;
+  const lift = busy ? 4 : p.silent ? 1.5 : -Math.abs(stride);
+  g.save(); g.translate(x, y); g.lineCap = 'round';
+  const line = (x0, y0, x1, y1, w, col) => {
+    g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
   };
-  if (back) gun();
-  // 身体（左亮右暗）
-  g.fillStyle = col;
-  g.beginPath(); g.roundRect(x - 4.5, y - 15, 9, 14, 4); g.fill();
-  g.fillStyle = dk;
-  g.beginPath(); g.roundRect(x + 0.5, y - 15, 4, 14, [0, 4, 4, 0]); g.fill();
-  // 炸弹背包
-  if (G.spike.state === 'carried' && G.spike.carrier === p.id) {
-    g.fillStyle = '#ff9d2e'; g.fillRect(x - 6.5, y - 12, 3.5, 6);
+  const oval = (cx, cy, rx, ry, fill) => {
+    g.fillStyle = fill; g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); g.fill();
+  };
+  oval(0, 0, 7, 3.2, '#28140a54');
+  if (R.follow === p.id || p.silent || p.tagUntil > now) {
+    g.strokeStyle = p.tagUntil > now ? '#ff8359' : R.follow === p.id ? '#fff' : light;
+    g.lineWidth = R.follow === p.id ? 1.6 : 1;
+    g.beginPath(); g.ellipse(0, 0, 9, 4.5, 0, 0, Math.PI * 2); g.stroke();
   }
-  // 头
-  g.fillStyle = '#f1d3b5';
-  g.beginPath(); g.arc(x, y - 18.5, 3.8, 0, Math.PI * 2); g.fill();
-  g.fillStyle = dk;
-  g.beginPath(); g.arc(x, y - 19.3, 3.9, Math.PI, Math.PI * 2); g.fill();
-  if (!back) gun();
-  // 状态
-  if (now < p.blindUntil) {
-    g.fillStyle = 'rgba(255,255,255,0.75)';
-    g.beginPath(); g.arc(x, y - 18.5, 7, 0, Math.PI * 2); g.fill();
+  if (jig) oval(-dx * 4, -10 - dy * 4, 5, 8, color + '66');
+  for (const side of [-1, 1]) {
+    const foot = side * (2.4 + stride * 2);
+    line(side * 1.6, -7 + lift, foot, side * stride * 2, 3.2, dark);
+    line(foot, side * stride * 2, foot + dx * 1.6, side * stride * 2 + dy, 2, '#172329');
+  }
+  g.translate(dx * lean, lift + dy * lean);
+  const scoped = G.phase === 'live' && p.weapon === 'longbow' && p.stillT > 0.45 && !busy && !p.reloadUntil &&
+    now >= p.nextShot && now >= p.blindUntil && !p.dodge;
+  if (scoped && R.cones) {
+    const r = rayDist(p.x, p.y, p.aim, 22);
+    const length = Math.hypot((u - v) * TW, (u + v) * TH) * r / 2;
+    line(0, -11, dx * length, -11 + dy * length, 0.9, light + 'bf');
+  }
+  const gun = () => {
+    g.save(); g.translate(0, -11); g.rotate(axis - punch * 0.28 + (p.reloadUntil ? 0.85 : 0));
+    const len = { sniper: 16, rifle: 12, smg: 9, pistol: 7 }[WEAPONS[p.weapon].type];
+    line(1, 0, len, 0, 2.4, '#122128');
+    line(4, -0.6, len - 1, -0.6, 0.65, '#bacbd0');
+    if (p.weapon === 'longbow') line(5, -2, 9, -2, 1.8, '#15232c');
+    oval(5, 1, 1.7, 1.4, dark);
+    g.restore();
+  };
+  if (!busy && dy < 0) gun();
+  oval(0, -10, 5.6, 6.6, dark);
+  oval(-1, -11, 4.5, 5.3, color);
+  line(-3, -9, 3, -9, 1.2, light);
+  if (G.spike.state === 'carried' && G.spike.carrier === p.id) {
+    g.fillStyle = '#ffab39'; g.fillRect(-6, -13, 3.6, 6);
+  }
+  oval(dx, -17, 4.4, 4.6, dark);
+  oval(dx - 0.6, -18, 3.8, 3.5, color);
+  line(dx * 3 - dy * 2, -17 + dy * 3 + dx * 2, dx * 3 + dy * 2, -17 + dy * 3 - dx * 2, 2, '#162632');
+  if (!busy && dy >= 0) gun();
+  if (p.blindUntil > now) {
+    const k = clamp((p.blindUntil - now) / (p.blindDur || 0.4), 0, 1);
+    oval(0, -17, 5 + k * 3, 5 + k * 3, 'rgba(255,255,255,' + (0.2 + k * 0.68) + ')');
   }
   if (p.revealedUntil > now) {
-    g.strokeStyle = 'rgba(255,230,90,0.9)'; g.lineWidth = 1.4;
-    g.beginPath(); g.ellipse(x, y - 8, 9, 13, 0, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = '#ffe65a'; g.lineWidth = 1.4;
+    g.beginPath(); g.ellipse(0, -8, 9, 13, 0, 0, Math.PI * 2); g.stroke();
   }
+  g.restore();
 }
 
 // 情报视角：某队此刻是否看得到这个人
@@ -4860,7 +5013,7 @@ function pickShot() {
   return { pri: 10, label: '全员', pts: shotPoints(alv) };
 }
 function directorTick(rdt) {
-  const D0 = R.dir, tt = performance.now() / 1000;
+  const D0 = R.dir, tt = G.time;
   if (tt >= D0.nextT) {
     D0.nextT = tt + 0.3;
     const s = pickShot();
@@ -4905,9 +5058,14 @@ function render() {
     sp.x = spSaved[0]; sp.y = spSaved[1];
   }
 }
+// 余辉秒数、线宽、弹道颜色、枪口焰大小
+const TRACERS = {
+  sniper: [0.42, 1.85, '204,240,255', 5], rifle: [0.15, 1.2, '255,219,143', 3.6],
+  smg: [0.09, 0.85, '255,179,94', 2.6], pistol: [0.12, 0.95, '255,245,196', 2]
+};
 function renderFrame() {
   const g = R.ctx, now = G.time;
-  const tt = performance.now() / 1000, rdt = clamp(tt - (R.lastT || tt), 0, 0.1); R.lastT = tt;
+  const rdt = R.frameDelta ?? DT;
   // 平滑转动：保持屏幕中心看的那个地面点不动
   if (Math.abs(R.yawT - VIEW.yaw) > 1e-4) {
     const w = unIso(R.cam.x, R.cam.y);
@@ -4952,17 +5110,23 @@ function renderFrame() {
   // 尸体、燃烧、绊线、包、视野锥（地面层）
   for (const c of G.corpses) {
     const [x, y] = iso(c.x, c.y);
-    g.strokeStyle = TEAMS[c.team].dark; g.globalAlpha = 0.65; g.lineWidth = 2.2;
+    g.fillStyle = '#15252bb0'; g.beginPath(); g.ellipse(x, y, 7, 4, 0, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = TEAMS[c.team].light; g.globalAlpha = 0.9; g.lineWidth = 1.6;
     g.beginPath(); g.moveTo(x - 4, y - 2); g.lineTo(x + 4, y + 2); g.moveTo(x + 4, y - 2); g.lineTo(x - 4, y + 2); g.stroke();
     g.globalAlpha = 1;
   }
   // 地上掉落的枪：小枪形标记，颜色按枪种，长枪画得长一点
   const GUNC = { rifle: '#f0c674', sniper: '#8fd0ff', smg: '#c9a0ff', pistol: '#c8c8c8' };
   for (const d of G.drops) {
-    const W = WEAPONS[d.w], [x, y] = iso(d.x, d.y), L = W.type === 'sniper' ? 9 : W.type === 'rifle' ? 7 : W.type === 'smg' ? 5.5 : 4;
+    const W = WEAPONS[d.w], [x, y] = iso(d.x + 0.45, d.y + 0.45), L = W.type === 'sniper' ? 16 : W.type === 'rifle' ? 13 : W.type === 'smg' ? 10 : 4;
     g.lineCap = 'round';
     g.strokeStyle = 'rgba(0,0,0,0.55)'; g.lineWidth = 4.2; g.beginPath(); g.moveTo(x - L / 2, y + 1); g.lineTo(x + L / 2, y - 1); g.stroke();
     g.strokeStyle = GUNC[W.type]; g.lineWidth = 2.4; g.beginPath(); g.moveTo(x - L / 2, y + 1); g.lineTo(x + L / 2, y - 1); g.moveTo(x - L / 2 + 1, y + 1); g.lineTo(x - L / 2 + 1, y + 3.5); g.stroke();
+    if (W.type !== 'pistol') {
+      g.lineWidth = 1.8; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 1, y + 3);
+      if (W.type === 'sniper') { g.moveTo(x - 2, y - 2); g.lineTo(x + 2, y - 2.5); }
+      g.stroke();
+    }
     g.lineCap = 'butt';
   }
   if (R.cones && G.phase !== 'buy') {
@@ -4992,10 +5156,13 @@ function renderFrame() {
     g.fillStyle = gr;
     g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); g.fill();
     for (let i = 0; i < 9; i++) {
-      const a = Math.random() * Math.PI * 2, r = Math.random() * 0.85;
+      const a = i * 2.4 + now * 0.24, r = 0.25 + hash2(i, m.x) * 0.64;
+      const heat = (1 + Math.sin(now * 10 + i * 4)) / 2;
       const fx = x + Math.cos(a) * rx * r, fy = y + Math.sin(a) * ry * r;
-      g.fillStyle = `rgba(255,${120 + Math.random() * 100 | 0},40,${0.8 * k})`;
-      g.beginPath(); g.ellipse(fx, fy - 3, 1.6, 4 + Math.random() * 4, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = `rgba(255,${120 + heat * 100 | 0},40,${0.8 * k})`;
+      g.beginPath(); g.ellipse(fx, fy - 3, 1.6, 4 + heat * 4, 0, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = 'rgba(255,191,97,' + k * 0.72 + ')'; g.lineWidth = 1.3;
+      g.beginPath(); g.ellipse(x, y, rx + heat, ry + heat, 0, a, a + 0.48); g.stroke();
     }
   }
   for (const w of G.wires) {
@@ -5085,13 +5252,33 @@ function renderFrame() {
   for (const f of G.fx) {
     const age = now - f.t;
     if (f.k === 'tracer') {
-      const life = f.sn ? 0.45 : 0.14;
+      const [life, width, tint, flare] = TRACERS[f.type];
       if (age > life) continue;
       const [ax, ay] = iso(f.x1, f.y1, 0.55), [bx, by] = iso(f.x2, f.y2, f.hit ? 0.55 : 0.6);
-      g.strokeStyle = f.sn ? `rgba(255,255,255,${1 - age / life})` : `rgba(255,235,150,${1 - age / life})`;
-      g.lineWidth = f.sn ? 1.6 : 1;
+      g.strokeStyle = 'rgba(' + tint + ',' + (1 - age / life) + ')';
+      g.lineWidth = width;
       g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke();
-      if (f.hit) { g.fillStyle = f.head ? '#ff4d3a' : '#fff1d0'; g.beginPath(); g.arc(bx, by, f.head ? 2.6 : 1.6, 0, Math.PI * 2); g.fill(); }
+      if (age < 0.075) {
+        const a = Math.atan2(by - ay, bx - ax);
+        g.save(); g.translate(ax, ay); g.rotate(a);
+        g.fillStyle = '#ffcc63b0'; g.beginPath(); g.ellipse(4 * flare, 0, flare * 1.6, flare * 0.75, 0, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#fffbe6'; g.fillRect(3 * flare, -0.9, flare * 2, 1.8); g.restore();
+      }
+    } else if (f.k === 'impact' && age < 0.23) {
+      const [x, y] = iso(f.x, f.y, f.head ? 1 : 0.56);
+      g.save(); g.globalAlpha = 1 - age / 0.23;
+      g.strokeStyle = f.head ? '#ff5239' : f.armor ? '#8de7ff' : '#ffcf99';
+      g.lineWidth = f.head ? 2.4 : 1.6;
+      for (let i = 0; i < 4; i++) {
+        const a = i * Math.PI / 2 + Math.PI / 4, r = age * 26 + 3;
+        g.beginPath(); g.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+        g.lineTo(x + Math.cos(a) * (r + 4), y + Math.sin(a) * (r + 4)); g.stroke();
+      }
+      g.restore();
+    } else if (f.k === 'call' && age < 0.45 && (V < 0 || V === f.team)) {
+      const [x, y] = iso(f.x, f.y);
+      g.strokeStyle = TEAMS[f.team].light; g.lineWidth = 1;
+      g.beginPath(); g.ellipse(x, y, 7 + age * 22, 4 + age * 11, 0, 0, Math.PI * 2); g.stroke();
     } else if (f.k === 'flash' && age < 0.5) {
       const [x, y] = iso(f.x, f.y, 1.6);
       g.fillStyle = `rgba(255,255,245,${0.9 * (1 - age / 0.5)})`;
@@ -5100,10 +5287,15 @@ function renderFrame() {
       // 声波：半径 = 能被听到的范围；情报视角只显示本队发出的和本队听到的
       if (V >= 0 && f.team !== V && !f.heard) continue;
       const [x, y] = iso(f.x, f.y);
+      const tap = f.kind === 'heard' && f.r === 32;
+      const fake = tap && byId(f.id).baitEnd > now;
       const r = f.r * (0.25 + 0.75 * age / 0.9);
       const col = f.kind === 'shot' ? '255,224,130' : f.kind === 'heard' && f.r > 20 ? '255,150,70' : (f.team === 0 ? '143,186,242' : '244,162,143');
       g.strokeStyle = `rgba(${col},${(f.kind === 'shot' ? 0.5 : 0.32) * (1 - age / 0.9)})`; g.lineWidth = 1.2;
+      if (tap) g.strokeStyle = 'rgba(' + (fake ? '211,155,255' : '103,251,193') + ',' + 0.58 * (1 - age / 0.9) + ')';
+      if (fake) g.setLineDash([5, 6]);
       g.beginPath(); g.ellipse(x, y, r * TW / 2 * 1.414, r * TH / 2 * 1.414, 0, 0, Math.PI * 2); g.stroke();
+      if (fake) g.setLineDash([]);
     } else if (f.k === 'pulse' && age < 1) {
       const [x, y] = iso(f.x, f.y);
       const r = age * UTIL.recon.r;
@@ -5137,11 +5329,17 @@ function renderFrame() {
   // 烟雾
   for (const s of G.smokes) {
     const grow = clamp((now - s.t0) / 0.6, 0, 1), fade = clamp((s.t1 + 1.2 - now) / 1.2, 0, 1);
-    const a = 0.86 * Math.min(grow, fade);
+    const remaining = s.t1 - now;
+    const a = 0.86 * Math.min(grow, fade) * (0.38 + 0.62 * clamp(remaining / 2, 0, 1));
+    if (remaining > 0 && remaining < 3) {
+      const [cx, cy] = iso(s.x, s.y);
+      g.strokeStyle = '#fff2bd'; g.lineWidth = 2;
+      g.beginPath(); g.ellipse(cx, cy, s.r * TW * 0.71, s.r * TH * 0.71, 0, -Math.PI / 2, Math.PI * (remaining * 2 / 3 - 0.5)); g.stroke();
+    }
     const col = SMOKE_COL[s.team];
     const rr2 = s.r * (0.6 + 0.4 * grow);
     for (const [ox, oy, oz, k] of [[0, 0, 0.5, 1], [0.35, -0.3, 1.1, 0.8], [-0.4, 0.3, 0.9, 0.8], [0, 0, 1.7, 0.6]]) {
-      const [x, y] = iso(s.x + ox * rr2, s.y + oy * rr2, oz);
+      const [x, y] = iso(s.x + ox * rr2, s.y + oy * rr2, oz + Math.sin(now * 1.6 + ox * 6) * 0.12);
       const rad = rr2 * TW / 2 * 1.1 * k;
       const gr = g.createRadialGradient(x - rad * 0.3, y - rad * 0.3, rad * 0.1, x, y, rad);
       gr.addColorStop(0, col + a + ')'); gr.addColorStop(0.8, col + a * 0.85 + ')'); gr.addColorStop(1, col + '0)');
@@ -5208,10 +5406,18 @@ function renderFrame() {
     const [sx, sy] = toScreen(p.x, p.y);
     const top = sy - 25 * R.cam.z - 14;
     g.fillStyle = 'rgba(20,14,10,0.55)';
-    const tw = g.measureText(p.name).width + 8;
+    const badge = p.baitEnd > now ? '假拆' : p.defusing ? '拆包' : p.planting ? '下包' :
+      p.dodge ? '背闪' : p.tradeEnd > now ? '补枪' : p.pickupEnd > now ? '拾枪' : p.reloadUntil ? '换弹' : '';
+    const label = badge ? p.name + ' · ' + badge : p.name;
+    const tw = g.measureText(label).width + 8;
     g.fillRect(sx - tw / 2, top - 10, tw, 13);
-    g.fillStyle = '#fff';
-    g.fillText(p.name, sx, top);
+    g.fillStyle = badge ? '#fff0b2' : '#fff'; g.fillText(label, sx, top);
+    if (p.blindUntil > now || p.reloadUntil > now) {
+      const blind = p.blindUntil > now;
+      const k = blind ? (p.blindUntil - now) / (p.blindDur || 0.4) :
+        1 - (p.reloadUntil - now) / WEAPONS[p.weapon].reload;
+      g.fillStyle = blind ? '#fff' : '#ffd677'; g.fillRect(sx - 14, top + 11, 28 * clamp(k, 0, 1), 2);
+    }
     g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(sx - 14, top + 4, 28, 4);
     g.fillStyle = p.hp > 50 ? '#7ee081' : p.hp > 25 ? '#ffd166' : '#ff5a4a';
     g.fillRect(sx - 14, top + 4, 28 * p.hp / 100, 4);
@@ -5241,10 +5447,10 @@ const ROSTER_COLS = [
   ['aimS', '静瞄', '静态瞄准：站定架枪时的首发精度和预瞄准确度'],
   ['aimD', '动瞄', '动态瞄准：拉枪、甩枪、打移动目标'],
   ['stop', '急停', '急停：从移动到能精准开枪要多久'],
-  ['reaction', '反应', '反应：看到敌人到开第一枪的时间'],
+  ['reaction', '反应', '反应：首枪、转火速度和甩头背闪'],
   ['sense', '意识', '意识：站位、预判、读对手'],
   ['util', '道具', '道具：投掷道具的准确度'],
-  ['comp', '心态', '心态：残局和多人交火时的稳定性'],
+  ['comp', '心态', '心态：缓解信心起伏、受击抖动和残局压力'],
   ['aggr', '侵略', '侵略性：前压、主动拉枪的倾向'],
   ['team', '配合', '配合：听懂队友报点的速度、补枪意愿'],
   ['disc', '纪律', '纪律：该静步时不跑、不该拉时不乱拉'],
@@ -5373,7 +5579,7 @@ function buildUI() {
         <div class="r1"><span><span class="nm">${esc(d.name)}</span><span class="role">${ROLES[d.role].name}</span></span><span class="money"></span></div>
         <div class="bar"><i></i><u></u></div>
         <div class="r2"><span class="wpn"><span class="gun"></span><span class="gtx"></span><span class="gic"></span></span><span class="kda"></span></div>
-        <div class="intent"></div><div class="ut"></div></button>`).join('');
+        <div class="status"><div class="intent"></div><span class="form"></span></div><div class="ut"></div></button>`).join('');
     $(t ? 'tsR' : 'tsL').innerHTML = t
       ? `<div class="num" id="sc1" style="color:${T.color}">0</div><div><div class="tn" title="团队沟通 ${T.comm}（报点传到队友的速度）">${esc(T.name)}</div><span class="sideTag" id="sd1"></span></div>`
       : `<div><div class="tn" title="团队沟通 ${T.comm}（报点传到队友的速度）">${esc(T.name)}</div><span class="sideTag" id="sd0"></span></div><div class="num" id="sc0" style="color:${T.color}">0</div>`;
@@ -5381,7 +5587,7 @@ function buildUI() {
   UI.cards = G.players.map(p => {
     const el = $('c' + p.id);
     el.addEventListener('click', () => { R.follow = R.follow === p.id ? -1 : p.id; if (R.follow >= 0) setDirector(false); onSelect(R.follow); });
-    return { el, money: el.querySelector('.money'), hp: el.querySelector('.bar i'), ar: el.querySelector('.bar u'), gun: el.querySelector('.gun'), gtx: el.querySelector('.gtx'), gic: el.querySelector('.gic'), gunKey: '', icKey: '', kda: el.querySelector('.kda'), intent: el.querySelector('.intent'), ut: el.querySelector('.ut'), utKey: '' };
+    return { el, form: el.querySelector('.form'), money: el.querySelector('.money'), hp: el.querySelector('.bar i'), ar: el.querySelector('.bar u'), gun: el.querySelector('.gun'), gtx: el.querySelector('.gtx'), gic: el.querySelector('.gic'), gunKey: '', icKey: '', kda: el.querySelector('.kda'), intent: el.querySelector('.intent'), ut: el.querySelector('.ut'), utKey: '' };
   });
 }
 function onSelect(id) { UI.cards.forEach((c, i) => c.el.classList.toggle('sel', i === id)); }
@@ -5468,8 +5674,17 @@ function updateUI() {
     c.gtx.textContent = `${w.name}${p.pickedW ? '·捡' : ''} ${p.dry ? '没子弹' : p.mag + '/' + p.ammo}`;
     const ik = (p.armor >= 50 ? 'H' : p.armor > 0 ? 'L' : '') + (G.spike.state === 'carried' && G.spike.carrier === p.id ? 'B' : '');
     if (ik !== c.icKey) { c.icKey = ik; c.gic.innerHTML = (ik.includes('H') ? ICON.heavy : ik.includes('L') ? ICON.light : '') + (ik.includes('B') ? ICON.bomb : ''); }
-    c.kda.textContent = `${p.stats.k} / ${p.stats.d} / ${p.stats.a}`;
-    c.intent.textContent = p.alive ? (G.phase === 'buy' ? '购买中' : p.intent) : '阵亡';
+    c.kda.textContent = `${p.stats.k}/${p.stats.d}/${p.stats.a}`;
+    const form = currentForm(p);
+    c.form.textContent = !p.alive ? '' : form >= 2 ? '火热' : form <= -2 ? '慢热' : '';
+    c.form.title = '手感与信心对瞄准的修正 ' + (form > 0 ? '+' : '') + form.toFixed(1);
+    c.form.classList.toggle('hot', form >= 2);
+    c.el.classList.toggle('tagged', p.alive && now < p.tagUntil);
+    c.el.title = p.name + ' · ' + p.hp + ' HP · ' + p.armor + ' 甲 · ' + p.intent;
+    const state = p.blindUntil > now ? '致盲' : p.dodge ? '背闪' : p.baitEnd > now ? '假拆' :
+      p.reloadUntil ? '换弹' : p.switchUntil > now ? '转火' : p.tagUntil > now ? '受击' : '';
+    c.intent.textContent = !p.alive ? '阵亡' : G.phase === 'buy' ? '购买中' :
+      (state && !p.intent.includes(state) ? state + ' · ' : '') + p.intent;
     const uk = Object.entries(ROLES[p.role].util).map(([k, max]) => k + (p.util[k] || 0)).join();
     if (uk !== c.utKey) {
       c.utKey = uk;
@@ -5478,10 +5693,19 @@ function updateUI() {
   }
 
   // 击杀播报
-  const fk = G.feed.map(f => f.t).join();
+  const feed = G.feed.filter(f => now - f.t < 6).slice(0, 5);
+  const fk = feed.map(f => f.t + f.v).join();
   if (fk !== UI.feedKey) {
     UI.feedKey = fk;
-    $('feed').innerHTML = G.feed.map(f => `<div class="kf"><span style="color:${f.kt >= 0 ? TEAMS[f.kt].light : '#ffb38a'}">${esc(f.k)}</span>${f.how ? `<span class="how">${esc(f.how)}</span>` : ''}<span class="w">${esc(f.w)}</span>${f.head ? '<span class="hs">爆头</span>' : ''}<span style="color:${TEAMS[f.vt].light}">${esc(f.v)}</span></div>`).join('');
+    $('feed').innerHTML = feed.map(f => {
+      const color = f.kt >= 0 ? TEAMS[f.kt].light : '#ffb38a';
+      const tags = [f.trade && '补枪', f.smoke && '穿烟', f.blind && '盲杀'].filter(Boolean);
+      if (!tags.length && f.how) tags.push(f.how === '闪光' ? '敌方被闪' : f.how);
+      return `<div class="kf" style="--side:${color}"><b style="color:${color}">${esc(f.k)}</b>
+        <span class="w">${esc(f.w)}</span>${f.head ? '<span class="hs">爆头</span>' : ''}
+        ${tags.map(t => '<span class="how">' + esc(t) + '</span>').join('')}
+        <b style="color:${TEAMS[f.vt].light}">${esc(f.v)}</b></div>`;
+    }).join('');
   }
 
   // 横幅
@@ -5541,10 +5765,13 @@ function showSummary() {
   $('sumClose').onclick = () => $('sum').classList.remove('show');
 }
 
-const randSeed = () => Math.floor(Math.random() * 900000) + 1000;
+// “新比赛”从上一个种子派生，不消费比赛随机序列。
+const randSeed = () => Math.floor(mulberry32(G?.seed ?? 501)() * 900000) + 1000;
 function startMatch(seed) {
   newMatch(seed);
   UI.lastLog = 0; UI.histN = -1; UI.sumShown = false; UI.feedKey = '';
+  $('feed').innerHTML = '';
+  R.dir.nextT = 0; R.dir.shot = null; R.dir.since = 0;
   $('log').innerHTML = '';
   $('sum').classList.remove('show');
   $('seed').value = seed;
@@ -5611,10 +5838,12 @@ function boot(saved) {
   setSpeed(saved.speed || 2);
   startMatch(G.seed);
   window.claude?.hot?.snapshot?.(() => ({ map: MAP_ID, seed: G.seed, speed: UI.speed, cones: R.cones, labels: R.labels, view: R.view, director: R.dir.on }));
-  let last = performance.now();
+  let last;
   UI.acc = 0;
   const frame = t => {
-    const dt = Math.min(0.1, (t - last) / 1000); last = t;
+    // 浏览器帧间隔只驱动播放和相机插值，比赛逻辑始终以 DT 前进。
+    const dt = Math.min(0.1, (t - (last ?? t)) / 1000); last = t;
+    R.frameDelta = dt;
     if (!UI.paused && G.phase !== 'over') {
       UI.acc += dt * UI.speed * (R.dir.on && R.follow < 0 ? R.dir.slowK : 1);
       let n = 0;

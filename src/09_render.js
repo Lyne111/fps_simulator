@@ -180,7 +180,7 @@ function initRender(canvas) {
 function resetCam() { R.follow = -1; R.yawT = 0; setDirector(true); fitCam(true); if (typeof onSelect === 'function') onSelect(-1); }
 function rotateBy(k) { R.yawT = Math.round(R.yawT / (Math.PI / 2)) * (Math.PI / 2) + k * Math.PI / 2; }
 function setDirector(on) {
-  R.dir.on = on; R.dir.shot = null; R.dir.slowK = 1;
+  R.dir.on = on; R.dir.nextT = 0; R.dir.shot = null; R.dir.slowK = 1;
   if (on) { R.follow = -1; }
   if (typeof onDirector === 'function') onDirector(on);
 }
@@ -214,50 +214,75 @@ function pickAt(e) {
 
 function teamCol(t) { return TEAMS[t].color; }
 
+// 只读比赛状态。所有动作相位来自比赛时钟，暂停时保持当前姿势。
 function drawPlayer(g, p, now) {
   const [x, y] = iso(p.x, p.y);
-  const col = TEAMS[p.team].color, dk = TEAMS[p.team].dark;
-  // 阴影
-  g.fillStyle = 'rgba(40,20,10,0.28)';
-  g.beginPath(); g.ellipse(x, y, 6.5, 3.2, 0, 0, Math.PI * 2); g.fill();
-  if (R.follow === p.id) {
-    g.strokeStyle = '#fff'; g.lineWidth = 1.5;
-    g.beginPath(); g.ellipse(x, y, 10, 5, 0, 0, Math.PI * 2); g.stroke();
-  }
-  const a = p.aim + VIEW.yaw;
-  let gx = (Math.cos(a) - Math.sin(a)) * TW / 2, gy = (Math.cos(a) + Math.sin(a)) * TH / 2;
-  const gl = Math.hypot(gx, gy) || 1; gx /= gl; gy /= gl;
-  const back = gy < 0; // 枪朝后方时先画枪再画身体
-  const gun = () => {
-    g.strokeStyle = '#2a2624'; g.lineWidth = p.weapon === 'longbow' ? 2.6 : 2.2; g.lineCap = 'round';
-    const L = p.weapon === 'longbow' ? 13 : p.weapon === 'falcon' ? 10 : p.weapon === 'viper' ? 8 : 6;
-    g.beginPath(); g.moveTo(x + gx * 2, y - 10 + gy * 2); g.lineTo(x + gx * (2 + L), y - 10 + gy * (2 + L)); g.stroke();
+  const { color, dark, light } = TEAMS[p.team];
+  const a = p.aim + VIEW.yaw, u = Math.cos(a), v = Math.sin(a);
+  const axis = Math.atan2((u + v) * TH, (u - v) * TW);
+  const dx = Math.cos(axis), dy = Math.sin(axis);
+  const jig = p.jiggle && p.jiggle.until > now;
+  const busy = p.planting || p.defusing || now < p.baitEnd;
+  const stride = Math.sin(now * (p.silent ? 10 : 17) + p.id) * Math.min(1, p.speed / RULES.runSpeed);
+  const punch = clamp((p.punchUntil - now) / 0.24, 0, 1);
+  const lean = (jig ? 3 : 0) - punch * 2;
+  const lift = busy ? 4 : p.silent ? 1.5 : -Math.abs(stride);
+  g.save(); g.translate(x, y); g.lineCap = 'round';
+  const line = (x0, y0, x1, y1, w, col) => {
+    g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
   };
-  if (back) gun();
-  // 身体（左亮右暗）
-  g.fillStyle = col;
-  g.beginPath(); g.roundRect(x - 4.5, y - 15, 9, 14, 4); g.fill();
-  g.fillStyle = dk;
-  g.beginPath(); g.roundRect(x + 0.5, y - 15, 4, 14, [0, 4, 4, 0]); g.fill();
-  // 炸弹背包
-  if (G.spike.state === 'carried' && G.spike.carrier === p.id) {
-    g.fillStyle = '#ff9d2e'; g.fillRect(x - 6.5, y - 12, 3.5, 6);
+  const oval = (cx, cy, rx, ry, fill) => {
+    g.fillStyle = fill; g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); g.fill();
+  };
+  oval(0, 0, 7, 3.2, '#28140a54');
+  if (R.follow === p.id || p.silent || p.tagUntil > now) {
+    g.strokeStyle = p.tagUntil > now ? '#ff8359' : R.follow === p.id ? '#fff' : light;
+    g.lineWidth = R.follow === p.id ? 1.6 : 1;
+    g.beginPath(); g.ellipse(0, 0, 9, 4.5, 0, 0, Math.PI * 2); g.stroke();
   }
-  // 头
-  g.fillStyle = '#f1d3b5';
-  g.beginPath(); g.arc(x, y - 18.5, 3.8, 0, Math.PI * 2); g.fill();
-  g.fillStyle = dk;
-  g.beginPath(); g.arc(x, y - 19.3, 3.9, Math.PI, Math.PI * 2); g.fill();
-  if (!back) gun();
-  // 状态
-  if (now < p.blindUntil) {
-    g.fillStyle = 'rgba(255,255,255,0.75)';
-    g.beginPath(); g.arc(x, y - 18.5, 7, 0, Math.PI * 2); g.fill();
+  if (jig) oval(-dx * 4, -10 - dy * 4, 5, 8, color + '66');
+  for (const side of [-1, 1]) {
+    const foot = side * (2.4 + stride * 2);
+    line(side * 1.6, -7 + lift, foot, side * stride * 2, 3.2, dark);
+    line(foot, side * stride * 2, foot + dx * 1.6, side * stride * 2 + dy, 2, '#172329');
+  }
+  g.translate(dx * lean, lift + dy * lean);
+  const scoped = G.phase === 'live' && p.weapon === 'longbow' && p.stillT > 0.45 && !busy && !p.reloadUntil &&
+    now >= p.nextShot && now >= p.blindUntil && !p.dodge;
+  if (scoped && R.cones) {
+    const r = rayDist(p.x, p.y, p.aim, 22);
+    const length = Math.hypot((u - v) * TW, (u + v) * TH) * r / 2;
+    line(0, -11, dx * length, -11 + dy * length, 0.9, light + 'bf');
+  }
+  const gun = () => {
+    g.save(); g.translate(0, -11); g.rotate(axis - punch * 0.28 + (p.reloadUntil ? 0.85 : 0));
+    const len = { sniper: 16, rifle: 12, smg: 9, pistol: 7 }[WEAPONS[p.weapon].type];
+    line(1, 0, len, 0, 2.4, '#122128');
+    line(4, -0.6, len - 1, -0.6, 0.65, '#bacbd0');
+    if (p.weapon === 'longbow') line(5, -2, 9, -2, 1.8, '#15232c');
+    oval(5, 1, 1.7, 1.4, dark);
+    g.restore();
+  };
+  if (!busy && dy < 0) gun();
+  oval(0, -10, 5.6, 6.6, dark);
+  oval(-1, -11, 4.5, 5.3, color);
+  line(-3, -9, 3, -9, 1.2, light);
+  if (G.spike.state === 'carried' && G.spike.carrier === p.id) {
+    g.fillStyle = '#ffab39'; g.fillRect(-6, -13, 3.6, 6);
+  }
+  oval(dx, -17, 4.4, 4.6, dark);
+  oval(dx - 0.6, -18, 3.8, 3.5, color);
+  line(dx * 3 - dy * 2, -17 + dy * 3 + dx * 2, dx * 3 + dy * 2, -17 + dy * 3 - dx * 2, 2, '#162632');
+  if (!busy && dy >= 0) gun();
+  if (p.blindUntil > now) {
+    const k = clamp((p.blindUntil - now) / (p.blindDur || 0.4), 0, 1);
+    oval(0, -17, 5 + k * 3, 5 + k * 3, 'rgba(255,255,255,' + (0.2 + k * 0.68) + ')');
   }
   if (p.revealedUntil > now) {
-    g.strokeStyle = 'rgba(255,230,90,0.9)'; g.lineWidth = 1.4;
-    g.beginPath(); g.ellipse(x, y - 8, 9, 13, 0, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = '#ffe65a'; g.lineWidth = 1.4;
+    g.beginPath(); g.ellipse(0, -8, 9, 13, 0, 0, Math.PI * 2); g.stroke();
   }
+  g.restore();
 }
 
 // 情报视角：某队此刻是否看得到这个人
@@ -312,7 +337,7 @@ function pickShot() {
   return { pri: 10, label: '全员', pts: shotPoints(alv) };
 }
 function directorTick(rdt) {
-  const D0 = R.dir, tt = performance.now() / 1000;
+  const D0 = R.dir, tt = G.time;
   if (tt >= D0.nextT) {
     D0.nextT = tt + 0.3;
     const s = pickShot();
@@ -357,9 +382,14 @@ function render() {
     sp.x = spSaved[0]; sp.y = spSaved[1];
   }
 }
+// 余辉秒数、线宽、弹道颜色、枪口焰大小
+const TRACERS = {
+  sniper: [0.42, 1.85, '204,240,255', 5], rifle: [0.15, 1.2, '255,219,143', 3.6],
+  smg: [0.09, 0.85, '255,179,94', 2.6], pistol: [0.12, 0.95, '255,245,196', 2]
+};
 function renderFrame() {
   const g = R.ctx, now = G.time;
-  const tt = performance.now() / 1000, rdt = clamp(tt - (R.lastT || tt), 0, 0.1); R.lastT = tt;
+  const rdt = R.frameDelta ?? DT;
   // 平滑转动：保持屏幕中心看的那个地面点不动
   if (Math.abs(R.yawT - VIEW.yaw) > 1e-4) {
     const w = unIso(R.cam.x, R.cam.y);
@@ -404,17 +434,23 @@ function renderFrame() {
   // 尸体、燃烧、绊线、包、视野锥（地面层）
   for (const c of G.corpses) {
     const [x, y] = iso(c.x, c.y);
-    g.strokeStyle = TEAMS[c.team].dark; g.globalAlpha = 0.65; g.lineWidth = 2.2;
+    g.fillStyle = '#15252bb0'; g.beginPath(); g.ellipse(x, y, 7, 4, 0, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = TEAMS[c.team].light; g.globalAlpha = 0.9; g.lineWidth = 1.6;
     g.beginPath(); g.moveTo(x - 4, y - 2); g.lineTo(x + 4, y + 2); g.moveTo(x + 4, y - 2); g.lineTo(x - 4, y + 2); g.stroke();
     g.globalAlpha = 1;
   }
   // 地上掉落的枪：小枪形标记，颜色按枪种，长枪画得长一点
   const GUNC = { rifle: '#f0c674', sniper: '#8fd0ff', smg: '#c9a0ff', pistol: '#c8c8c8' };
   for (const d of G.drops) {
-    const W = WEAPONS[d.w], [x, y] = iso(d.x, d.y), L = W.type === 'sniper' ? 9 : W.type === 'rifle' ? 7 : W.type === 'smg' ? 5.5 : 4;
+    const W = WEAPONS[d.w], [x, y] = iso(d.x + 0.45, d.y + 0.45), L = W.type === 'sniper' ? 16 : W.type === 'rifle' ? 13 : W.type === 'smg' ? 10 : 4;
     g.lineCap = 'round';
     g.strokeStyle = 'rgba(0,0,0,0.55)'; g.lineWidth = 4.2; g.beginPath(); g.moveTo(x - L / 2, y + 1); g.lineTo(x + L / 2, y - 1); g.stroke();
     g.strokeStyle = GUNC[W.type]; g.lineWidth = 2.4; g.beginPath(); g.moveTo(x - L / 2, y + 1); g.lineTo(x + L / 2, y - 1); g.moveTo(x - L / 2 + 1, y + 1); g.lineTo(x - L / 2 + 1, y + 3.5); g.stroke();
+    if (W.type !== 'pistol') {
+      g.lineWidth = 1.8; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 1, y + 3);
+      if (W.type === 'sniper') { g.moveTo(x - 2, y - 2); g.lineTo(x + 2, y - 2.5); }
+      g.stroke();
+    }
     g.lineCap = 'butt';
   }
   if (R.cones && G.phase !== 'buy') {
@@ -444,10 +480,13 @@ function renderFrame() {
     g.fillStyle = gr;
     g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); g.fill();
     for (let i = 0; i < 9; i++) {
-      const a = Math.random() * Math.PI * 2, r = Math.random() * 0.85;
+      const a = i * 2.4 + now * 0.24, r = 0.25 + hash2(i, m.x) * 0.64;
+      const heat = (1 + Math.sin(now * 10 + i * 4)) / 2;
       const fx = x + Math.cos(a) * rx * r, fy = y + Math.sin(a) * ry * r;
-      g.fillStyle = `rgba(255,${120 + Math.random() * 100 | 0},40,${0.8 * k})`;
-      g.beginPath(); g.ellipse(fx, fy - 3, 1.6, 4 + Math.random() * 4, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = `rgba(255,${120 + heat * 100 | 0},40,${0.8 * k})`;
+      g.beginPath(); g.ellipse(fx, fy - 3, 1.6, 4 + heat * 4, 0, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = 'rgba(255,191,97,' + k * 0.72 + ')'; g.lineWidth = 1.3;
+      g.beginPath(); g.ellipse(x, y, rx + heat, ry + heat, 0, a, a + 0.48); g.stroke();
     }
   }
   for (const w of G.wires) {
@@ -537,13 +576,33 @@ function renderFrame() {
   for (const f of G.fx) {
     const age = now - f.t;
     if (f.k === 'tracer') {
-      const life = f.sn ? 0.45 : 0.14;
+      const [life, width, tint, flare] = TRACERS[f.type];
       if (age > life) continue;
       const [ax, ay] = iso(f.x1, f.y1, 0.55), [bx, by] = iso(f.x2, f.y2, f.hit ? 0.55 : 0.6);
-      g.strokeStyle = f.sn ? `rgba(255,255,255,${1 - age / life})` : `rgba(255,235,150,${1 - age / life})`;
-      g.lineWidth = f.sn ? 1.6 : 1;
+      g.strokeStyle = 'rgba(' + tint + ',' + (1 - age / life) + ')';
+      g.lineWidth = width;
       g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke();
-      if (f.hit) { g.fillStyle = f.head ? '#ff4d3a' : '#fff1d0'; g.beginPath(); g.arc(bx, by, f.head ? 2.6 : 1.6, 0, Math.PI * 2); g.fill(); }
+      if (age < 0.075) {
+        const a = Math.atan2(by - ay, bx - ax);
+        g.save(); g.translate(ax, ay); g.rotate(a);
+        g.fillStyle = '#ffcc63b0'; g.beginPath(); g.ellipse(4 * flare, 0, flare * 1.6, flare * 0.75, 0, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#fffbe6'; g.fillRect(3 * flare, -0.9, flare * 2, 1.8); g.restore();
+      }
+    } else if (f.k === 'impact' && age < 0.23) {
+      const [x, y] = iso(f.x, f.y, f.head ? 1 : 0.56);
+      g.save(); g.globalAlpha = 1 - age / 0.23;
+      g.strokeStyle = f.head ? '#ff5239' : f.armor ? '#8de7ff' : '#ffcf99';
+      g.lineWidth = f.head ? 2.4 : 1.6;
+      for (let i = 0; i < 4; i++) {
+        const a = i * Math.PI / 2 + Math.PI / 4, r = age * 26 + 3;
+        g.beginPath(); g.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+        g.lineTo(x + Math.cos(a) * (r + 4), y + Math.sin(a) * (r + 4)); g.stroke();
+      }
+      g.restore();
+    } else if (f.k === 'call' && age < 0.45 && (V < 0 || V === f.team)) {
+      const [x, y] = iso(f.x, f.y);
+      g.strokeStyle = TEAMS[f.team].light; g.lineWidth = 1;
+      g.beginPath(); g.ellipse(x, y, 7 + age * 22, 4 + age * 11, 0, 0, Math.PI * 2); g.stroke();
     } else if (f.k === 'flash' && age < 0.5) {
       const [x, y] = iso(f.x, f.y, 1.6);
       g.fillStyle = `rgba(255,255,245,${0.9 * (1 - age / 0.5)})`;
@@ -552,10 +611,15 @@ function renderFrame() {
       // 声波：半径 = 能被听到的范围；情报视角只显示本队发出的和本队听到的
       if (V >= 0 && f.team !== V && !f.heard) continue;
       const [x, y] = iso(f.x, f.y);
+      const tap = f.kind === 'heard' && f.r === 32;
+      const fake = tap && byId(f.id).baitEnd > now;
       const r = f.r * (0.25 + 0.75 * age / 0.9);
       const col = f.kind === 'shot' ? '255,224,130' : f.kind === 'heard' && f.r > 20 ? '255,150,70' : (f.team === 0 ? '143,186,242' : '244,162,143');
       g.strokeStyle = `rgba(${col},${(f.kind === 'shot' ? 0.5 : 0.32) * (1 - age / 0.9)})`; g.lineWidth = 1.2;
+      if (tap) g.strokeStyle = 'rgba(' + (fake ? '211,155,255' : '103,251,193') + ',' + 0.58 * (1 - age / 0.9) + ')';
+      if (fake) g.setLineDash([5, 6]);
       g.beginPath(); g.ellipse(x, y, r * TW / 2 * 1.414, r * TH / 2 * 1.414, 0, 0, Math.PI * 2); g.stroke();
+      if (fake) g.setLineDash([]);
     } else if (f.k === 'pulse' && age < 1) {
       const [x, y] = iso(f.x, f.y);
       const r = age * UTIL.recon.r;
@@ -589,11 +653,17 @@ function renderFrame() {
   // 烟雾
   for (const s of G.smokes) {
     const grow = clamp((now - s.t0) / 0.6, 0, 1), fade = clamp((s.t1 + 1.2 - now) / 1.2, 0, 1);
-    const a = 0.86 * Math.min(grow, fade);
+    const remaining = s.t1 - now;
+    const a = 0.86 * Math.min(grow, fade) * (0.38 + 0.62 * clamp(remaining / 2, 0, 1));
+    if (remaining > 0 && remaining < 3) {
+      const [cx, cy] = iso(s.x, s.y);
+      g.strokeStyle = '#fff2bd'; g.lineWidth = 2;
+      g.beginPath(); g.ellipse(cx, cy, s.r * TW * 0.71, s.r * TH * 0.71, 0, -Math.PI / 2, Math.PI * (remaining * 2 / 3 - 0.5)); g.stroke();
+    }
     const col = SMOKE_COL[s.team];
     const rr2 = s.r * (0.6 + 0.4 * grow);
     for (const [ox, oy, oz, k] of [[0, 0, 0.5, 1], [0.35, -0.3, 1.1, 0.8], [-0.4, 0.3, 0.9, 0.8], [0, 0, 1.7, 0.6]]) {
-      const [x, y] = iso(s.x + ox * rr2, s.y + oy * rr2, oz);
+      const [x, y] = iso(s.x + ox * rr2, s.y + oy * rr2, oz + Math.sin(now * 1.6 + ox * 6) * 0.12);
       const rad = rr2 * TW / 2 * 1.1 * k;
       const gr = g.createRadialGradient(x - rad * 0.3, y - rad * 0.3, rad * 0.1, x, y, rad);
       gr.addColorStop(0, col + a + ')'); gr.addColorStop(0.8, col + a * 0.85 + ')'); gr.addColorStop(1, col + '0)');
@@ -660,10 +730,18 @@ function renderFrame() {
     const [sx, sy] = toScreen(p.x, p.y);
     const top = sy - 25 * R.cam.z - 14;
     g.fillStyle = 'rgba(20,14,10,0.55)';
-    const tw = g.measureText(p.name).width + 8;
+    const badge = p.baitEnd > now ? '假拆' : p.defusing ? '拆包' : p.planting ? '下包' :
+      p.dodge ? '背闪' : p.tradeEnd > now ? '补枪' : p.pickupEnd > now ? '拾枪' : p.reloadUntil ? '换弹' : '';
+    const label = badge ? p.name + ' · ' + badge : p.name;
+    const tw = g.measureText(label).width + 8;
     g.fillRect(sx - tw / 2, top - 10, tw, 13);
-    g.fillStyle = '#fff';
-    g.fillText(p.name, sx, top);
+    g.fillStyle = badge ? '#fff0b2' : '#fff'; g.fillText(label, sx, top);
+    if (p.blindUntil > now || p.reloadUntil > now) {
+      const blind = p.blindUntil > now;
+      const k = blind ? (p.blindUntil - now) / (p.blindDur || 0.4) :
+        1 - (p.reloadUntil - now) / WEAPONS[p.weapon].reload;
+      g.fillStyle = blind ? '#fff' : '#ffd677'; g.fillRect(sx - 14, top + 11, 28 * clamp(k, 0, 1), 2);
+    }
     g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(sx - 14, top + 4, 28, 4);
     g.fillStyle = p.hp > 50 ? '#7ee081' : p.hp > 25 ? '#ffd166' : '#ff5a4a';
     g.fillRect(sx - 14, top + 4, 28 * p.hp / 100, 4);

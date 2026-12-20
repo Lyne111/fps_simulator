@@ -449,9 +449,11 @@ function startExecute(br, team) {
     else if (smoker.util.smoke > 1) reqUtil(smoker, 'smoke', MID.choke, now + 0.35);
   }
   const ini = roleP(ps, 'init');
-  if (ini && !rush) reqUtil(ini, 'recon', S.recon, now + 0.1);
-  const flasherMain = mainGroup.find(p => p.util.flash && p.role !== 'entry') || mainGroup.find(p => p.util.flash);
-  if (flasherMain) reqUtil(flasherMain, 'flash', S.entries.main.flash, now + 0.9);
+  if (ini) reqUtil(ini, 'recon', S.recon, now + 0.1);
+  // 快攻首闪交给不用同时发侦察的队友，避免两件道具在同一个投掷队列里等候。
+  const flasherMain = (rush && mainGroup.find(p => p !== ini && p.util.flash && p.role !== 'entry')) ||
+    mainGroup.find(p => p.util.flash && p.role !== 'entry') || mainGroup.find(p => p.util.flash);
+  if (flasherMain) reqUtil(flasherMain, 'flash', S.entries.main.flash, now + (rush ? 0.45 : 0.9));
   const ent = mainGroup.find(p => p.role === 'entry');
   if (ent && ent !== flasherMain && ent.util.flash) reqUtil(ent, 'flash', S.entries.main.flash, now + 2.2);
   const flasherLink = linkGroup.find(p => p.util.flash);
@@ -464,7 +466,7 @@ function startExecute(br, team) {
   const isC = p => G.spike.state === 'carried' && G.spike.carrier === p.id;
   const sortG = g => [...g].sort((a, b) => (isC(a) - isC(b)) || ((b.role === 'entry') - (a.role === 'entry')) || (b.st.aggr - a.st.aggr));
   // 补枪间距：后一个人在前一人身后约 2.5–4 格（约 0.8–1.2s），能补上又不会被一梭子带走两个
-  const pushG = g => { let at = goAt; sortG(g).forEach((p, i) => { if (i) at += rush ? rr(0.6, 0.9) : rr(0.8, 1.2); order.push({ id: p.id, at, spot: spots[order.length % spots.length] }); }); };
+  const pushG = g => { let at = goAt; sortG(g).forEach((p, i) => { if (i) at += rush ? rr(0.42, 0.68) : rr(0.8, 1.2); order.push({ id: p.id, at, spot: spots[order.length % spots.length] }); }); };
   pushG(mainGroup); pushG(linkGroup);
   br.exec = { order, goAt };
   G.clearPts[team] = CLEAR_PTS[br.site].slice();

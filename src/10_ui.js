@@ -31,7 +31,7 @@ function buildUI() {
         <div class="r1"><span><span class="nm">${esc(d.name)}</span><span class="role">${ROLES[d.role].name}</span></span><span class="money"></span></div>
         <div class="bar"><i></i><u></u></div>
         <div class="r2"><span class="wpn"><span class="gun"></span><span class="gtx"></span><span class="gic"></span></span><span class="kda"></span></div>
-        <div class="intent"></div><div class="ut"></div></button>`).join('');
+        <div class="status"><div class="intent"></div><span class="form"></span></div><div class="ut"></div></button>`).join('');
     $(t ? 'tsR' : 'tsL').innerHTML = t
       ? `<div class="num" id="sc1" style="color:${T.color}">0</div><div><div class="tn" title="团队沟通 ${T.comm}（报点传到队友的速度）">${esc(T.name)}</div><span class="sideTag" id="sd1"></span></div>`
       : `<div><div class="tn" title="团队沟通 ${T.comm}（报点传到队友的速度）">${esc(T.name)}</div><span class="sideTag" id="sd0"></span></div><div class="num" id="sc0" style="color:${T.color}">0</div>`;
@@ -39,7 +39,7 @@ function buildUI() {
   UI.cards = G.players.map(p => {
     const el = $('c' + p.id);
     el.addEventListener('click', () => { R.follow = R.follow === p.id ? -1 : p.id; if (R.follow >= 0) setDirector(false); onSelect(R.follow); });
-    return { el, money: el.querySelector('.money'), hp: el.querySelector('.bar i'), ar: el.querySelector('.bar u'), gun: el.querySelector('.gun'), gtx: el.querySelector('.gtx'), gic: el.querySelector('.gic'), gunKey: '', icKey: '', kda: el.querySelector('.kda'), intent: el.querySelector('.intent'), ut: el.querySelector('.ut'), utKey: '' };
+    return { el, form: el.querySelector('.form'), money: el.querySelector('.money'), hp: el.querySelector('.bar i'), ar: el.querySelector('.bar u'), gun: el.querySelector('.gun'), gtx: el.querySelector('.gtx'), gic: el.querySelector('.gic'), gunKey: '', icKey: '', kda: el.querySelector('.kda'), intent: el.querySelector('.intent'), ut: el.querySelector('.ut'), utKey: '' };
   });
 }
 function onSelect(id) { UI.cards.forEach((c, i) => c.el.classList.toggle('sel', i === id)); }
@@ -126,8 +126,17 @@ function updateUI() {
     c.gtx.textContent = `${w.name}${p.pickedW ? '·捡' : ''} ${p.dry ? '没子弹' : p.mag + '/' + p.ammo}`;
     const ik = (p.armor >= 50 ? 'H' : p.armor > 0 ? 'L' : '') + (G.spike.state === 'carried' && G.spike.carrier === p.id ? 'B' : '');
     if (ik !== c.icKey) { c.icKey = ik; c.gic.innerHTML = (ik.includes('H') ? ICON.heavy : ik.includes('L') ? ICON.light : '') + (ik.includes('B') ? ICON.bomb : ''); }
-    c.kda.textContent = `${p.stats.k} / ${p.stats.d} / ${p.stats.a}`;
-    c.intent.textContent = p.alive ? (G.phase === 'buy' ? '购买中' : p.intent) : '阵亡';
+    c.kda.textContent = `${p.stats.k}/${p.stats.d}/${p.stats.a}`;
+    const form = currentForm(p);
+    c.form.textContent = !p.alive ? '' : form >= 2 ? '火热' : form <= -2 ? '慢热' : '';
+    c.form.title = '手感与信心对瞄准的修正 ' + (form > 0 ? '+' : '') + form.toFixed(1);
+    c.form.classList.toggle('hot', form >= 2);
+    c.el.classList.toggle('tagged', p.alive && now < p.tagUntil);
+    c.el.title = p.name + ' · ' + p.hp + ' HP · ' + p.armor + ' 甲 · ' + p.intent;
+    const state = p.blindUntil > now ? '致盲' : p.dodge ? '背闪' : p.baitEnd > now ? '假拆' :
+      p.reloadUntil ? '换弹' : p.switchUntil > now ? '转火' : p.tagUntil > now ? '受击' : '';
+    c.intent.textContent = !p.alive ? '阵亡' : G.phase === 'buy' ? '购买中' :
+      (state && !p.intent.includes(state) ? state + ' · ' : '') + p.intent;
     const uk = Object.entries(ROLES[p.role].util).map(([k, max]) => k + (p.util[k] || 0)).join();
     if (uk !== c.utKey) {
       c.utKey = uk;
@@ -136,10 +145,19 @@ function updateUI() {
   }
 
   // 击杀播报
-  const fk = G.feed.map(f => f.t).join();
+  const feed = G.feed.filter(f => now - f.t < 6).slice(0, 5);
+  const fk = feed.map(f => f.t + f.v).join();
   if (fk !== UI.feedKey) {
     UI.feedKey = fk;
-    $('feed').innerHTML = G.feed.map(f => `<div class="kf"><span style="color:${f.kt >= 0 ? TEAMS[f.kt].light : '#ffb38a'}">${esc(f.k)}</span>${f.how ? `<span class="how">${esc(f.how)}</span>` : ''}<span class="w">${esc(f.w)}</span>${f.head ? '<span class="hs">爆头</span>' : ''}<span style="color:${TEAMS[f.vt].light}">${esc(f.v)}</span></div>`).join('');
+    $('feed').innerHTML = feed.map(f => {
+      const color = f.kt >= 0 ? TEAMS[f.kt].light : '#ffb38a';
+      const tags = [f.trade && '补枪', f.smoke && '穿烟', f.blind && '盲杀'].filter(Boolean);
+      if (!tags.length && f.how) tags.push(f.how === '闪光' ? '敌方被闪' : f.how);
+      return `<div class="kf" style="--side:${color}"><b style="color:${color}">${esc(f.k)}</b>
+        <span class="w">${esc(f.w)}</span>${f.head ? '<span class="hs">爆头</span>' : ''}
+        ${tags.map(t => '<span class="how">' + esc(t) + '</span>').join('')}
+        <b style="color:${TEAMS[f.vt].light}">${esc(f.v)}</b></div>`;
+    }).join('');
   }
 
   // 横幅
@@ -199,10 +217,13 @@ function showSummary() {
   $('sumClose').onclick = () => $('sum').classList.remove('show');
 }
 
-const randSeed = () => Math.floor(Math.random() * 900000) + 1000;
+// “新比赛”从上一个种子派生，不消费比赛随机序列。
+const randSeed = () => Math.floor(mulberry32(G?.seed ?? 501)() * 900000) + 1000;
 function startMatch(seed) {
   newMatch(seed);
   UI.lastLog = 0; UI.histN = -1; UI.sumShown = false; UI.feedKey = '';
+  $('feed').innerHTML = '';
+  R.dir.nextT = 0; R.dir.shot = null; R.dir.since = 0;
   $('log').innerHTML = '';
   $('sum').classList.remove('show');
   $('seed').value = seed;
@@ -269,10 +290,12 @@ function boot(saved) {
   setSpeed(saved.speed || 2);
   startMatch(G.seed);
   window.claude?.hot?.snapshot?.(() => ({ map: MAP_ID, seed: G.seed, speed: UI.speed, cones: R.cones, labels: R.labels, view: R.view, director: R.dir.on }));
-  let last = performance.now();
+  let last;
   UI.acc = 0;
   const frame = t => {
-    const dt = Math.min(0.1, (t - last) / 1000); last = t;
+    // 浏览器帧间隔只驱动播放和相机插值，比赛逻辑始终以 DT 前进。
+    const dt = Math.min(0.1, (t - (last ?? t)) / 1000); last = t;
+    R.frameDelta = dt;
     if (!UI.paused && G.phase !== 'over') {
       UI.acc += dt * UI.speed * (R.dir.on && R.follow < 0 ? R.dir.slowK : 1);
       let n = 0;

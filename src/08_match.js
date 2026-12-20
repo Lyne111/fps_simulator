@@ -5,7 +5,8 @@ const RIFLES = ['falcon', 'longbow'];
 
 function newMatch(seed) {
   rng = mulberry32(seed);
-  pathCache.clear();
+  // 掩体和预瞄缓存含取整后的动态目标，不得串到下一场。
+  pathCache.clear(); coverCache.clear(); beginAimMatch();
   G = {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
@@ -15,6 +16,12 @@ function newMatch(seed) {
     mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0 })),
   };
   TEAMS.forEach((t, ti) => t.players.forEach((d, i) => G.players.push(makePlayer(d, ti, i))));
+  // 独立随机流，避免手感抽样改变出生点和开局战术。
+  const formRoll = mulberry32(seed ^ 0x54321);
+  for (const p of G.players) {
+    p.form = (formRoll() + formRoll() - 1) * 3;
+    p.confidence = 0;
+  }
   startRound();
 }
 
@@ -238,6 +245,8 @@ function endRound(win, reason) {
     for (const p of G.players) if (p.alive && p.saving) G.v11.saveOK[p.team === G.atk ? 0 : 1]++; }
   for (const p of G.players) {
     p.stats.rounds++;
+    if (Math.abs(currentForm(p)) >= 2) G.rinfo.formSwing = (G.rinfo.formSwing || 0) + 1;
+    p.confidence = clamp(p.confidence * 0.55 - (!p.alive && !p.roundKills ? 1 : 0), -3, 3);
     p.stats.cs += p.roundDmg + MULTI[Math.min(5, p.roundKills)] + (p.stats.plants || 0) * 0;
     if (p.team === win) p.money += RULES.winBonus;
     else if (p.alive && lose === G.atk && !G.planted) p.money += 0; // 进攻方没下包输掉，活着的人没有补贴

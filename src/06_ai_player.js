@@ -46,11 +46,41 @@ function mollyUrgent(p) {
   if (G.spike.state === 'planted') return p.team !== G.atk && RULES.spikeTime - (G.time - G.spike.plantT) < RULES.defuseTime + 3;
   return p.team === G.atk && RULES.roundTime - G.t < 18;
 }
+// 在燃烧区内直接选可走的出口。常规 clearLine 会排除着火的起点。
+function escapeFire(p, fire) {
+  if (p.escape?.fire === fire && D(p, p.escape.goal) > 0.3) return p.escape.goal;
+  let best = null, distance = 10;
+  for (let i = 0; i < 16; i++) {
+    const a = ang(fire, p) + i * Math.PI / 8;
+    const q = P(fire.x + (fire.r + 0.65) * Math.cos(a), fire.y + (fire.r + 0.65) * Math.sin(a));
+    const len = D(p, q);
+    if (len >= distance || inEnemyMolly({ ...q, team: p.team })) continue;
+    let clear = true;
+    for (let j = 1, n = Math.ceil(len / 0.2); j <= n; j++) {
+      const x = lerp(p.x, q.x, j / n), y = lerp(p.y, q.y, j / n);
+      if (!walkP(x + 0.28, y) || !walkP(x - 0.28, y) || !walkP(x, y + 0.28) || !walkP(x, y - 0.28)) {
+        clear = false; break;
+      }
+    }
+    if (clear) { best = q; distance = len; }
+  }
+  if (best) p.escape = { fire, goal: best };
+  return best;
+}
 function stepMove(p, pos, speed) {
   if (!walkP(pos.x, pos.y)) { const [wx, wy] = nearestWalk(pos.x, pos.y); pos = P(wx + 0.5, wy + 0.5); }
-  ensurePath(p, pos);
+  if (pos === p.escape?.goal) {
+    p.pathGoal = null;
+    p.path = [pos];
+  } else ensurePath(p, pos);
   if (!p.path || !p.path.length) return false;
   // 两人挤在同一拐角时，不必同时踩到格心。只在下一段可直达时略过中间点。
+  // 一段时间没有净位移时重新从当前位置寻路，保留原三秒检测。
+  if (p.stuckT > 1 && D(p, p.lastPos) < 0.22 && G.time - p.pathT > 0.9 &&
+      G.time - (p.waitSmokeT || -9) > 1) {
+    p.path = null; ensurePath(p, pos);
+    if (!p.path?.length) return false;
+  }
   if (p.path.length > 1 && D(p, p.path[0]) < 0.42 &&
       matesOf(p).some(q => D(p, q) < 0.65) &&
       clearLine(p.x, p.y, p.path[1].x, p.path[1].y)) p.path.shift();
@@ -94,8 +124,14 @@ function pickTarget(p) {
     if (!sp.vis) continue;
     const e = byId(+id);
     if (!e.alive) continue;
-    const s = -D(p, e) + (+id === p.tgtId ? 6 : 0) + (e.tgtId === p.id ? 3 : 0) - Math.max(0, sp.ready - G.time) * 8;
+    const s = -D(p, e) + (+id === p.tgtId ? 6 : 0) + (e.tgtId === p.id ? 5 : 0) + (e.defusing ? 12 : 0) - Math.max(0, sp.ready - G.time) * 8;
     if (s > bs) { bs = s; best = e; }
+  }
+  if (best && p.tgtId >= 0 && p.tgtId !== best.id) {
+    // 已看见的第二人也需要重新压准，转角越大耗时越长。
+    const turn = Math.abs(adiff(p.aim, ang(p, best)));
+    p.switchUntil = G.time + 0.07 + 0.1 * (1 - p.st.reaction / 100) + Math.min(turn, 1.5) * 0.07;
+    G.rinfo.transfers = (G.rinfo.transfers || 0) + 1;
   }
   p.tgtId = best ? best.id : -1;
   return best;
@@ -240,6 +276,7 @@ function pickupTick(p, now) {
         if (old.mag + old.ammo > 0) G.drops.push({ id: G.dropSeq++, w: old.w, mag: old.mag, ammo: old.ammo, x: p.x + 0.2, y: p.y + 0.2, from: p.name, claim: -1 });
         G.drops.splice(G.drops.indexOf(d), 1);
         p.weapon = d.w; p.mag = d.mag; p.ammo = d.ammo; p.dry = false; p.pickedW = true; p.reloadUntil = 0;
+        p.pickupEnd = now + 0.8;
         if (p.mag <= 0) startReload(p);
         G.v9.pick[p.pick.why]++;
         log(`${p.name} 捡起 ${d.from} 的${WEAPONS[d.w].name}（原来是${WEAPONS[old.w].name}${old.mag + old.ammo > 0 ? '' : '，没子弹了'}）`, 'eco', p.team);
@@ -290,6 +327,25 @@ function pickupTick(p, now) {
   if (dry) log(`${p.name} 没子弹了，去捡 ${best.from} 的${WEAPONS[best.w].name}`, 'eco', p.team);
   else if (why === 'pref') log(`${p.name}（${prefName(p.st)}）换 ${best.from} 的${WEAPONS[best.w].name}`, 'eco', p.team);
 }
+// 来弹只判断一次。只对视野内、弹道无遮挡且有反应时间的闪光转身。
+function watchFlash(p, now) {
+  if (p.dodge && now > p.dodge.until) p.dodge = null;
+  if (p.dodge || p.planting || p.defusing || p.blindUntil > now) return;
+  for (const pr of G.projs) {
+    const left = pr.t1 - now;
+    if (pr.type !== 'flash' || pr.team === p.team || left > 0.32 || left < 0.15 ||
+        D(p, pr) > UTIL.flash.range || pr.checked?.has(p.id)) continue;
+    const k = 1 - left / (pr.t1 - pr.t0);
+    const q = P(lerp(pr.x0, pr.x, k), lerp(pr.y0, pr.y, k));
+    if (Math.abs(adiff(p.aim, ang(p, q))) > FOV_HALF || !los(p, q) ||
+        Math.abs(adiff(p.aim, ang(p, pr))) > 1.1) continue;
+    (pr.checked ||= new Set()).add(p.id);
+    if (chance(p.st.sense * p.st.reaction / 10000 * (canSeeAnyEnemy(p) ? 0.22 : 0.55))) {
+      p.dodge = { pr, angle: ang(p, pr) + 1.75, until: pr.t1 + 0.07 };
+      break;
+    }
+  }
+}
 function playerUpdate(p) {
   if (!p.alive) return;
   const now = G.time;
@@ -311,6 +367,7 @@ function playerUpdate(p) {
       lx[p.team] = now;
     }
     p.wasInSmoke = inS; }
+  if (G.projs.length || p.dodge) watchFlash(p, now);
   const tgt = blind ? null : pickTarget(p);
   if (blind) p.tgtId = -1;
   let wantAim = null, moveTo = null, mode = 'run', moveDir = null, taskMove = false;
@@ -379,7 +436,7 @@ function playerUpdate(p) {
       }
     }
     const sp = p.spot[tgt.id];
-    if (!p.planting && !p.defusing && !reloading && now >= sp.ready && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
+    if (!p.planting && !p.defusing && !p.dodge && now >= p.switchUntil && !reloading && now >= sp.ready && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
       Math.abs(adiff(p.aim, wantAim)) < 0.16 && !(moveTo && w.type === 'sniper')) {
       const d = D(p, tgt);
       // spray 从 0 开始。远距离双发，中距离四发，冲锋枪六发，近距离持续扫射。
@@ -396,7 +453,7 @@ function playerUpdate(p) {
         const a = ang(molly, p);
         let q = P(molly.x + Math.cos(a) * (molly.r + 1.2), molly.y + Math.sin(a) * (molly.r + 1.2));
         if (!walkP(q.x, q.y)) q = p.trail.length ? p.trail[0] : q;
-        moveTo = q; mode = 'run'; p.intent = '躲避燃烧';
+        moveTo = escapeFire(p, molly) || q; mode = 'run'; p.intent = '躲避燃烧';
       } else if (blind) {
         p.intent = '被闪，往掩体挪';
         const c = p.blindCover;
@@ -543,6 +600,12 @@ function playerUpdate(p) {
       if (pa.label) p.intent = pa.label;
     }
   }
+  if (p.bolt && now < p.bolt.until && p.weapon === 'longbow' && !p.saving && !p.blastEsc &&
+      !p.planting && !p.defusing && !blind && !inEnemyMolly(p) && !mollyUrgent(p)) {
+    moveTo = D(p, p.bolt.back) > 0.25 ? p.bolt.back : null;
+    mode = 'run'; wantAim = p.bolt.angle; p.intent = '收身拉栓';
+  }
+  if (p.dodge) { wantAim = p.dodge.angle; p.intent = '甩头背闪'; }
   // ---- 移动 ----
   let moved = false;
   // 闪光刚结束：先在掩体边稳住 0.8 秒，再按原任务走
@@ -555,6 +618,7 @@ function playerUpdate(p) {
   if (moved) pushOutWalls(p);
   const dist = Math.hypot(p.x - ox, p.y - oy);
   p.speed = dist / DT;
+  p.silent = mode === 'walk' && p.speed > 0.1;
   p.stillT = p.speed < 0.1 ? p.stillT + DT : 0;
   if (p.stillT > 1 && !tgt && !p.planting && !p.defusing && G.phase === 'live' && ((G.t * 30) | 0) % 15 === 0) {
     G.v7.covN++; if (coverScore(p.x | 0, p.y | 0) >= 1) G.v7.covY++;
@@ -570,9 +634,13 @@ function playerUpdate(p) {
   // 卡住检测
   if (moveTo && D(p, moveTo) > 1) {
     p.stuckT += DT;
+    p.excursion = Math.max(p.excursion, D(p, p.lastPos));
     if (p.stuckT > 3) {
       if (D(p, p.lastPos) < 0.3 && G.time - (p.waitSmokeT || -9) > 1) {
-        G.stuck++; p.pathT = -9; p.path = null;
+        // 同一时间窗跑出一格又折返（绕烟、退枪等）单列，仍执行原来的解困逻辑。
+        if (p.excursion >= 1) G.rinfo.returns = (G.rinfo.returns || 0) + 1;
+        G.stuck++;
+        p.pathT = -9; p.path = null;
         // 和队友正面顶住：往侧面让半格（两人往相反方向让）
         const mate = G.players.find(q => q !== p && q.alive && q.team === p.team && D(q, p) < 0.7);
         if (mate) {
@@ -580,9 +648,9 @@ function playerUpdate(p) {
           if (walkP(q.x, q.y)) { p.x = q.x; p.y = q.y; pushOutWalls(p); }
         }
       }
-      p.stuckT = 0; p.lastPos = P(p.x, p.y);
+      p.stuckT = 0; p.excursion = 0; p.lastPos = P(p.x, p.y);
     }
-  } else { p.stuckT = 0; p.lastPos = P(p.x, p.y); }
+  } else { p.stuckT = 0; p.excursion = 0; p.lastPos = P(p.x, p.y); }
 
   // ---- 转向 ----
   if (wantAim === null) wantAim = idleAim(p, moved ? moveDir : null, !moveTo);
@@ -605,6 +673,7 @@ function startDefuse(p) {
       chance(0.65 * p.st.sense / 100)) {
     bomb.baitUntil = G.time + 1.15;
     G.rinfo.fakeDefuse = 1;
+    p.baitEnd = bomb.baitUntil;
     log(`${p.name} 假拆，架住守包方`, 'spike', p.team);
     return;
   }

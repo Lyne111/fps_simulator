@@ -25,7 +25,9 @@ function resetPlayer(p, pos, facing) {
     utilReq: [], planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, dashUntil: 0,
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9, tagUntil: 0, punchUntil: 0, defuseHeard: -99,
-    stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
+    escape: null,
+    silent: false, switchUntil: 0, bolt: null, dodge: null, baitEnd: 0, tradeEnd: 0, pickupEnd: 0,
+    excursion: 0, stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
     split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false,
   });
 }
@@ -47,6 +49,8 @@ function reportContact(team, e, src, dist = 0, by = -1) {
   if (prev && prev.t === G.time && err > 0) return;
   if (src === 'heard' && (!prev || G.time - prev.t > 4)) { G.teamInfo[team].heard++; if (team === G.atk) G.rinfo.heardAtk++; else G.rinfo.heardDef++; }
   const dl = src === 'recon' || src === 'wire' ? 0 : commBase(team);
+  if (src === 'seen' && (!prev || G.time - prev.t > 3))
+    G.fx.push({ k: 'call', team, x: e.x, y: e.y, t: G.time });
   if (dl && (!prev || G.time - prev.t > 2)) { G.teamInfo[team].dlSum += dl * 0.85; G.teamInfo[team].dlN++; }
   // 保留上一条队友已经能用的版本，新点还没传到时先用旧点
   const keep = prev ? (G.time >= prev.t + prev.dl * 1.3 ? prev : prev.prev) : null;
@@ -153,12 +157,15 @@ function visionStep() {
 
 // ---------- 对枪 ----------
 // 瞄准能力：站定架枪用静态瞄准，移动/甩枪/打移动目标用动态瞄准
+function currentForm(p) {
+  return clamp(p.form + p.confidence * (1 - 0.6 * p.st.comp / 100), -4, 4);
+}
 function aimSkill(p, t) {
   const sp = p.spot[t.id];
   let ws = 0;
   if (p.speed < 0.3) ws = !sp ? 0.45 : sp.kind === 'hold' ? 1 : sp.kind === 'peek' ? 0.15 : 0.45;
   if (t.speed > 1.5) ws *= 0.5;
-  return (p.st.aimS * ws + p.st.aimD * (1 - ws)) / 100;
+  return clamp((p.st.aimS * ws + p.st.aimD * (1 - ws) + currentForm(p)) / 100, 0, 1);
 }
 function hitChance(p, t, d, w) {
   const a = aimSkill(p, t);
@@ -220,7 +227,14 @@ function fire(p, t) {
     const off = rr(0.6, 1.8) * (rng() < 0.5 ? -1 : 1), a = ang(p, t) + Math.PI / 2;
     tx += Math.cos(a) * off; ty += Math.sin(a) * off;
   }
-  G.fx.push({ k: 'tracer', x1: p.x, y1: p.y, x2: tx, y2: ty, t: G.time, hit, head, team: p.team, sn: w.type === 'sniper' });
+  G.fx.push({ k: 'tracer', x1: p.x, y1: p.y, x2: tx, y2: ty, t: G.time, hit, head, team: p.team, type: w.type });
+  if (w.type === 'sniper' && !p.saving && !p.blastEsc) {
+    const back = flashCover(p, t, null);
+    if (back && clearLine(p.x, p.y, back.x, back.y) && !losGrid(back.x, back.y, t.x, t.y)) {
+      p.bolt = { back, until: p.nextShot - 0.12, angle: ang(p, t) };
+      G.rinfo.bolt = (G.rinfo.bolt || 0) + 1;
+    }
+  }
   if (hit && t.alive) { // 未命中只能通过声音感知
     t.lastHitBy = p.id; t.lastHitT = G.time;
   }
@@ -254,7 +268,7 @@ function fireBlind(p, c) {
     if (hit) { e.smokeShotT = G.time; p.stats.hits++; damage(e, d > w.eff * 1.2 ? Math.round(w.body * w.falloff) : w.body, p, false, w.name); }
   }
   const off = rr(-1.2, 1.2), a = ang(p, c) + Math.PI / 2;
-  G.fx.push({ k: 'tracer', x1: p.x, y1: p.y, x2: c.x + (hit ? 0 : Math.cos(a) * off), y2: c.y + (hit ? 0 : Math.sin(a) * off), t: G.time, hit, head: false, team: p.team, sn: w.type === 'sniper' });
+  G.fx.push({ k: 'tracer', x1: p.x, y1: p.y, x2: c.x + (hit ? 0 : Math.cos(a) * off), y2: c.y + (hit ? 0 : Math.sin(a) * off), t: G.time, hit, head: false, team: p.team, type: w.type });
 }
 function damage(t, dmg, src, head, wname) {
   if (!t.alive) return;
@@ -263,6 +277,8 @@ function damage(t, dmg, src, head, wname) {
     if (!t.armor) t.punchUntil = G.time + 0.24;
     G.rinfo.tags = (G.rinfo.tags || 0) + 1;
   }
+  if (src && wname === WEAPONS[src.weapon].name)
+    G.fx.push({ k: 'impact', t: G.time, x: t.x, y: t.y, armor: t.armor > 0, head });
   let rem = dmg;
   const real = Math.min(dmg, t.hp + t.armor);
   if (t.armor > 0) { const ab = Math.min(t.armor, rem); t.armor -= ab; rem -= ab; }
@@ -282,8 +298,10 @@ function kill(t, src, head, wname) {
   }
   t.alive = false; t.hp = 0; t.planting = false; t.defusing = false;
   t.stats.d++;
+  let isTrade = false;
   if (src && src.team !== t.team) {
     src.stats.k++; src.roundKills++;
+    src.confidence = Math.min(3, src.confidence + 0.85);
     src.money = Math.min(RULES.maxMoney, src.money + RULES.killBonus);
     if (!G.firstBlood) { G.firstBlood = true; src.stats.fk++; G.fkAtk = src.team === G.atk; }
     for (const id in t.damagedBy) {
@@ -291,9 +309,8 @@ function kill(t, src, head, wname) {
       if (q !== src && q.team !== t.team && G.time - t.damagedBy[id] < 6) q.stats.a++;
     }
     // 补枪统计：击杀了刚杀死自己队友的人
-    let isTrade = false;
     for (const e of G.kills) if (e.k === t.id && e.vt === src.team && G.time - e.t < 3 && !e.traded) { e.traded = true; isTrade = true; byId(e.v).stats.trd++; }
-    if (isTrade) src.stats.tr++;
+    if (isTrade) { src.stats.tr++; src.tradeEnd = G.time + 0.85; }
     G.kills.push({ k: src.id, v: t.id, vt: t.team, t: G.time, traded: false, blind: G.time < t.blindUntil + 0.3 });
     // 对枪统计：架枪 vs 拉枪
     const ks = src.spot[t.id], vs = t.spot[src.id];
@@ -331,7 +348,7 @@ function kill(t, src, head, wname) {
       if (!logged && (dec.act !== 'swing' || rng() < 0.5)) { logged = true; log(`${m.name} ${dec.why}`, 'trade', m.team); }
     }
   }
-  G.feed.unshift({ k: src ? src.name : wname === '爆炸' ? '炸弹' : '燃烧', kt: src ? src.team : -1, v: t.name, vt: t.team, w: wname || '', head, t: G.time, how: t.killedHow || '' });
+  G.feed.unshift({ k: src ? src.name : wname === '爆炸' ? '炸弹' : '燃烧', kt: src ? src.team : -1, v: t.name, vt: t.team, w: wname || '', head, t: G.time, trade: isTrade, smoke: G.time - (t.smokeShotT ?? -9) < 0.05, blind: !!src && G.time < src.blindUntil, how: t.killedHow || '' });
   t.killedHow = '';
   if (G.feed.length > 6) G.feed.pop();
   G.fx.push({ k: 'death', x: t.x, y: t.y, t: G.time, team: t.team });
@@ -429,10 +446,13 @@ function landProj(pr) {
       const d = D(p, pr);
       if (d > UTIL.flash.range || !los(p, pr)) continue;
       const da = Math.abs(adiff(p.aim, ang(p, pr)));
-      if (da > 1.1) continue;
+      if (da > 1.1) {
+        if (p.dodge?.pr === pr) G.rinfo.dodged = (G.rinfo.dodged || 0) + 1;
+        continue;
+      }
       let dur = UTIL.flash.blind * (1 - (da / 1.1) * 0.55) * (1 - d / UTIL.flash.range * 0.3);
       if (p.team === pr.team) dur *= 0.3;
-      else dur *= 1 - 0.45 * (p.st.sense / 100) * rng(); // 有经验的选手会及时转身
+      else dur *= 1 - 0.18 * (p.st.sense / 100) * rng();
       if (dur > 0.35) {
         p.blindUntil = Math.max(p.blindUntil, G.time + dur);
         p.spot = {};
