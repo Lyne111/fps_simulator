@@ -1,6 +1,6 @@
 // ======================= 核心工具 =======================
 const DT = 1 / 30;
-let rng = Math.random;
+let rng = mulberry32(0);
 function mulberry32(a) {
   return function () {
     a |= 0; a = (a + 0x6D2B79F5) | 0;

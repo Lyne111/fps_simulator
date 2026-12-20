@@ -211,7 +211,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
 {
 // ======================= 核心工具 =======================
 const DT = 1 / 30;
-let rng = Math.random;
+let rng = mulberry32(0);
 function mulberry32(a) {
   return function () {
     a |= 0; a = (a + 0x6D2B79F5) | 0;
@@ -1444,7 +1444,7 @@ function resetPlayer(p, pos, facing) {
     task: null, path: null, pathGoal: null, pathT: -9, spot: {}, tgtId: -1, lastEnemy: null, trade: null, chase: null,
     utilReq: [], planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, dashUntil: 0,
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
-    speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
+    speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9, tagUntil: 0, punchUntil: 0, defuseHeard: -99,
     stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
     split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false,
   });
@@ -1585,6 +1585,8 @@ function hitChance(p, t, d, w) {
   let pc = w.acc * (0.3 + 0.7 * a);
   pc *= 1 / (1 + Math.pow(d / (w.eff * (0.75 + 0.5 * a)), 2));
   if (p.spray > 0) pc /= 1 + p.spray * w.recoil * (1.25 - a);
+  // 无甲中弹的短暂抖动随时间衰减，心态影响恢复期间的精度。
+  if (G.time < p.punchUntil) pc *= 1 - (p.punchUntil - G.time) / 0.24 * (0.4 - 0.2 * p.st.comp / 100);
   if (p.speed > 2.4) pc *= w.runPen; else if (p.speed > 0.6) pc *= 0.55 + 0.45 * w.runPen;
   if (t.speed > 2.4) pc *= 0.9;
   if (t.jiggle && G.time < t.jiggle.until) pc *= 0.45; // 小拉：一闪而过很难打中
@@ -1607,9 +1609,13 @@ function finishReload(p) {
   const w = WEAPONS[p.weapon], take = Math.min(w.mag - p.mag, p.ammo);
   p.mag += take; p.ammo -= take; p.reloadUntil = 0;
 }
+// 连发间隔和后坐力恢复使用同一个阈值，避免停枪后仍累积散布。
+function recoilReset(w) {
+  return w.type === 'smg' ? 0.30 : w.type === 'rifle' ? 0.32 : 0.38;
+}
 function fire(p, t) {
   const w = WEAPONS[p.weapon];
-  if (G.time - p.lastShotT > (w.type === 'sniper' ? 2 : 0.38)) p.spray = 0; else p.spray++;
+  if (G.time - p.lastShotT >= recoilReset(w)) p.spray = 0; else p.spray++;
   p.lastShotT = G.time;
   p.nextShot = G.time + 1 / w.rate;
   p.mag--;
@@ -1635,7 +1641,7 @@ function fire(p, t) {
     tx += Math.cos(a) * off; ty += Math.sin(a) * off;
   }
   G.fx.push({ k: 'tracer', x1: p.x, y1: p.y, x2: tx, y2: ty, t: G.time, hit, head, team: p.team, sn: w.type === 'sniper' });
-  if (t.alive) { // 被打的人会转向
+  if (hit && t.alive) { // 未命中只能通过声音感知
     t.lastHitBy = p.id; t.lastHitT = G.time;
   }
 }
@@ -1656,7 +1662,7 @@ function flashCover(p, from, thrower) {
 }
 function fireBlind(p, c) {
   const w = WEAPONS[p.weapon];
-  if (G.time - p.lastShotT > 0.38) p.spray = 0; else p.spray++;
+  if (G.time - p.lastShotT >= recoilReset(w)) p.spray = 0; else p.spray++;
   p.lastShotT = G.time; p.nextShot = G.time + 1 / w.rate; p.mag--;
   if (p.mag <= 0) startReload(p);
   noise(p, 45, 'shot', p.spray === 0);
@@ -1672,6 +1678,11 @@ function fireBlind(p, c) {
 }
 function damage(t, dmg, src, head, wname) {
   if (!t.alive) return;
+  if (src && wname === WEAPONS[src.weapon].name && dmg < t.hp + t.armor) {
+    t.tagUntil = G.time + (dmg >= 40 ? 0.26 : 0.18);
+    if (!t.armor) t.punchUntil = G.time + 0.24;
+    G.rinfo.tags = (G.rinfo.tags || 0) + 1;
+  }
   let rem = dmg;
   const real = Math.min(dmg, t.hp + t.armor);
   if (t.armor > 0) { const ab = Math.min(t.armor, rem); t.armor -= ab; rem -= ab; }
@@ -1685,7 +1696,10 @@ function damage(t, dmg, src, head, wname) {
   if (t.hp <= 0) kill(t, src, head, wname);
 }
 function kill(t, src, head, wname) {
-  if (t.defusing) G.rinfo.defStop = (G.rinfo.defStop || 0) + 1;
+  if (t.defusing) {
+    G.rinfo.defStop = (G.rinfo.defStop || 0) + 1;
+    stopDefuse(t);
+  }
   t.alive = false; t.hp = 0; t.planting = false; t.defusing = false;
   t.stats.d++;
   if (src && src.team !== t.team) {
@@ -2007,6 +2021,10 @@ function stepMove(p, pos, speed) {
   if (!walkP(pos.x, pos.y)) { const [wx, wy] = nearestWalk(pos.x, pos.y); pos = P(wx + 0.5, wy + 0.5); }
   ensurePath(p, pos);
   if (!p.path || !p.path.length) return false;
+  // 两人挤在同一拐角时，不必同时踩到格心。只在下一段可直达时略过中间点。
+  if (p.path.length > 1 && D(p, p.path[0]) < 0.42 &&
+      matesOf(p).some(q => D(p, q) < 0.65) &&
+      clearLine(p.x, p.y, p.path[1].x, p.path[1].y)) p.path.shift();
   if (!inEnemyMolly(p) && !mollyUrgent(p)) {
     const n = p.path[0], dn = Math.max(0.01, D(p, n));
     const ahead = P(p.x + (n.x - p.x) * Math.min(1, 0.7 / dn), p.y + (n.y - p.y) * Math.min(1, 0.7 / dn));
@@ -2066,6 +2084,7 @@ function moveSpeed(p, mode) {
   let s = mode === 'walk' ? RULES.walkSpeed : RULES.runSpeed;
   if (G.time < p.dashUntil) s *= UTIL.dash.mult;
   if (G.time < p.slowUntil) s *= 0.45;
+  else if (G.time < p.tagUntil) s *= 1 - 1.6 * (p.tagUntil - G.time);
   if (p.weapon === 'longbow') s *= 0.92;
   if (G.time < p.throwUntil) s *= 0.5;
   return s;
@@ -2331,12 +2350,13 @@ function playerUpdate(p) {
       }
     }
     const sp = p.spot[tgt.id];
-    if (!reloading && now >= sp.ready && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
+    if (!p.planting && !p.defusing && !reloading && now >= sp.ready && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
       Math.abs(adiff(p.aim, wantAim)) < 0.16 && !(moveTo && w.type === 'sniper')) {
       const d = D(p, tgt);
-      const burstPause = (w.type === 'rifle' && d > 16 && p.spray >= 3 && now - p.lastShotT < 0.32) ||
-        (w.type === 'smg' && d > 12 && p.spray >= 5 && now - p.lastShotT < 0.3);
-      if (!burstPause) fire(p, tgt);
+      // spray 从 0 开始。远距离双发，中距离四发，冲锋枪六发，近距离持续扫射。
+      const burst = w.type === 'rifle' && d > 16 ? (d > w.eff ? 2 : 4) :
+        w.type === 'smg' && d > 12 ? 6 : w.mag;
+      if (p.spray + 1 < burst || now - p.lastShotT >= recoilReset(w)) fire(p, tgt);
     }
   } else {
     // ---- 非交火 ----
@@ -2452,7 +2472,8 @@ function playerUpdate(p) {
               p.planting = true; p.plantProg = 0; p.intent = '下包中';
               noise(p, 25, 'heard');
             } else if (t.kind === 'defuse' && D(p, G.spike) < 0.9 && G.spike.state === 'planted') {
-              if (!G.spike.defuser || !byId(G.spike.defuser).alive) startDefuse(p);
+              if (now < G.spike.baitUntil) p.intent = '假拆后架枪';
+              else if (G.spike.defuser == null) startDefuse(p);
             } else if (d > 0.35 && !holdStill) {
               moveTo = t.pos;
               mode = moveMode(p, t);
@@ -2546,9 +2567,19 @@ function defuseCommit(p) {
   return G.spike.defProg >= 5.8 || left < need + 1.5;
 }
 function startDefuse(p) {
-  p.defusing = true; G.spike.defuser = p.id;
+  const bomb = G.spike;
   noise(p, 32, 'heard');
   for (const e of alive(G.atk)) if (D(e, p) < 32) e.defuseHeard = G.time;
+  // 时间充裕且缺少近身掩护时，点一下骗拉。每个包只试一次，不保留进度。
+  if (!bomb.baitUntil && !bomb.defProg && spikeLeft() > RULES.defuseTime + 5 &&
+      alive(G.atk).length && !matesOf(p).some(q => D(q, p) < 5) &&
+      chance(0.65 * p.st.sense / 100)) {
+    bomb.baitUntil = G.time + 1.15;
+    G.rinfo.fakeDefuse = 1;
+    log(`${p.name} 假拆，架住守包方`, 'spike', p.team);
+    return;
+  }
+  p.defusing = true; bomb.defuser = p.id;
   log(`${p.name} 开始拆包`, 'spike', p.team);
 }
 function stopDefuse(p) {
@@ -3153,8 +3184,11 @@ function postPlantTick(br, team) {
   const defuser = G.spike.defuser != null ? byId(G.spike.defuser) : null;
   for (const p of ps) {
     if (p.blastEsc) continue; // 包快炸了，正在撤出爆炸范围（见 07_blast.js）
-    // 关键对枪：有人在拆包，而且拆完时间还够 → 必须去打断
-    if (defuser && (G.spike.defProg >= RULES.defuseHalf || RULES.defuseTime - G.spike.defProg < left - 0.5)) {
+    // 听到起拆后短暂响应，即使对手松手也不会立刻得知；远处需等队友报点。
+    const heard = G.time - p.defuseHeard < 1.5;
+    const alerted = heard || (defuser && (p.spot[defuser.id]?.vis ||
+      ps.some(q => G.time - q.defuseHeard >= commBase(team) && G.time - q.defuseHeard < RULES.defuseTime)));
+    if (alerted && (G.spike.defProg >= RULES.defuseHalf || RULES.defuseTime - G.spike.defProg < left - 0.5)) {
       if (p.util.molly && !p.utilReq.length && !br.ppMolly) { reqUtil(p, 'molly', G.spike, G.time); br.ppMolly = true; log(`${p.name} 听到拆包，燃烧封拆`, 'call', team); }
       else if (!canSeeAnyEnemy(p) && (!p.task || p.task.label !== '打断拆包') && (G.spike.defProg >= RULES.defuseHalf || !losGrid(p.x, p.y, G.spike.x, G.spike.y))) {
         setTask(p, goTask(G.spike, G.spike, '打断拆包', 'run'));
@@ -3955,7 +3989,7 @@ function blastExitPoint(p) {
 // 还要多少秒才能拆完（拆过一半有进度保留）
 const defuseLeftFor = p => RULES.defuseTime - (p.defusing ? G.spike.defProg : (G.spike.defProg >= RULES.defuseHalf ? RULES.defuseHalf : 0));
 function startBlastEscape(p, why) {
-  if (p.defusing) { p.defusing = false; if (G.spike.defuser === p.id) G.spike.defuser = null; }
+  if (p.defusing) stopDefuse(p);
   p.trade = null; p.chase = null; p.pick = null;
   p.blastEsc = true; G.v11.blastEsc[p.team === G.atk ? 0 : 1]++;
   const q = blastExitPoint(p);
@@ -4290,6 +4324,28 @@ function buy(team) {
   G.brains[team] = { econ };
   const pay = (p, c) => { p.money -= c; };
   for (const p of ps) p.w0 = p.weapon;
+  // 优先预留自己的主武器和护甲，再给买不起步枪的队友发枪。保留枪械不折现。
+  if (econ === 'full' || econ === 'bonus' || econ === 'force') {
+    const rifle = WEAPONS.falcon.price;
+    const surplus = p => {
+      const own = RIFLES.includes(p.weapon) ? 0 :
+        p.role === 'awp' && econ === 'full' && p.money >= WEAPONS.longbow.price + ARMOR.light.price
+          ? WEAPONS.longbow.price : rifle;
+      const armor = econ === 'force' ? ARMOR.light : ARMOR.heavy;
+      return p.money - own - (p.armor < armor.v ? armor.price : 0);
+    };
+    const need = ps.filter(p => !RIFLES.includes(p.weapon) &&
+      p.money < rifle + (econ === 'bonus' ? 0 : ARMOR.light.price));
+    for (const p of need.sort((a, b) => a.money - b.money)) {
+      const giver = ps.filter(q => q !== p && surplus(q) >= rifle)
+        .sort((a, b) => surplus(b) - surplus(a))[0];
+      if (!giver) break;
+      pay(giver, rifle);
+      p.weapon = 'falcon';
+      G.rinfo.gifts = (G.rinfo.gifts || 0) + 1;
+      log(`${giver.name} 给 ${p.name} 买了一把猎隼`, 'eco', team);
+    }
+  }
   for (const p of ps) {
     const m = () => p.money;
     if (econ === 'pistol') {
@@ -4305,7 +4361,7 @@ function buy(team) {
         else if (m() >= 1600 + 400) { p.weapon = 'viper'; pay(p, 1600); }
         else if (m() >= 800 && p.weapon === 'pistol') { p.weapon = 'magnum'; pay(p, 800); }
       }
-      if (p.armor < 50 && m() >= 1000) { pay(p, 1000 - (p.armor >= 25 ? 0 : 0)); p.armor = 50; }
+      if (p.armor < 50 && m() >= 1000) { pay(p, ARMOR.heavy.price); p.armor = 50; }
       else if (p.armor < 25 && m() >= 400) { p.armor = 25; pay(p, 400); }
       continue;
     }
@@ -4327,14 +4383,6 @@ function buy(team) {
     }
     // eco：存钱，钱多的人买把手枪
     if (p.weapon === 'pistol' && m() > 2600) { p.weapon = 'sentry'; pay(p, 500); }
-  }
-  // 有钱的队友帮买枪
-  if (econ === 'full') {
-    for (const p of ps) {
-      if (RIFLES.includes(p.weapon)) continue;
-      const rich = ps.filter(q => q.money >= 2900).sort((a, b) => b.money - a.money)[0];
-      if (rich) { rich.money -= 2900; if (p.weapon === 'viper') p.money += 1600; p.weapon = 'falcon'; log(`${rich.name} 给 ${p.name} 买了一把猎隼`, 'eco', team); }
-    }
   }
   for (const p of ps) { p.mag = WEAPONS[p.weapon].mag; p.ammo = WEAPONS[p.weapon].reserve; p.dry = false; if (p.weapon !== p.w0) p.pickedW = false; }
 }

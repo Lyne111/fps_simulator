@@ -24,7 +24,7 @@ function resetPlayer(p, pos, facing) {
     task: null, path: null, pathGoal: null, pathT: -9, spot: {}, tgtId: -1, lastEnemy: null, trade: null, chase: null,
     utilReq: [], planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, dashUntil: 0,
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
-    speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
+    speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9, tagUntil: 0, punchUntil: 0, defuseHeard: -99,
     stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
     split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false,
   });
@@ -165,6 +165,8 @@ function hitChance(p, t, d, w) {
   let pc = w.acc * (0.3 + 0.7 * a);
   pc *= 1 / (1 + Math.pow(d / (w.eff * (0.75 + 0.5 * a)), 2));
   if (p.spray > 0) pc /= 1 + p.spray * w.recoil * (1.25 - a);
+  // 无甲中弹的短暂抖动随时间衰减，心态影响恢复期间的精度。
+  if (G.time < p.punchUntil) pc *= 1 - (p.punchUntil - G.time) / 0.24 * (0.4 - 0.2 * p.st.comp / 100);
   if (p.speed > 2.4) pc *= w.runPen; else if (p.speed > 0.6) pc *= 0.55 + 0.45 * w.runPen;
   if (t.speed > 2.4) pc *= 0.9;
   if (t.jiggle && G.time < t.jiggle.until) pc *= 0.45; // 小拉：一闪而过很难打中
@@ -187,9 +189,13 @@ function finishReload(p) {
   const w = WEAPONS[p.weapon], take = Math.min(w.mag - p.mag, p.ammo);
   p.mag += take; p.ammo -= take; p.reloadUntil = 0;
 }
+// 连发间隔和后坐力恢复使用同一个阈值，避免停枪后仍累积散布。
+function recoilReset(w) {
+  return w.type === 'smg' ? 0.30 : w.type === 'rifle' ? 0.32 : 0.38;
+}
 function fire(p, t) {
   const w = WEAPONS[p.weapon];
-  if (G.time - p.lastShotT > (w.type === 'sniper' ? 2 : 0.38)) p.spray = 0; else p.spray++;
+  if (G.time - p.lastShotT >= recoilReset(w)) p.spray = 0; else p.spray++;
   p.lastShotT = G.time;
   p.nextShot = G.time + 1 / w.rate;
   p.mag--;
@@ -215,7 +221,7 @@ function fire(p, t) {
     tx += Math.cos(a) * off; ty += Math.sin(a) * off;
   }
   G.fx.push({ k: 'tracer', x1: p.x, y1: p.y, x2: tx, y2: ty, t: G.time, hit, head, team: p.team, sn: w.type === 'sniper' });
-  if (t.alive) { // 被打的人会转向
+  if (hit && t.alive) { // 未命中只能通过声音感知
     t.lastHitBy = p.id; t.lastHitT = G.time;
   }
 }
@@ -236,7 +242,7 @@ function flashCover(p, from, thrower) {
 }
 function fireBlind(p, c) {
   const w = WEAPONS[p.weapon];
-  if (G.time - p.lastShotT > 0.38) p.spray = 0; else p.spray++;
+  if (G.time - p.lastShotT >= recoilReset(w)) p.spray = 0; else p.spray++;
   p.lastShotT = G.time; p.nextShot = G.time + 1 / w.rate; p.mag--;
   if (p.mag <= 0) startReload(p);
   noise(p, 45, 'shot', p.spray === 0);
@@ -252,6 +258,11 @@ function fireBlind(p, c) {
 }
 function damage(t, dmg, src, head, wname) {
   if (!t.alive) return;
+  if (src && wname === WEAPONS[src.weapon].name && dmg < t.hp + t.armor) {
+    t.tagUntil = G.time + (dmg >= 40 ? 0.26 : 0.18);
+    if (!t.armor) t.punchUntil = G.time + 0.24;
+    G.rinfo.tags = (G.rinfo.tags || 0) + 1;
+  }
   let rem = dmg;
   const real = Math.min(dmg, t.hp + t.armor);
   if (t.armor > 0) { const ab = Math.min(t.armor, rem); t.armor -= ab; rem -= ab; }
@@ -265,7 +276,10 @@ function damage(t, dmg, src, head, wname) {
   if (t.hp <= 0) kill(t, src, head, wname);
 }
 function kill(t, src, head, wname) {
-  if (t.defusing) G.rinfo.defStop = (G.rinfo.defStop || 0) + 1;
+  if (t.defusing) {
+    G.rinfo.defStop = (G.rinfo.defStop || 0) + 1;
+    stopDefuse(t);
+  }
   t.alive = false; t.hp = 0; t.planting = false; t.defusing = false;
   t.stats.d++;
   if (src && src.team !== t.team) {

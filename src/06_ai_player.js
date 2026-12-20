@@ -50,6 +50,10 @@ function stepMove(p, pos, speed) {
   if (!walkP(pos.x, pos.y)) { const [wx, wy] = nearestWalk(pos.x, pos.y); pos = P(wx + 0.5, wy + 0.5); }
   ensurePath(p, pos);
   if (!p.path || !p.path.length) return false;
+  // 两人挤在同一拐角时，不必同时踩到格心。只在下一段可直达时略过中间点。
+  if (p.path.length > 1 && D(p, p.path[0]) < 0.42 &&
+      matesOf(p).some(q => D(p, q) < 0.65) &&
+      clearLine(p.x, p.y, p.path[1].x, p.path[1].y)) p.path.shift();
   if (!inEnemyMolly(p) && !mollyUrgent(p)) {
     const n = p.path[0], dn = Math.max(0.01, D(p, n));
     const ahead = P(p.x + (n.x - p.x) * Math.min(1, 0.7 / dn), p.y + (n.y - p.y) * Math.min(1, 0.7 / dn));
@@ -109,6 +113,7 @@ function moveSpeed(p, mode) {
   let s = mode === 'walk' ? RULES.walkSpeed : RULES.runSpeed;
   if (G.time < p.dashUntil) s *= UTIL.dash.mult;
   if (G.time < p.slowUntil) s *= 0.45;
+  else if (G.time < p.tagUntil) s *= 1 - 1.6 * (p.tagUntil - G.time);
   if (p.weapon === 'longbow') s *= 0.92;
   if (G.time < p.throwUntil) s *= 0.5;
   return s;
@@ -374,12 +379,13 @@ function playerUpdate(p) {
       }
     }
     const sp = p.spot[tgt.id];
-    if (!reloading && now >= sp.ready && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
+    if (!p.planting && !p.defusing && !reloading && now >= sp.ready && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
       Math.abs(adiff(p.aim, wantAim)) < 0.16 && !(moveTo && w.type === 'sniper')) {
       const d = D(p, tgt);
-      const burstPause = (w.type === 'rifle' && d > 16 && p.spray >= 3 && now - p.lastShotT < 0.32) ||
-        (w.type === 'smg' && d > 12 && p.spray >= 5 && now - p.lastShotT < 0.3);
-      if (!burstPause) fire(p, tgt);
+      // spray 从 0 开始。远距离双发，中距离四发，冲锋枪六发，近距离持续扫射。
+      const burst = w.type === 'rifle' && d > 16 ? (d > w.eff ? 2 : 4) :
+        w.type === 'smg' && d > 12 ? 6 : w.mag;
+      if (p.spray + 1 < burst || now - p.lastShotT >= recoilReset(w)) fire(p, tgt);
     }
   } else {
     // ---- 非交火 ----
@@ -495,7 +501,8 @@ function playerUpdate(p) {
               p.planting = true; p.plantProg = 0; p.intent = '下包中';
               noise(p, 25, 'heard');
             } else if (t.kind === 'defuse' && D(p, G.spike) < 0.9 && G.spike.state === 'planted') {
-              if (!G.spike.defuser || !byId(G.spike.defuser).alive) startDefuse(p);
+              if (now < G.spike.baitUntil) p.intent = '假拆后架枪';
+              else if (G.spike.defuser == null) startDefuse(p);
             } else if (d > 0.35 && !holdStill) {
               moveTo = t.pos;
               mode = moveMode(p, t);
@@ -589,9 +596,19 @@ function defuseCommit(p) {
   return G.spike.defProg >= 5.8 || left < need + 1.5;
 }
 function startDefuse(p) {
-  p.defusing = true; G.spike.defuser = p.id;
+  const bomb = G.spike;
   noise(p, 32, 'heard');
   for (const e of alive(G.atk)) if (D(e, p) < 32) e.defuseHeard = G.time;
+  // 时间充裕且缺少近身掩护时，点一下骗拉。每个包只试一次，不保留进度。
+  if (!bomb.baitUntil && !bomb.defProg && spikeLeft() > RULES.defuseTime + 5 &&
+      alive(G.atk).length && !matesOf(p).some(q => D(q, p) < 5) &&
+      chance(0.65 * p.st.sense / 100)) {
+    bomb.baitUntil = G.time + 1.15;
+    G.rinfo.fakeDefuse = 1;
+    log(`${p.name} 假拆，架住守包方`, 'spike', p.team);
+    return;
+  }
+  p.defusing = true; bomb.defuser = p.id;
   log(`${p.name} 开始拆包`, 'spike', p.team);
 }
 function stopDefuse(p) {

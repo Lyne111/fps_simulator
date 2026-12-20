@@ -577,8 +577,11 @@ function postPlantTick(br, team) {
   const defuser = G.spike.defuser != null ? byId(G.spike.defuser) : null;
   for (const p of ps) {
     if (p.blastEsc) continue; // 包快炸了，正在撤出爆炸范围（见 07_blast.js）
-    // 关键对枪：有人在拆包，而且拆完时间还够 → 必须去打断
-    if (defuser && (G.spike.defProg >= RULES.defuseHalf || RULES.defuseTime - G.spike.defProg < left - 0.5)) {
+    // 听到起拆后短暂响应，即使对手松手也不会立刻得知；远处需等队友报点。
+    const heard = G.time - p.defuseHeard < 1.5;
+    const alerted = heard || (defuser && (p.spot[defuser.id]?.vis ||
+      ps.some(q => G.time - q.defuseHeard >= commBase(team) && G.time - q.defuseHeard < RULES.defuseTime)));
+    if (alerted && (G.spike.defProg >= RULES.defuseHalf || RULES.defuseTime - G.spike.defProg < left - 0.5)) {
       if (p.util.molly && !p.utilReq.length && !br.ppMolly) { reqUtil(p, 'molly', G.spike, G.time); br.ppMolly = true; log(`${p.name} 听到拆包，燃烧封拆`, 'call', team); }
       else if (!canSeeAnyEnemy(p) && (!p.task || p.task.label !== '打断拆包') && (G.spike.defProg >= RULES.defuseHalf || !losGrid(p.x, p.y, G.spike.x, G.spike.y))) {
         setTask(p, goTask(G.spike, G.spike, '打断拆包', 'run'));

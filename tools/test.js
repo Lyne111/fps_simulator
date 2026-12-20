@@ -11,6 +11,8 @@ out.sv = (() => { let n = 0; const A = [], B = []; for (let y = 0; y < MH; y++) 
 const t0 = Date.now();
 for (let s = S0; s < S0 + N; s++) {
   simMatch(s);
+  if (!G.over || G.players.some(p => ![p.x, p.y, p.money, p.hp, p.stats.dmg].every(Number.isFinite) || p.money < 0))
+    throw Error('异常比赛 seed=' + s);
   out.matches.push({ seed: s, score: G.score.slice(), rounds: G.round, winner: G.winner });
   out.rounds.push(...G.rs);
   G.teamInfo.forEach((ti, i) => { for (const k in ti) out.teamInfo[i][k] = (out.teamInfo[i][k] || 0) + ti[k]; });
@@ -40,7 +42,7 @@ const res = vm.runInContext(code + '\n' + harness, ctx);
 const R = res.rounds;
 const pct = (n, d) => (100 * n / Math.max(1, d)).toFixed(1) + '%';
 console.log('比赛', res.matches.map(m => `#${m.seed} ${m.score.join(':')}`).join('  '));
-console.log(`耗时 ${res.ms}ms，每场 ${(res.ms / N).toFixed(0)}ms`);
+if (process.env.FPS_TIMING) console.log(`耗时 ${res.ms}ms，每场 ${(res.ms / N).toFixed(0)}ms`);
 console.log(`回合 ${R.length}  进攻胜率 ${pct(R.filter(r => r.atkWin).length, R.length)}  下包率 ${pct(R.filter(r => r.planted).length, R.length)}`);
 const by = {};
 for (const r of R) by[r.reason] = (by[r.reason] || 0) + 1;
@@ -120,4 +122,6 @@ console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回�
   { const v = res.v11; console.log(`v11.4 爆炸 撤离 攻${v.blastEsc[0]} 守${v.blastEsc[1]}  撤成 攻${v.blastOK[0]} 守${v.blastOK[1]}  被炸死 攻${v.blastD[0]} 守${v.blastD[1]}`); }
 { const v = res.v10, M = res.matches.length, ex = v.expo, en = ex.reduce((a, b) => a + b, 0);
   console.log(`v10 首次看到敌人准星在位 移动方 ${pct(v.movOn, v.movN)}（${v.movN}） 站定方 ${pct(v.holdOn, v.holdN)}（${v.holdN}）  阵亡时枪线 0:${pct(ex[0], en)} 1:${pct(ex[1], en)} 2:${pct(ex[2], en)} 3+:${pct(ex[3], en)}  一打多 击杀 ${v.multiK} 阵亡 ${v.multiD}`);
-  console.log(`v10 预瞄 平滑 ${v.smooth} 分段 ${v.seg}（停顿 ${v.segStop}） 大拉补枪 ${v.swing}  拆枪线 ${v.split}（拆开 ${v.splitOK}）  每场耗时 ${(res.ms / M / 1000).toFixed(1)}s`); }
+  console.log(`v10 预瞄 平滑 ${v.smooth} 分段 ${v.seg}（停顿 ${v.segStop}） 大拉补枪 ${v.swing}  拆枪线 ${v.split}（拆开 ${v.splitOK}）`); }
+
+for (const k of ['gifts', 'tags', 'fakeDefuse']) console.log(k, I.reduce((s, i) => s + (i[k] || 0), 0));
