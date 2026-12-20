@@ -2602,6 +2602,12 @@ function initAttack(br, team) {
   const sa = 1 + (mem.siteLoss.B - mem.siteLoss.A) * 0.25 + (mem.defStack.B - mem.defStack.A) * 0.2;
   br.site = rng() < clamp(sa / 2, 0.2, 0.8) ? 'A' : 'B';
   br.phase = 'setup'; br.saveChecked = false; br.phaseT = 0; br.groups = null; br.exec = null; br.decided = false;
+  // 进攻节奏（v11.2）：每个战术有一个计划的开打时间，越保守的队伍越晚；读秒时由 attackClock 兜底
+  { const slow = 1.15 - aggr * 0.3;
+    br.execAt = br.plan === 'rush' ? 0 : br.plan === 'exec' ? rr(26, 48) * slow : br.plan === 'split' ? rr(30, 52) * slow : 0;
+    br.fakeAt = rr(28, 46) * slow;
+    br.decideBy = rr(38, 62) * slow;
+    br.lateCall = false; br.waitLog = false; }
   // 携包者：哨卫/控场优先
   const carrier = roleP(ps, 'sent') || roleP(ps, 'ctrl') || ps[ps.length - 1];
   G.spike = { state: 'carried', carrier: carrier.id, x: carrier.x, y: carrier.y, site: null, plantT: 0, defProg: 0, defuser: null };
@@ -2820,10 +2826,10 @@ function attackTick(br, team) {
       why = `已定位 ${loc} 人，A 方向约 ${hA.toFixed(1)} / B 方向约 ${hB.toFixed(1)} → 打人少的 ${site}`;
     }
     // ④ 时间到：最晚 35 秒决定，按估计加权选点
-    if (!site && (G.t > 35 || tl < 55)) {
+    if (!site && (G.t > br.decideBy || tl < attackNeed(br, team, ps) + 12)) {
       const sa = 1 + dirA + (sk.B - sk.A) * 0.2;
       site = rng() < clamp(sa / 2, 0.12, 0.88) ? 'A' : 'B';
-      why = `时间到（已定位 ${loc} 人，A 约 ${hA.toFixed(1)} / B 约 ${hB.toFixed(1)}）→ 打 ${site}`;
+      why = `${tl < attackNeed(br, team, ps) + 12 ? '读秒' : '时间到'}（剩 ${Math.ceil(tl)} 秒，已定位 ${loc} 人，A 约 ${hA.toFixed(1)} / B 约 ${hB.toFixed(1)}）→ 打 ${site}`;
     }
     if (site) {
       br.site = site; br.why = why;
@@ -2839,7 +2845,7 @@ function attackTick(br, team) {
     const F = SITES[other(br.site)];
     const fakers = (br.fakers || []).map(byId).filter(p => p.alive);
     const arrived = fakers.filter(p => D(p, F.entries.main.staging) < 4);
-    if (br.fakeT === null && (arrived.length >= Math.max(1, fakers.length) || G.t > 28)) {
+    if (br.fakeT === null && ((arrived.length >= Math.max(1, fakers.length) && G.t > br.fakeAt) || G.t > br.fakeAt + 8 || tl < attackNeed(br, team, ps) + 10)) {
       br.fakeT = G.t;
       const c = fakers.find(p => p.util.smoke) || roleP(ps, 'ctrl');
       if (c) { reqUtil(c, 'smoke', F.smokes.back, G.time); reqUtil(c, 'smoke', F.smokes.link, G.time + 0.4); }
@@ -2884,7 +2890,12 @@ function attackTick(br, team) {
       }
     }
     const timeout = br.plan === 'default' ? G.t - br.gatherT0 > 12 : (br.firstArrive != null && G.t - br.firstArrive > waitMax);
-    if (groupsReady || timeout || tl < 32) startExecute(br, team);
+    const need = attackNeed(br, team, ps);
+    if (tl < need) {
+      if (!br.lateCall) { br.lateCall = true; G.rinfo.lateExec = 1; log(`读秒：只剩 ${Math.ceil(tl)} 秒（进点下包至少要 ${Math.ceil(need)} 秒），不等了，进 ${br.site} 点`, 'call', team); }
+      startExecute(br, team);
+    } else if ((groupsReady || timeout) && G.t >= br.execAt) startExecute(br, team);
+    else if ((groupsReady || timeout) && !br.waitLog) { br.waitLog = true; log(`进攻方在 ${br.site} 点外架好，等到约 ${Math.ceil(RULES.roundTime - br.execAt)} 秒再打`, 'call', team); }
     return;
   }
 
@@ -2984,6 +2995,14 @@ function attackTick(br, team) {
   }
 }
 
+// 读秒：从现在到下完包至少要多久（携包者走到包点 + 下包 + 打进去的余量）
+function attackNeed(br, team, ps) {
+  const S = SITES[br.site || 'A'];
+  const c = G.spike.state === 'carried' ? byId(G.spike.carrier) : G.spike.state === 'dropped' ? G.spike : null;
+  const from = c || ps[0];
+  const tr = from ? travelDist(from, S.center) / RULES.runSpeed : 6;
+  return tr + RULES.plantTime + 9;
+}
 function startExecute(br, team) {
   const ps = alive(team);
   const S = SITES[br.site];
