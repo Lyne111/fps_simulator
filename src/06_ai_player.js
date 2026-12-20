@@ -415,10 +415,12 @@ function playerUpdate(p) {
       } else {
         // 听到烟里有跑步声：架着的人可能直接打提前枪
         if (p.speed < 0.5 && p.mag > 3 && !p.reloadUntil && p.ammo >= w.mag) {
-          const c = contactsFor(p, 0.7).find(c => c.src === 'heard' && c.run && c.t !== p.bfT && D(p, c) < 14 && losGrid(p.x, p.y, c.x, c.y) && smokeBlocks(p.x, p.y, c.x, c.y));
+          // v12.3 只打快要从烟里出来、离我近的脚步：远处烟里的声音打了也打不中，只会暴露位置
+          const c = contactsFor(p, 0.7).find(c => c.src === 'heard' && c.run && c.t !== p.bfT && D(p, c) < 10 && losGrid(p.x, p.y, c.x, c.y) && smokeBlocks(p.x, p.y, c.x, c.y)
+            && G.smokes.some(s => s.on && D(s, c) < s.r + 0.5 && D(s, c) > s.r * 0.35 && D(c, p) < D(s, p)));
           if (c) {
             p.bfT = c.t;
-            if (rng() < 0.15 + p.st.aggr / 100 * 0.45) { p.bf = { c: P(c.x, c.y), id: c.id, until: now + rr(0.5, 0.9) }; p.stats.bf = (p.stats.bf || 0) + 1; log(`${p.name} 听到烟里有脚步，直接对着烟开枪`, 'call', p.team); }
+            if (rng() < 0.1 + p.st.aggr / 100 * 0.3) { G.v12.bfN = (G.v12.bfN || 0) + 1; p.bf = { c: P(c.x, c.y), id: c.id, until: now + rr(0.5, 0.9) }; p.stats.bf = (p.stats.bf || 0) + 1; log(`${p.name} 听到烟里有脚步，直接对着烟开枪`, 'call', p.team); }
           }
         }
         // 空闲时换弹

@@ -894,7 +894,9 @@ function defenseTick(br, team) {
       // 有队友能补枪才顶：另一名防守离前顶点不远；顶的位置往自己架点收一点，只看一眼就撤
       const fp = P(lerp(p.task.pos.x, F.pos.x, 0.8), lerp(p.task.pos.y, F.pos.y, 0.8));
       const pos = walkP(fp.x, fp.y) && losGrid(fp.x, fp.y, F.aim.x, F.aim.y) ? fp : F.pos;
-      if (!ps.some(q => q !== p && D(q, pos) < 13) || !(p.util.flash || p.util.recon)) { fw.state = 'done'; G.rinfo.fwdSkip = (G.rinfo.fwdSkip || 0) + 1; } // 没道具不干顶
+      // v12.3 有队友能补才顶：看的是角度（队友看得到前顶位置，或两步内能拉出看到它的角度），不是距离
+      const cover = ps.some(q => q !== p && D(q, pos) < 18 && tradeAngle(q, pos) <= 2.5);
+      if (!cover || !(p.util.flash || p.util.recon)) { fw.state = 'done'; G.rinfo.fwdSkip = (G.rinfo.fwdSkip || 0) + 1; } // 没人能补 / 没道具不干顶
       else {
       setTask(p, goTask(pos, F.aim, `前顶 ${nm} 拿信息`, 'run', { fwdUntil: G.t + rr(3, 5), back: { x: p.task.pos.x, y: p.task.pos.y, aim: p.task.aim }, t0: G.time }));
       const eta = travelDist(p, F.pos) / RULES.runSpeed;

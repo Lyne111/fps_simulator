@@ -320,7 +320,7 @@ function kill(t, src, head, wname) {
     reportContact(t.team, src, 'shot', 0, t.id);
     let logged = false;
     for (const m of alive(t.team)) {
-      if (D(m, t) > 13 || m.planting || m.defusing || m.saving || m.blastEsc) continue;
+      if (D(m, t) > 18 || m.planting || m.defusing || m.saving || m.blastEsc) continue;
       const dec = tradeDecision(m, src, t);
       m.trade = { x: src.x, y: src.y, vx: t.x, vy: t.y, id: src.id, until: G.time + (dec.act === 'swing' ? 2.5 : 3.5), aimOnly: dec.act !== 'swing', act: dec.act };
       if (dec.act === 'fall') { const r = retreatPoint(m, src); m.trade.back = r; }
@@ -369,8 +369,9 @@ function tradeDecision(m, k, victim) {
   if (m.hp < 40) sc -= 0.3;
   sc += (m.st.aimD - 75) / 100;
   if (WEAPONS[m.weapon].type === 'pistol' && WEAPONS[k.weapon].type !== 'pistol') sc -= 0.15;
-  const td = travelDist(m, k);
-  if (td > 11) sc -= 0.35;
+  // v12.3 能不能补上看角度：几步之内能不能拉出看到击杀者的角度
+  const ta = tradeAngle(m, k);
+  if (ta === Infinity) sc -= 0.6; else if (ta > 2.5) sc -= 0.2;
   // 交叉火力：击杀者附近还有其他已知敌人
   const cross = contactsFor(m, 3).filter(c => c.id !== k.id && D(c, k) < 9).length;
   sc -= cross * 0.28;
@@ -385,7 +386,7 @@ function tradeDecision(m, k, victim) {
   if (sc >= 0.5) return { act: 'swing', why: `拉出补枪 → ${k.name}${reasons.length ? '（' + reasons.join('、') + '）' : committed ? '（对方准星还在别处）' : ''}` };
   if (cross >= 2 && D(m, k) < 8 && m.hp < 70) return { act: 'fall', why: `判断拉出去会被交叉火力，后撤` };
   if (cross >= 1 && !hold) return { act: 'hold', why: `看到击杀者 ${k.name} 身边还有人，拉出去容易被交叉，选择架住出口` };
-  return { act: 'hold', why: hold || (td > 11 ? `离得太远补不上，架住 ${k.name} 的出口` : `选择架住 ${k.name} 的出口`) };
+  return { act: 'hold', why: hold || (ta === Infinity ? `角度拉不出来补不上，架住 ${k.name} 的出口` : `选择架住 ${k.name} 的出口`) };
 }
 
 // ---------- 道具 ----------

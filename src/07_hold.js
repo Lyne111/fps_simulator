@@ -125,6 +125,26 @@ function noLeak(h, site, ent) {
   const S = SITES[site], o = ent === 'main' ? 'link' : 'main';
   return entrySamples(S, o).every(s => !losGrid(h.x, h.y, s.x, s.y));
 }
+// v12.3 各守一个入口的候选：不只从现成架点里挑。在点内和入口附近找能看住这个入口、看不到另一个入口、离口 4–10 格、
+// 不太深也不太偏（离包点中心 ≤ 11 格）的位置，贴掩体优先
+const NOLEAK = {};
+function noLeakSpots(site, ent) {
+  const key = MAP_ID + site + ent;
+  if (NOLEAK[key]) return NOLEAK[key];
+  const S = SITES[site], E = S.entries[ent], out = [];
+  const r = S.rect;
+  for (let y = Math.floor(r[1]) - 6; y <= r[3] + 6; y++) for (let x = Math.floor(r[0]) - 6; x <= r[2] + 6; x++) {
+    const q = P(x + 0.5, y + 0.5);
+    if (!walkP(q.x, q.y)) continue;
+    const dc = D(q, E.choke);
+    if (dc < 4 || dc > 10 || D(q, S.center) > 11 || !losGrid(q.x, q.y, E.choke.x, E.choke.y) || !noLeak(q, site, ent)) continue;
+    out.push({ x: q.x, y: q.y, aim: P(E.choke.x, E.choke.y), ent, sc: Math.min(coverScore(x, y), 3) * 0.6 - Math.abs(dc - 7) * 0.15 - D(q, S.center) * 0.05 });
+  }
+  out.sort((a, b) => b.sc - a.sc);
+  const pick = [];
+  for (const h of out) if (pick.every(u => D(u, h) > 2.5)) { pick.push(h); if (pick.length >= 5) break; }
+  return (NOLEAK[key] = pick);
+}
 function pairTick(br, team, ps) {
   if (!PAIR_ON || G.spike.state === 'planted' || G.time - (br.pairT || -9) < 1) return;
   br.pairT = G.time;
@@ -172,7 +192,8 @@ function pairTick(br, team, ps) {
         if (!free.includes(p)) return;
         const ent = ents[i];
         if (p.task && entOf(p.task, site) === ent && noLeak(p.task.pos, site, ent)) return;
-        const pool = [...HOLDS[site][ent], ...HOLDS[site].off[ent]].filter(h => noLeak(h, site, ent) && !isBurnedSpot(team, h) && used.every(u => D(u, h) > 2.5));
+        const pool = [...HOLDS[site][ent], ...HOLDS[site].off[ent]].filter(h => noLeak(h, site, ent) && D(h, S.center) <= 11 && D(h, S.entries[ent].choke) <= 10)
+          .concat(noLeakSpots(site, ent)).filter(h => !isBurnedSpot(team, h) && used.every(u => D(u, h) > 2.5));
         const h = pool.sort((a, b) => travelDist(p, a) - travelDist(p, b))[0] || HOLDS[site].both.deep[0];
         if (!h) return;
         used.push(h);
@@ -185,7 +206,8 @@ function pairTick(br, team, ps) {
       const lead = free.sort((a, b) => travelDist(a, E.choke) - travelDist(b, E.choke))[0];
       setTask(lead, goTask(E.choke, tgt || E.staging, `推 ${E.name}`, 'walk', { quiet: true, quietR: 99 }));
       const sup = two.find(p => p !== lead);
-      if (free.includes(sup)) { const { h } = chooseHold(sup, site, ent, used, null, false); setTask(sup, goTask(h, h.aim, `推 ${E.name} · 交叉掩护`, 'run', { ent, hold: true })); }
+      // 两人一起推：拉的人静步走前面，另一个跟上补枪（不再原地架着看他一个人推）
+      if (free.includes(sup)) setTask(sup, goTask(E.choke, tgt || E.staging, `推 ${E.name} · 跟着补枪`, 'run', { quiet: true, quietR: 8 }));
       log(`夹击，但 ${E.name} 只有 ${n} 人、另一边 ${Math.max(nm, nl)} 人：${names} 一起推 ${E.name}，先吃掉人少的一边`, 'call', team);
     } else {
       for (const p of free) setTask(p, goTask(nearestRetake(p, site), S.center, '两边都打不过，退后点保活', 'run'));
