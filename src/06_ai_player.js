@@ -449,7 +449,7 @@ function playerUpdate(p) {
         } else if (tr && tr.act === 'fall' && tr.back) {
           moveTo = tr.back; mode = 'run'; wantAim = ang(p, tr); p.intent = '后撤避开交叉火力';
           if (D(p, tr.back) < 0.5) tr.act = 'hold';
-        } else if (p.chase && now < p.chase.until && !p.saving) {
+        } else if (p.chase && now < p.chase.until && !p.saving && !(p.waitGrp > now)) {
           moveTo = p.chase; mode = 'walk'; wantAim = ang(p, p.chase); p.intent = '追击';
           if (D(p, p.chase) < 1) p.chase = null;
         } else {
@@ -459,7 +459,7 @@ function playerUpdate(p) {
             holdStill = losGrid(p.x, p.y, tr.x, tr.y);
             p.intent = `架住 ${byId(tr.id).name} 的出口`;
           } else p.trade = null;
-          if (p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && !p.blastEsc && p.st.aggr > 62 && p.hp > 60 && (p.team === G.atk || G.spike.state === 'planted') &&
+          if (p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && !p.blastEsc && !(p.waitGrp > now) && p.st.aggr > 62 && p.hp > 60 && (p.team === G.atk || G.spike.state === 'planted') &&
             alive(p.team).length >= alive(1 - p.team).length && rng() < 0.03 + p.st.aggr / 2500) {
             p.chase = { x: p.lastEnemy.x, y: p.lastEnemy.y, until: now + 2.5 };
           }

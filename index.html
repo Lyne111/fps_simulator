@@ -1510,7 +1510,7 @@ function resetPlayer(p, pos, facing) {
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
     stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
-    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false, burn: null, zxN: 0, zxT: -9, pairUntil: 0, hkT: -9, hkK: null,
+    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false, waitGrp: 0, burn: null, zxN: 0, zxT: -9, pairUntil: 0, hkT: -9, hkK: null,
   });
 }
 
@@ -2478,7 +2478,7 @@ function playerUpdate(p) {
         } else if (tr && tr.act === 'fall' && tr.back) {
           moveTo = tr.back; mode = 'run'; wantAim = ang(p, tr); p.intent = '后撤避开交叉火力';
           if (D(p, tr.back) < 0.5) tr.act = 'hold';
-        } else if (p.chase && now < p.chase.until && !p.saving) {
+        } else if (p.chase && now < p.chase.until && !p.saving && !(p.waitGrp > now)) {
           moveTo = p.chase; mode = 'walk'; wantAim = ang(p, p.chase); p.intent = '追击';
           if (D(p, p.chase) < 1) p.chase = null;
         } else {
@@ -2488,7 +2488,7 @@ function playerUpdate(p) {
             holdStill = losGrid(p.x, p.y, tr.x, tr.y);
             p.intent = `架住 ${byId(tr.id).name} 的出口`;
           } else p.trade = null;
-          if (p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && !p.blastEsc && p.st.aggr > 62 && p.hp > 60 && (p.team === G.atk || G.spike.state === 'planted') &&
+          if (p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && !p.blastEsc && !(p.waitGrp > now) && p.st.aggr > 62 && p.hp > 60 && (p.team === G.atk || G.spike.state === 'planted') &&
             alive(p.team).length >= alive(1 - p.team).length && rng() < 0.03 + p.st.aggr / 2500) {
             p.chase = { x: p.lastEnemy.x, y: p.lastEnemy.y, until: now + 2.5 };
           }
@@ -2947,12 +2947,11 @@ function attackTick(br, team) {
 
   if (br.phase === 'gather') {
     br.gatherT += 0.25;
-    const groupsReady = ['main', 'link'].every(g => {
-      const ids = br.groups[g].filter(id => byId(id).alive);
-      if (!ids.length) return true;
-      const st = S.entries[g].staging;
-      return ids.filter(id => D(byId(id), st) < 3.2).length >= Math.ceil(ids.length * 0.7);
-    });
+    const grpOf = id => br.groups.main.includes(id) ? 'main' : br.groups.link.includes(id) ? 'link' : null;
+    const gm = ps.filter(p => grpOf(p.id) && !(br.lurker === p.id && br.plan === 'default'));
+    const late = lateMates(gm, p => p.task && p.task.pos ? p.task.pos : S.entries[grpOf(p.id)].staging, br.plan === 'rush' ? 5 : 14);
+    const groupsReady = late.length === 0;
+    holdForMates(br, 'atk', gm, late, `进 ${br.site} 点`);
     const anyArrived = ps.some(p => D(p, S.entries.main.staging) < 3.5 || D(p, S.entries.link.staging) < 3.5);
     if (anyArrived && br.firstArrive == null) br.firstArrive = G.t;
     const waitMax = br.plan === 'rush' ? 3 : br.plan === 'default' ? 6 : 10;
@@ -2968,7 +2967,7 @@ function attackTick(br, team) {
         startExecute(br, team); return;
       }
     }
-    const timeout = br.plan === 'default' ? G.t - br.gatherT0 > 12 : (br.firstArrive != null && G.t - br.firstArrive > waitMax);
+    const timeout = br.plan === 'rush' ? (br.firstArrive != null && G.t - br.firstArrive > waitMax) : G.t - br.gatherT0 > 22;
     const need = attackNeed(br, team, ps);
     if (tl < need) {
       if (!br.lateCall) { br.lateCall = true; G.rinfo.lateExec = 1; log(`读秒：只剩 ${Math.ceil(tl)} 秒（进点下包至少要 ${Math.ceil(need)} 秒），不等了，进 ${br.site} 点`, 'call', team); }
@@ -3075,6 +3074,30 @@ function attackTick(br, team) {
 }
 
 // 读秒：从现在到下完包至少要多久（携包者走到包点 + 下包 + 打进去的余量）
+// v12.1 等队友：集合进攻、回防、集合夺点都要等人齐。还没到的人里，正在交火的、或者离得太远赶不过来的不等，其余都要等
+function lateMates(grp, goalOf, maxEta) {
+  const late = [];
+  for (const p of grp) {
+    const g = goalOf(p);
+    if (!g || D(p, g) < 3.2) continue;
+    if (G.time - p.lastShotT < 1.5 || canSeeAnyEnemy(p)) continue;
+    const eta = travelDist(p, g) / RULES.runSpeed;
+    if (eta <= maxEta) late.push({ p, eta });
+  }
+  return late;
+}
+// 已经到位的人：原地保活等人（不追人、不往前探），等待日志只喊一次
+function holdForMates(br, key, grp, late, what) {
+  for (const p of grp) if (!late.some(l => l.p === p)) p.waitGrp = G.time + 0.6;
+  if (!late.length) return;
+  const w = br.waitLog2 = br.waitLog2 || {};
+  if (w[key]) return; // 每次集合只喊一次
+  w[key] = true;
+  const ready = grp.filter(p => !late.some(l => l.p === p));
+  if (!ready.length) return;
+  G.v12.wait = (G.v12.wait || 0) + 1;
+  log(`${ready.map(p => p.name).join('、')} 已就位，保活等 ${late.map(l => `${l.p.name}（约 ${Math.ceil(l.eta)} 秒）`).join('、')} 再${what}`, 'call', grp[0].team);
+}
 function attackNeed(br, team, ps) {
   const S = SITES[br.site || 'A'];
   const c = G.spike.state === 'carried' ? byId(G.spike.carrier) : G.spike.state === 'dropped' ? G.spike : null;
@@ -3728,7 +3751,10 @@ function defenseTick(br, team) {
     const carrier = G.spike.state === 'carried' ? byId(G.spike.carrier) : null;
     const planting = carrier && carrier.planting;
     if (!grp.length) pu.done = true;
-    else if ((arrived.length >= Math.min(3, grp.length) && arrived.length >= grp.length - 1 && (grp.length >= 2 || alive(team).length === 1)) || G.time - pu.t0 > 14 || planting || timeLeft() < 20) {
+    const late = grp.length ? lateMates(grp, p => p.task && p.task.pos, 10) : [];
+    if (grp.length && !planting) holdForMates(br, 'push' + pu.site, grp, late, `一起夺回 ${pu.site} 点`);
+    if (!grp.length) {}
+    else if ((late.length === 0 && arrived.length >= 1 && (grp.length >= 2 || alive(team).length === 1)) || G.time - pu.t0 > 20 || planting || timeLeft() < 20) {
       pu.done = true;
       const fl = grp.find(p => p.util.flash);
       if (fl) reqUtil(fl, 'flash', P(lerp(fl.x, S.center.x, 0.5), lerp(fl.y, S.center.y, 0.5)), G.time);
@@ -3841,9 +3867,11 @@ function retakeTick(br, team, site) {
   if (R.phase === 'save') return;
   if (R.phase === 'gather') {
     const travel = Math.max(...ps.map(p => travelDist(p, G.spike) / RULES.runSpeed));
-    const arrived = ps.filter(p => !p.task || D(p, p.task.pos) < 2.5).length;
     const critical = spikeLeft - travel - RULES.defuseTime - 4 < 0;
-    if (arrived >= ps.length || critical || atkAlive === 0 || (arrived >= 3 && arrived >= ps.length - 1)) {
+    // 等最慢的人：只要时间还够（等他到了再拆也拆得完），就等
+    const late = lateMates(ps, p => p.task && p.task.pos, Math.max(0, spikeLeft - RULES.defuseTime - 4));
+    if (late.length && !critical && atkAlive) holdForMates(br, 'retake', ps, late, '回防进点');
+    if (late.length === 0 || critical || atkAlive === 0) {
       R.phase = 'go'; R.goT = G.time;
       const rc = ps.find(p => p.util.recon);
       if (rc && atkAlive) reqUtil(rc, 'recon', G.spike, G.time);
