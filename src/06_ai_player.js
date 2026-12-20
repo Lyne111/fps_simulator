@@ -10,6 +10,10 @@ function setTask(p, t) {
     const q = coverSpot(t.pos, watch, p.team);
     if (q !== t.pos) { t.pos = q; t.covered = true; }
   }
+  if (t && t.kind === 'go') {
+    if (t.hold === undefined && t.ent) t.hold = true; // 守某个入口的任务都算架枪
+    if (t.hold) { t.hk = t.hk || (OFF_TILES.has((t.pos.y | 0) * MW + (t.pos.x | 0)) ? 'off' : 'pre'); G.v12.hold[t.hk]++; }
+  }
   p.task = t; p.jig = null;
 }
 function goTask(pos, aim, label, mode = 'auto', extra = {}) { return { kind: 'go', pos: P(pos.x, pos.y), aim: aim ? P(aim.x, aim.y) : null, label, mode, ...extra }; }

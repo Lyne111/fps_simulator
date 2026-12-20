@@ -231,6 +231,7 @@ function genHolds(rects, target, minD, maxD, maxN, avoid = []) {
   return out;
 }
 let HOLDS = null, CTRL_SPOTS = null, PROBES = null, CLEAR_PTS = null;
+const OFF_TILES = new Set();
 // ---- 防守覆盖：入口标签、同时看两个入口的位置 ----
 function seesRects(c, rects) {
   for (const r of rects) for (let yy = r[1]; yy < r[3]; yy++) for (let xx = r[0]; xx < r[2]; xx++)
@@ -261,6 +262,60 @@ function genBothHolds(k, avoid) {
   }
   const top = list => { list.sort((a, b) => b.sc - a.sc); const out = []; for (const c of list) { if (out.every(o => D(o, c) > 2.2)) out.push(c); if (out.length >= 5) break; } return out; };
   return { deep: top(deep), wide: top(wide) };
+}
+// v12 非预瞄位：能看到入口，但从入口往里看时，和进攻方会预瞄的点（预瞄位/clearExtra）都差一个明显的角度；身边几乎没有掩体
+// ents：要看的入口（'main'/'link'，或两个都要看的单人位）。pre：进攻方会预瞄的点。返回 { x, y, aim, ent, kind:'off', sep, exp }
+function entrySamples(S, ent) {
+  const E = S.entries[ent], out = [E.choke];
+  for (const k of [3, 6]) { const q = P(E.choke.x + E.dir.x * k, E.choke.y + E.dir.y * k); if (walkP(q.x, q.y)) out.push(q); }
+  return out;
+}
+// 从入口外往点里走，第一个能被 c 看到的位置：对方会在那里出现，非预瞄位的准星就架在那
+function appearPt(c, S, ent) {
+  const E = S.entries[ent], a = P(E.choke.x + E.dir.x * 8, E.choke.y + E.dir.y * 8), path = [];
+  for (let t = 0; t <= 1; t += 0.05) path.push(P(lerp(a.x, E.choke.x, t), lerp(a.y, E.choke.y, t)));
+  for (let t = 0.1; t <= 1; t += 0.1) path.push(P(lerp(E.choke.x, S.center.x, t), lerp(E.choke.y, S.center.y, t)));
+  for (const q of path) if (walkP(q.x, q.y) && losGrid(c.x, c.y, q.x, q.y)) return q;
+  return E.choke;
+}
+function genOffHolds(k, ents, rects, avoid, pre) {
+  const S = SITES[k], cands = [];
+  const smp = ents.map(e => entrySamples(S, e));
+  for (const r of rects)
+    for (let y = r[1]; y < r[3]; y++) for (let x = r[0]; x < r[2]; x++) {
+      if (!walk(x, y)) continue;
+      const c = P(x + 0.5, y + 0.5);
+      if (coverScore(x, y) > 3) continue; // 贴着门边墙可以，但不能是箱子/矮墙后面那种能缩回去的掩体位
+      if ([...N8].some(([dx, dy]) => { const t = grid[(y + dy) * MW + x + dx]; return t === T_CRATE || t === T_LOW; })) continue;
+      let ok = true, sep = 9, exp = 0;
+      for (let i = 0; i < ents.length && ok; i++) {
+        const ch = S.entries[ents[i]].choke, d = D(c, ch);
+        if (d < 2.5 || d > 14 || !losGrid(c.x, c.y, ch.x, ch.y)) { ok = false; break; }
+        for (const s of smp[i]) {
+          if (!losGrid(c.x, c.y, s.x, s.y)) continue;
+          exp++;
+          const a = ang(s, c);
+          for (const q of pre) if (D(q, s) < 17 && losGrid(s.x, s.y, q.x, q.y)) sep = Math.min(sep, Math.abs(adiff(a, ang(s, q))));
+        }
+      }
+      if (!ok || sep < 0.42) continue;
+      // 从入口深处（路口外 8 格以上）就能看到的不算非预瞄位：对方老远就看见了，有时间反应
+      let deep = false;
+      for (const e of ents) { const E = S.entries[e]; for (let k2 = 8; k2 <= 20 && !deep; k2 += 2) for (const w of [-2, -1, 0, 1, 2]) { const q = P(E.choke.x + E.dir.x * k2 - E.dir.y * w, E.choke.y + E.dir.y * k2 + E.dir.x * w); if (walkP(q.x, q.y) && losGrid(c.x, c.y, q.x, q.y)) { deep = true; break; } } }
+      if (deep) continue;
+      // 对方纵深能看到的格子要少（少量可以接受：非预瞄位本来就更暴露）
+      let va = 0;
+      for (const r2 of avoid) for (let yy = r2[1]; yy < r2[3]; yy++) for (let xx = r2[0]; xx < r2[2]; xx++) if (walk(xx, yy) && losGrid(c.x, c.y, xx + 0.5, yy + 0.5)) va++;
+      if (va > 28) continue;
+      const dm = D(c, S.entries[ents[0]].choke);
+      const aim = ents.length === 1 ? appearPt(c, S, ents[0]) : (() => { const m = S.entries.main.choke, l = S.entries.link.choke, am = ang(c, m); const b = am + adiff(am, ang(c, l)) / 2; return P(c.x + Math.cos(b) * 6, c.y + Math.sin(b) * 6); })();
+      if (ents.length > 1 && Math.abs(adiff(ang(c, S.entries.main.choke), ang(c, S.entries.link.choke))) > 1.5) continue;
+      cands.push({ x: c.x, y: c.y, aim, ent: ents.length === 1 ? ents[0] : 'both', kind: 'off', sep, exp: exp + va, sc: Math.min(sep, 1.2) * 2 - Math.abs(dm - 8) * 0.12 - va * 0.08 });
+    }
+  cands.sort((a, b) => b.sc - a.sc);
+  const out = [];
+  for (const c of cands) { if (out.every(o => D(o, c) > 2.5)) out.push(c); if (out.length >= 4) break; }
+  return out;
 }
 // 入口归属：任务在看哪个入口
 function entOf(task, site) {
@@ -459,10 +514,19 @@ function buildNav() {
   fixStaging();
   CLEAR_PTS = {};
   for (const k of ['A', 'B']) CLEAR_PTS[k] = [...HOLDS[k].main.slice(0, 5), ...HOLDS[k].link.slice(0, 4), ...N.clearExtra[k].map(pt)].map(p => P(p.x, p.y));
+  // v12：预瞄位 / 非预瞄位
+  for (const k of ['A', 'B']) {
+    for (const h of [...HOLDS[k].main, ...HOLDS[k].link, ...HOLDS[k].both.deep, ...HOLDS[k].both.wide]) h.kind = 'pre';
+    const pre = CLEAR_PTS[k], sr = [SITES[k].rect];
+    HOLDS[k].off = { main: genOffHolds(k, ['main'], sr, H[k].main.avoid, pre), link: genOffHolds(k, ['link'], sr, H[k].link.avoid, pre), both: genOffHolds(k, ['main', 'link'], sr, H[k].both, pre) };
+  }
+  HOLDS.mid.forEach(h => { h.kind = 'pre'; });
   buildExposure();
   HOLD_TILES.clear();
   for (const k of ['A', 'B']) for (const h of [...HOLDS[k].main, ...HOLDS[k].link, ...HOLDS[k].both.deep, ...HOLDS[k].both.wide]) HOLD_TILES.add((h.y | 0) * MW + (h.x | 0));
   for (const h of HOLDS.mid) HOLD_TILES.add((h.y | 0) * MW + (h.x | 0));
+  OFF_TILES.clear();
+  for (const k of ['A', 'B']) for (const h of [...HOLDS[k].off.main, ...HOLDS[k].off.link, ...HOLDS[k].off.both]) { HOLD_TILES.add((h.y | 0) * MW + (h.x | 0)); OFF_TILES.add((h.y | 0) * MW + (h.x | 0)); }
   for (const k in CTRL_SPOTS) for (const h of [...CTRL_SPOTS[k].hold, ...CTRL_SPOTS[k].deep]) HOLD_TILES.add((h.y | 0) * MW + (h.x | 0));
 }
 buildNav();

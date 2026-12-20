@@ -3,7 +3,7 @@ let G = null;
 const FOV_HALF = 0.96; // ~110°
 const XHAIR_TOL = 0.33; // 准星在这个角度内算预瞄到（基本功，人人相同）
 const XHAIR_ON = 0.2; // 统计用：敌人出现时准星偏差小于这个角度算"准星在位"
-const TUNE = { holdMul: 0.76, peekAdv: 0.015, defHome: 0.8, knownStop: 0.8, knownRt: 0.88 };
+const TUNE = { offSurprise: 0.2, holdMul: 0.76, peekAdv: 0.015, defHome: 0.8, knownStop: 0.8, knownRt: 0.88 };
 const side = p => (p.team === G.atk ? 'atk' : 'def');
 const alive = team => G.players.filter(p => p.alive && p.team === team);
 const enemiesOf = p => G.players.filter(q => q.alive && q.team !== p.team);
@@ -26,7 +26,7 @@ function resetPlayer(p, pos, facing) {
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
     stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
-    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false,
+    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false, burn: null, zxN: 0, zxT: -9, pairUntil: 0, hkT: -9, hkK: null,
   });
 }
 
@@ -114,6 +114,8 @@ function reactionTime(o, t, d, da, kind) {
   if (kind === 'peek') rt += (0.3 - 0.24 * (s.stop / 100)) * (known ? TUNE.knownStop : 1);
   if (known) rt *= kind === 'peek' ? TUNE.knownRt : 0.9;
   if (t.speed > 2.6 && o.speed < 0.5) rt += TUNE.peekAdv;      // 拉枪者先手
+  // v12 非预瞄位：拉枪的人没想到那里有人（准星也不在那），要多愣一下才反应过来；知道位置就没有这个惊讶
+  if (kind !== 'hold' && !known && da >= tol && t.task && t.task.hk === 'off' && t.speed < 0.3 && D(t, t.task.pos) < 1.5) rt += TUNE.offSurprise;
   if (G.time < o.blindUntil + 0.3) rt += 0.15;
   if (G.time - (o.smokeExitT || -9) < 0.6) rt += 0.06; // 刚出烟：不知道人在哪
   const stress = (o.hp < 45 ? 1 : 0) + (alive(o.team).length === 1 ? 1 : 0);
@@ -267,6 +269,12 @@ function damage(t, dmg, src, head, wname) {
 function kill(t, src, head, wname) {
   if (t.defusing) G.rinfo.defStop = (G.rinfo.defStop || 0) + 1;
   t.alive = false; t.hp = 0; t.planting = false; t.defusing = false;
+  if (G.phase === 'live') { // v12：架枪位的击杀/阵亡、击杀后 2 秒内被补、暴露后原地再拉被打死
+    const V = G.v12;
+    if (src && src.team !== t.team && src.task && src.task.hold && src.task.hk && D(src, src.task.pos) < 1.5) { V.hk[src.task.hk]++; src.hkT = G.time; src.hkK = src.task.hk; }
+    if (t.task && t.task.hold && t.task.hk && D(t, t.task.pos) < 1.5) { V.hd[t.task.hk]++; if (G.time - t.hkT < 2 && t.hkK) V.tr[t.hkK]++; }
+    if (t.burn && src && t.burn.by === src.id && t.burn.lost && D(t, t.burn.at) < 2) V.repeekD++;
+  }
   t.stats.d++;
   if (src && src.team !== t.team) {
     src.stats.k++; src.roundKills++;

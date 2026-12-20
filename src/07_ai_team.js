@@ -516,7 +516,13 @@ function setupPostPlant(br, team, why = '') {
   const cands = ppCands(G.spike, site);
   const used = [];
   const free = q => used.every(u => D(u, q) > 3);
-  const assign = (p, q, label, mode = 'auto', extra = {}) => { used.push(q); setTask(p, goTask(q, extra.aim || G.spike, label, mode, extra)); p.ppRole = label; };
+  const assign = (p, q, label, mode = 'auto', extra = {}) => {
+    // v12：守包也分预瞄位/非预瞄位；一个人守包是最后一道防线，更愿意赌非预瞄位
+    const off = offPP(q, site);
+    used.push(q); setTask(p, goTask(q, extra.aim || G.spike, (off ? '非预瞄位 · ' : '') + label, mode, { hold: true, hk: off ? 'off' : 'pre', noCover: off, ...extra })); p.ppRole = label;
+  };
+  const wantOff = p => rng() < offChance(p, site, 'both', mode === 'solo');
+  const offFirst = (p, list) => wantOff(p) ? [...list.filter(q => offPP(q, site)), ...list.filter(q => !offPP(q, site))] : list;
   let rest = [...ps];
   const nearest = (q, list) => list.sort((a, b) => travelDist(a, q) - travelDist(b, q))[0];
   if (mode === 'cut') {
@@ -541,17 +547,17 @@ function setupPostPlant(br, team, why = '') {
     for (const ri of [0, 1]) {
       if (!rest.length) break;
       const rp = S.retake[ri];
-      const c = cands.filter(q => q.sees.includes(ri) && free(q)).sort((a, b) => (a.sees.length - b.sees.length) * 1.5 + a.cs * 0.5 - b.cs * 0.5 + (Math.abs(a.d - 9) - Math.abs(b.d - 9)) * 0.2);
-      const q = c[0];
-      if (!q) continue;
-      const p = nearest(q, rest); rest = rest.filter(x => x !== p);
+      const c0 = cands.filter(q => q.sees.includes(ri) && free(q)).sort((a, b) => (a.sees.length - b.sees.length) * 1.5 + a.cs * 0.5 - b.cs * 0.5 + (Math.abs(a.d - 9) - Math.abs(b.d - 9)) * 0.2);
+      if (!c0[0]) continue;
+      const p = nearest(c0[0], rest); rest = rest.filter(x => x !== p);
+      const q = offFirst(p, c0)[0];
       assign(p, q, `守包 看${zoneName(rp.x, rp.y)}`, 'auto', { aim: rp });
     }
     if (mode === 'spread' && !br.ppLogged) log(nA < nD ? `${why}下包后人数劣势（${nA}v${nD}），不知道回防从哪来，一起守包不分散` : `${why}下包后人数${nA > nD ? '优势' : '持平'}（${nA}v${nD}），在包点铺开枪线看住回防入口`, 'call', team);
   }
   // 剩下的人：远一点、掩体好、能看包（拖时间）
   for (const p of rest) {
-    const c = cands.filter(free).sort((a, b) => a.cs - b.cs + (b.d - a.d) * 0.15 + (a.sees.length - b.sees.length) * 0.8);
+    const c = offFirst(p, cands.filter(free).sort((a, b) => a.cs - b.cs + (b.d - a.d) * 0.15 + (a.sees.length - b.sees.length) * 0.8));
     const q = c[0];
     if (!q) { setTask(p, goTask(G.spike, G.spike, '守包', 'auto')); continue; }
     // 准星架在回防会来的入口上，而不是对着包（回防的人是从入口拉出来的）
@@ -650,8 +656,8 @@ function initDefense(br, team) {
       if (slot === 'solo') soloHold(p, a, usedHolds, false);
       else {
         const first = slot.endsWith('X') ? mates.slice(0, k).map(q => q.task && entOf(q.task, a) === ent ? q.task.pos : null).find(Boolean) : null;
-        const h = first ? pickCross(HOLDS[a][ent], first, SITES[a].entries[ent].choke, usedHolds) : pickHold(HOLDS[a][ent], usedHolds);
-        setTask(p, goTask(h, h.aim, `${first ? '交叉位' : '架枪'} ${S.entries[ent].name}`, 'run', { ent }));
+        const { h, kind } = chooseHold(p, a, ent, usedHolds, first, false);
+        setTask(p, goTask(h, h.aim, `${first ? '交叉位 · ' : ''}${holdLabel(kind, a, ent)}`, 'run', { ent }));
         if (first) G.rinfo.cross++;
       }
       p.holdSite = a;
@@ -722,6 +728,14 @@ function pickCross(list, first, choke, used) {
 // 一个人守一个点：保守深位同时看两个入口，或者（激进）近位轮流看
 function soloHold(p, site, used, announce) {
   const B = HOLDS[site].both;
+  // v12：单人守点是最后一道防线，更愿意赌非预瞄位（要能同时看两个入口）
+  const offB = (HOLDS[site].off.both || []).filter(h => used.every(u => D(u, h) > 2.2) && !isBurnedSpot(p.team, h));
+  if (offB.length && rng() < offChance(p, site, 'both', true)) {
+    const h = offB[0]; used.push(h);
+    setTask(p, goTask(h, h.aim, `独守 ${site} · 非预瞄位同看两个入口`, 'run', { ent: 'both' }));
+    if (announce) log(`${site} 点只剩 ${p.name}，站非预瞄位同时看主道和连廊，赌第一枪`, 'call', p.team);
+    return true;
+  }
   const risky = B.wide.length && (rng() < p.st.aggr / 160 || !B.deep.length);
   const list = (risky ? B.wide : B.deep).filter(h => used.every(u => D(u, h) > 2.2));
   const h = list[0] || (risky ? B.wide[0] : B.deep[0]);
@@ -746,7 +760,7 @@ function coverTick(br, team, ps) {
     if (br.push && br.push.site === site && !br.push.done) continue;
     if (siteThreat(team, site).v >= 2) continue; // 已经打起来了，不挪人
     if (br.rush && br.rush.site === site) continue;
-    const free = def.filter(p => !canSeeAnyEnemy(p) && !(p.trade && G.time < p.trade.until) && !p.defusing && G.time - p.lastShotT > 2);
+    const free = def.filter(p => !canSeeAnyEnemy(p) && !(p.trade && G.time < p.trade.until) && !p.defusing && G.time - p.lastShotT > 2 && !(p.pairUntil > G.time));
     const miss = has('main') ? 'link' : 'main';
     const used = ps.filter(q => q.task).map(q => q.task.pos);
     if (def.length >= 2) {
@@ -981,6 +995,7 @@ function defenseTick(br, team) {
 
   readRush(br, team, ps);
   laneTick(br, team, ps);
+  pairTick(br, team, ps);
 
   // 读取进攻方动向并回防
   const th = { A: siteThreat(team, 'A'), B: siteThreat(team, 'B') };
@@ -1259,7 +1274,7 @@ function lanesOf(br, p) {
   return e ? [a + e] : [];
 }
 function laneFree(p) {
-  return !canSeeAnyEnemy(p) && !(p.trade && G.time < p.trade.until) && !p.defusing && G.time - p.lastShotT > 2 && !(p.task && (p.task.fwdUntil || p.task.supp)) && G.time - (p.laneT || -99) > 6;
+  return !canSeeAnyEnemy(p) && !(p.trade && G.time < p.trade.until) && !p.defusing && G.time - p.lastShotT > 2 && !(p.pairUntil > G.time) && !(p.task && (p.task.fwdUntil || p.task.supp)) && G.time - (p.laneT || -99) > 6;
 }
 function laneWeight(team, L) {
   if (L.site === 'mid') return L.w + 0.6 * contactsIn(team, ['mid', 'midtop', 'midbot'], 6);
@@ -1270,8 +1285,8 @@ function holdOnLane(br, team, p, L, used, label) {
   if (L.site === 'mid') h = pickHold(HOLDS.mid.filter(q => used.every(u => D(u, q) > 2.5)).concat(HOLDS.mid).slice(0, 6), []);
   else {
     const first = alive(team).find(q => q !== p && br.area[q.id] === L.site && entOf(q.task, L.site) === L.ent);
-    const list = HOLDS[L.site][L.ent].filter(q => used.every(u => D(u, q) > 2.5));
-    h = first ? pickCross(list.length ? list : HOLDS[L.site][L.ent], first.task.pos, SITES[L.site].entries[L.ent].choke, []) : pickHold(list.length ? list : HOLDS[L.site][L.ent], []);
+    const lastLine = alive(team).filter(q => br.area[q.id] === L.site && q !== p).length === 0;
+    h = chooseHold(p, L.site, L.ent, used.slice(), first ? first.task.pos : null, lastLine).h;
   }
   br.area[p.id] = L.site; p.holdSite = L.site === 'mid' ? null : L.site;
   setTask(p, goTask(h, L.site === 'mid' ? MID.choke : h.aim, label, 'run', L.site === 'mid' ? {} : { ent: L.ent }));

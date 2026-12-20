@@ -10,29 +10,33 @@ const BASE = { aimS: 80, aimD: 80, stop: 80, reaction: 80, sense: 80, util: 70, 
 function scen(opt) {
   let dw = 0, aw = 0, none = 0;
   // 只用身前没有矮掩体的架点，校准的是纯对枪（不受地图掩体改动影响）
-  const ch0 = SITES.A.entries.main.choke;
-  const open = HOLDS.A.main.filter(h => !coverBetween(ch0, h));
-  const holds = (open.length ? open : HOLDS.A.main).slice(0, 4);
+  const SK = opt.site || 'A', SS = SITES[SK], EE = SS.entries.main;
+  const ch0 = EE.choke;
+  const open = HOLDS[SK].main.filter(h => !coverBetween(ch0, h));
+  const holds = opt.off ? HOLDS[SK].off.main : opt.pre ? HOLDS[SK].main.slice(0, 4) : (open.length ? open : HOLDS[SK].main).slice(0, 4);
+  let k1 = 0;
   for (let i = 0; i < N; i++) {
-    newMatch(700 + i); G.phase = 'live';
+    newMatch(700 + i); G.phase = 'live'; G.time = 10; // 不从 0 开始：避免"刚被闪完"之类按 0 时刻判断的条件误触发
     for (const p of G.players) p.alive = false;
     const h = holds[i % holds.length];
     const d = G.players[5], a = G.players[0], a2 = G.players[1], d2 = G.players[6];
     d.st = { ...BASE, ...(opt.def || {}) }; a.st = { ...BASE, ...(opt.atk || {}) }; a2.st = { ...BASE };
     const atks = opt.double ? [a, a2] : [a];
     resetPlayer(d, P(h.x, h.y), 0);
-    atks.forEach((q, k) => { resetPlayer(q, P(7.5 + k * 1.1, 27 + k * 0.6), 0); q.weapon = opt.aw || 'falcon'; q.mag = WEAPONS[q.weapon].mag; q.armor = opt.aa ?? 50;
-      q.task = goTask(P(8.5 + k, 12), null, 'go', opt.mode || 'run'); });
+    const st0 = opt.site ? P(EE.choke.x + EE.dir.x * 5.5, EE.choke.y + EE.dir.y * 5.5) : P(7.5, 27), tg = opt.site ? SS.center : P(8.5, 12);
+    atks.forEach((q, k) => { resetPlayer(q, P(st0.x + k * 1.1, st0.y + k * 0.6), 0); q.weapon = opt.aw || 'falcon'; q.mag = WEAPONS[q.weapon].mag; q.armor = opt.aa ?? 50;
+      q.task = goTask(P(tg.x + k, tg.y), null, 'go', opt.mode || 'run'); });
     d.weapon = 'falcon'; d.mag = 25; d.armor = 50;
     const defs = [d];
     if (opt.cross) {
-      const ch = SITES.A.entries.main.choke, h2 = pickCross(HOLDS.A.main, h, ch, [h]);
+      const ch = ch0, h2 = pickCross(HOLDS.A.main, h, ch, [h]);
       d2.st = { ...BASE }; resetPlayer(d2, P(h2.x, h2.y), 0); d2.weapon = 'falcon'; d2.mag = 25; d2.armor = 50;
       d2.task = goTask(P(h2.x, h2.y), ch, 'hold', 'run'); d2.aim = ang(d2, ch); d2.stillT = 2; defs.push(d2);
     }
-    if (opt.smoke) { const c = SITES.A.entries.main.choke; G.smokes.push({ x: c.x, y: c.y + 2.5, r: UTIL.smoke.r, team: a.team, on: true, t0: G.time, t1: G.time + 99 }); updatePenalty(); for (const q of atks) q.diveUntil = 999; }
-    d.task = goTask(P(h.x, h.y), SITES.A.entries.main.choke, 'hold', 'run'); d.aim = ang(d, SITES.A.entries.main.choke); d.stillT = 2;
-    G.clearPts[a.team] = CLEAR_PTS.A.slice();
+    if (opt.smoke) { const c = ch0; G.smokes.push({ x: c.x, y: c.y + 2.5, r: UTIL.smoke.r, team: a.team, on: true, t0: G.time, t1: G.time + 99 }); updatePenalty(); for (const q of atks) q.diveUntil = 999; }
+    const ha = opt.off ? h.aim : ch0;
+    d.task = goTask(P(h.x, h.y), ha, 'hold', 'run', { hold: true, hk: opt.off ? 'off' : 'pre' }); d.aim = ang(d, ha); d.stillT = 2;
+    G.clearPts[a.team] = CLEAR_PTS[SK].slice();
     let t = 0, flashed = false;
     while (atks.some(q => q.alive) && defs.some(q => q.alive) && t < 12) {
       G.time += DT; t += DT;
@@ -41,10 +45,11 @@ function scen(opt) {
       if (opt.dash && !a.dashed && G.smokes.length && D(a, G.smokes[0]) < G.smokes[0].r + 1.6) { a.dashed = true; a.dashUntil = G.time + UTIL.dash.dur; }
       visionStep(); for (const q of atks) if (q.alive) playerUpdate(q); for (const q of defs) if (q.alive) playerUpdate(q);
     }
+    if (atks.some(q => !q.alive)) k1++;
     if (opt.cross ? defs.every(q => !q.alive) : !d.alive) aw++; else if (atks.every(q => !q.alive)) dw++; else none++;
   }
   const n = dw + aw;
-  return '架枪方 ' + (100 * dw / Math.max(1, n)).toFixed(0) + '%  拉枪方 ' + (100 * aw / Math.max(1, n)).toFixed(0) + '%  (无结果 ' + none + ')';
+  return '架枪方 ' + (100 * dw / Math.max(1, n)).toFixed(0) + '%  拉枪方 ' + (100 * aw / Math.max(1, n)).toFixed(0) + '%  (无结果 ' + none + ')' + (opt.double ? '  架枪方至少杀 1 人 ' + (100 * k1 / N).toFixed(0) + '%' : '');
 }
 console.log('同能力 干拉(跑)      ', scen({}));
 console.log('同能力 干拉(静步)    ', scen({ mode: 'walk' }));
@@ -63,4 +68,10 @@ console.log('拉枪 动瞄65急停60   ', scen({ atk: { aimD: 65, stop: 60 } }))
 console.log('经济局 短铳无甲 干拉 ', scen({ aw: 'pistol', aa: 0 }));
 console.log('经济局 短铳无甲 已知 ', scen({ aw: 'pistol', aa: 0, known: true }));
 console.log('经济局 短铳 双人拉   ', scen({ aw: 'pistol', aa: 0, double: true }));
+loadMap('mist');
+console.log('v12（雾林站 B 主道）');
+console.log('v12 预瞄位 vs 单人拉 ', scen({ pre: true, site: 'B' }));
+console.log('v12 非预瞄位 vs 单人拉', scen({ off: true, site: 'B' }));
+console.log('v12 预瞄位 vs 双人拉 ', scen({ pre: true, double: true, site: 'B' }));
+console.log('v12 非预瞄位 vs 双人拉', scen({ off: true, double: true, site: 'B' }));
 `, ctx);
