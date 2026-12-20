@@ -582,21 +582,6 @@ function renderFrame() {
   }
   // ---- 屏幕空间标签 ----
   g.setTransform(d, 0, 0, d, 0, 0);
-  // 准星落点：平滑预瞄贴在拐角墙边，分段/看得到时落在要清的点上，交火时在目标身上
-  if (G.phase !== 'buy') {
-    g.lineWidth = 1.3;
-    for (const p of G.players) {
-      if (!shown[p.id] || !p.alive || now < p.blindUntil) continue;
-      const tg = p.tgtId >= 0 ? G.players[p.tgtId] : null;
-      const L = tg && tg.alive ? D(p, tg) : p.preAimT > now - 0.2 && p.xhD ? p.xhD : rayDist(p.x, p.y, p.aim, 12);
-      const [cx, cy] = toScreen(p.x + Math.cos(p.aim) * L, p.y + Math.sin(p.aim) * L, 0.6);
-      g.beginPath(); g.moveTo(cx - 5, cy); g.lineTo(cx - 1.5, cy); g.moveTo(cx + 1.5, cy); g.lineTo(cx + 5, cy);
-      g.moveTo(cx, cy - 5); g.lineTo(cx, cy - 1.5); g.moveTo(cx, cy + 1.5); g.lineTo(cx, cy + 5);
-      g.globalAlpha = 0.7; g.strokeStyle = 'rgba(20,20,20,0.9)'; g.lineWidth = 3; g.stroke();
-      g.globalAlpha = 1; g.strokeStyle = TEAMS[p.team].color; g.lineWidth = 1.5; g.stroke();
-    }
-    g.globalAlpha = 1;
-  }
   // 跟随的选手：画出此刻能看到他的敌方枪线
   { const F = R.follow >= 0 ? G.players[R.follow] : null;
     R.expoN = -1;

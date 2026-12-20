@@ -102,7 +102,6 @@ function preAim(p, t) {
     // 执行偏差：准星离理想位置差一点，静态瞄准越好越准
     if (!p.pre || p.pre.i !== cur.i) p.xErr = rr(-1, 1) * 0.1 * (1 - p.st.aimS / 100);
     p.pre = { i: cur.i, t: now, e, n, tot: p.co.length, q };
-    p.xhD = e.c ? e.dp : D(p, q); // 画准星十字用：贴在拐角上，或落在要清的点上
   }
   const e = p.pre.e;
   // 看到了：准星压上去，压到就算清完
