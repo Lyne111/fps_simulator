@@ -34,6 +34,8 @@
 
 ```
 index.html          构建好的页面（直接打开）
+AGENTS.md           给 AI 编程助手的规则（版本号、分支、确定性）
+CLAUDE.md           给 Claude Code 的详细说明（架构、命令、调试）
 src/
   head.html         页面骨架和样式
   01_core.js        工具函数、随机数
@@ -76,3 +78,12 @@ node tools/test.js 30 501 port
 # 对枪场景表：每个场景模拟的次数
 node tools/duel2.js 200
 ```
+
+## 开发约定
+
+- **版本号只在 `main` 分支上更新。** 除非仓库所有者明确同意，不要在其他分支或 worktree 上提交新的版本号（以 `vX.Y：` 开头的提交）。在分支上做的改动，先合回 `main`，再在 `main` 上打版本号。
+- **版本号规则**：仓库所有者亲自提出的新想法升大版本（v12.0 → v13.0）；自查发现的修正升小版本（v12.1、v12.2）。每个版本对应一次提交，提交信息以 `vX.Y：` 开头。
+- **同一个随机种子必须打出完全一样的比赛**：模拟代码里的随机数一律用 `rng()` 等（见 `src/01_core.js`），不要用 `Math.random`。
+- 改完 `src` 要运行 `node tools/build.js` 重新生成 `index.html`，再用 `tools/test.js` 跑回归。
+
+AI 编程助手请同时阅读 `AGENTS.md`（通用）和 `CLAUDE.md`（Claude Code）。
