@@ -558,17 +558,30 @@ function waitEscort(p, now) {
   }
   return now < p.escortUntil;
 }
-function staleFlash(p, u) {
-  const lead = u.leadId == null ? p : byId(u.leadId);
-  if (!lead.alive || D(lead, u.at) > 16 || smokeAt(u.at.x, u.at.y)) return true;
-  const threats = contactsFor(p, 4).filter(c => D(c, u.at) < 10);
-  if (threats.length) return threats.every(c => !los(c, u.at));
-  if (!u.through && smokeBlocks(lead.x, lead.y, u.at.x, u.at.y) && !matesOf(p).some(m => D(m, u.at) < 8 && los(m, u.at))) return true;
-  if (G.brains[p.team].phase === 'control' && !matesOf(p).some(m => D(m, u.at) < 10)) return true;
-  if (!u.through && D(lead, u.at) > 12 && !los(lead, u.at)) return true;
-  return G.clearPts[p.team].some((q, i) => D(q, u.at) < 3 &&
-    G.time - (G.intel[p.team].checked.get(i) ?? -99) < 3) ||
-    matesOf(p).some(m => D(m, u.at) < 3 && los(m, u.at));
+const FLASH_MIN = { exec: 0.25, retake: 0.25, space: 0.3, fwd: 0.3, delay: 0, default: 0.6, fake: -1 };
+// 返回撤单原因。只按投手已收到的报点和本队区域判断评估爆点。
+function flashWorth(p, u) {
+  const { at, why } = u;
+  if (why === 'fake') return null;
+  if (smokeAt(at.x, at.y)) return 'inSmoke';
+  const swing = u.leadId == null ? p : byId(u.leadId);
+  if (!swing?.alive) return 'leadDead';
+  const flight = 0.25 + D(p, at) / 16;
+  if (why !== 'delay' && travelDist(swing, at) / RULES.runSpeed >
+      flight + UTIL.flash.blind + (u.through ? 2.6 : 2)) return 'noSwing';
+  const calls = contactsFor(p, 4).filter(c => D(c, at) < UTIL.flash.range);
+  const exposed = calls.filter(c => losGrid(c.x, c.y, at.x, at.y) ||
+    D(c, at) < 3 + (G.time - c.t) * RULES.walkSpeed);
+  if (why !== 'delay' && calls.length && !exposed.length) return 'threatNoLos';
+  const z = zoneOf[(at.y | 0) * MW + (at.x | 0)];
+  // 安包后敌人很可能守包，按覆盖的包区和守包通道取热度。
+  const nearSpike = why === 'retake' && G.planted && D(at, G.spike) < 12 && losGrid(at.x, at.y, G.spike.x, G.spike.y);
+  const prior = nearSpike ? 0.3 : (why === 'exec' || why === 'retake') && z >= 0 ? 0.6 * Math.min(1, G.heat[p.team][z]) : 0;
+  if (exposed.reduce((sum, c) => sum + (c.conf ?? 1), prior) < FLASH_MIN[why]) return 'empty';
+  if (matesOf(p).some(m => D(m, at) < 3 && los(m, at))) return 'mateThere';
+  if (G.clearPts[p.team].some((q, i) => D(q, at) < 3 &&
+      G.time - (G.intel[p.team].checked.get(i) ?? -99) < 3)) return 'cleared';
+  return null;
 }
 
 function playerUpdate(p) {
@@ -749,8 +762,18 @@ function playerUpdate(p) {
         for (let i = 0; i < p.utilReq.length; i++) {
           const u = p.utilReq[i];
           if (now < u.time || p.tapBurst === now) continue;
-          if (now > u.time + (u.type === 'flash' ? 3.5 : 8) || !p.util[u.type] ||
-              (u.type === 'flash' && staleFlash(p, u))) { p.utilReq.splice(i--, 1); continue; }
+          const reason = now > u.time + (u.type === 'flash' ? 3.5 : 8) ? 'expired' :
+            !p.util[u.type] ? 'spent' : u.type === 'flash' ? flashWorth(p, u) : null;
+          if (reason === 'noSwing' && now < u.time + 3 && !u.through) continue;
+          if (reason) {
+            if (u.type === 'flash') {
+              const key = u.why + ':' + reason, drops = G.rinfo.flashDrop;
+              drops[key] = (drops[key] || 0) + 1;
+              u.drop = reason;
+            }
+            p.utilReq.splice(i--, 1);
+            continue;
+          }
           if (u.type === 'molly' && !legalMolly(p, u.at)) {
             // 赶往投点途中只短暂保留同区请求；目标过远或已经过时就撤单。
             if (now < u.time + 2 && D(p, u.at) <= 19 && p.speed > 0.5) continue;
@@ -764,7 +787,7 @@ function playerUpdate(p) {
               p.reloadUntil = 0;
             }
             if (u.type !== 'dash') { p.aim = ang(p, u.at); }
-            if (throwUtil(p, u.type, u.at || p)) {
+            if (throwUtil(p, u.type, u.at || p, u.why)) {
               if (u.type !== 'dash' && u.type !== 'wire') log(`${p.name} 投掷${UTIL[u.type].name} → ${zoneName(u.at.x, u.at.y)}`, 'util', p.team);
             }
             p.utilReq.splice(i--, 1);

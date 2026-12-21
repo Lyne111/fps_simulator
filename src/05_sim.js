@@ -285,7 +285,7 @@ function fireBlind(p, c) {
   let hit = false;
   if (e && e.alive && D(e, c) < 1.5) {
     const d = D(p, e);
-    hit = rng() < hitChance(p, e, d, w) * (sweep ? 1 : 0.2);
+    hit = rng() < hitChance(p, e, d, w) * (sweep ? 0.5 : 0.2);
     if (hit) { e.smokeShotT = G.time; p.stats.hits++; damage(e, d > w.eff * 1.2 ? Math.round(w.body * w.falloff) : w.body, p, false, w.name); }
   }
   const off = rr(-1.2, 1.2), a = ang(p, c) + Math.PI / 2;
