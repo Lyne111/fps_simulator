@@ -815,10 +815,17 @@ function playerUpdate(p) {
       now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
       Math.abs(adiff(p.aim, wantAim)) < (confirm ? 0.055 : 0.16) && !(moveTo && w.type === 'sniper')) {
       if (p.spray + 1 < burst || now - p.lastShotT >= recoilReset(w)) {
-        fire(p, tgt, confirm);
-        if (free && (!moveTo || p.speed <= 0.6) && !p.jig && !(p.split && !p.split.done) && now >= p.dashUntil &&
-            w.type === 'rifle' && burst <= 3 && p.spray + 1 === burst && p.mag &&
-            tgt.alive && tgt.tagUntil - now <= 0.16 && now >= p.slowUntil) burstStep(p, tgt);
+        if (!los(p, tgt)) {
+          // 同 tick 内目标可能已退回掩体，保留反拉时的开枪时机。
+          G.rinfo.fireLos = (G.rinfo.fireLos || 0) + 1;
+          G.rinfo['fireLos' + p.team] = (G.rinfo['fireLos' + p.team] || 0) + 1;
+          wantAim = edgeOf(p, tgt).a;
+        } else {
+          fire(p, tgt, confirm);
+          if (free && (!moveTo || p.speed <= 0.6) && !p.jig && !(p.split && !p.split.done) && now >= p.dashUntil &&
+              w.type === 'rifle' && burst <= 3 && p.spray + 1 === burst && p.mag &&
+              tgt.alive && tgt.tagUntil - now <= 0.16 && now >= p.slowUntil) burstStep(p, tgt);
+        }
       }
     }
     if (p.strafeDir) { moveTo = null; micro = p.strafeTo; p.intent = '横移重置'; }
