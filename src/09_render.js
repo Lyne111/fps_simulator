@@ -401,12 +401,13 @@ const CALL_LABEL = {
   opWhiff: '狙空', utilOut: '已交', cancel: '转点', retake: '等齐'
 };
 function drawTeamLayer(g, view, shown) {
-  if (G.phase !== 'live') return [];
+  if (G.phase !== 'live') return { ghosts: [], marks: [] };
   const marks = [], links = [], rings = [], ghosts = [];
   const z = R.cam.z, occupied = [];
   for (const p of G.players) if (shown[p.id]) {
     const [x, y] = toScreen(p.x, p.y);
     occupied.push({ x, y: y - 13 * z - 10, w: 42, h: 16 + 13 * z });
+    if (p.planting || p.defusing) occupied.push({ x, y: y - 25 * z - 34, w: 9, h: 9 });
   }
   if (view >= 0) for (const c of contactsOf(view, 14)) {
     if (shown[c.id]) continue;
@@ -466,6 +467,15 @@ function drawTeamLayer(g, view, shown) {
     g.strokeStyle = l.color; g.globalAlpha = 0.68 * l.alpha;
     g.beginPath(); g.moveTo(l.x, l.y); g.lineTo(l.ex, l.ey); g.stroke();
   }
+  g.restore();
+  return { ghosts, marks };
+}
+
+// 屏幕空间短标放在墙体、人物与弹道之后，沿用地面层计算的避让结果。
+function drawTeamMarks(g, marks) {
+  if (!marks.length) return;
+  g.save();
+  g.setTransform(R.dpr, 0, 0, R.dpr, 0, 0);
   g.setLineDash([]); g.textAlign = 'center'; g.font = '600 10px system-ui';
   for (const m of marks) {
     g.globalAlpha = 0.9 * m.alpha; g.fillStyle = '#0a222b';
@@ -473,7 +483,6 @@ function drawTeamLayer(g, view, shown) {
     g.fillStyle = m.color; g.fillText(m.label, m.x, m.y + 3);
   }
   g.restore();
-  return ghosts;
 }
 
 function renderFrame() {
@@ -520,7 +529,7 @@ function renderFrame() {
     }
     g.globalAlpha = 1;
   }
-  const ghosts = drawTeamLayer(g, V, shown);
+  const { ghosts, marks } = drawTeamLayer(g, V, shown);
   // 尸体、燃烧、绊线、包、视野锥（地面层）
   for (const c of G.corpses) {
     const [x, y] = iso(c.x, c.y);
@@ -841,6 +850,7 @@ function renderFrame() {
       g.beginPath(); g.arc(sx, top - 20, 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k); g.stroke();
     }
   }
+  drawTeamMarks(g, marks);
   // 导播状态
   if (R.dir.on && R.follow < 0 && G.phase === 'live') {
     const slow = R.dir.slowK < 1;

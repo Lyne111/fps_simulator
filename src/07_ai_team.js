@@ -354,7 +354,7 @@ function attackTick(br, team) {
       if (!e.sent && e.flash != null && !e.synced) {
         const pr = G.projs.find(q => q.owner === e.flash && q.type === 'flash' && q.t0 >= e.request);
         if (pr) {
-          e.at = Math.max(e.waitUntil || 0, pr.t1 + 0.14);
+          e.at = Math.max(e.waitUntil || 0, pr.t1 + 0.22);
           e.synced = true;
         }
       }
@@ -521,7 +521,7 @@ function startExecute(br, team) {
         const buddy = mate && byId(mate.id);
         if (buddy && !isC(buddy) && D(p, buddy) < 6 && los(p, buddy)) mate.after = lead;
       }
-      reqUtil(fl, 'flash', E.flash, ask ? Math.max(now, goAt - 0.25 - D(fl, E.flash) / 16) : now + (rush ? 0.45 : 0.9));
+      reqUtil(fl, 'flash', E.flash, ask ? Math.max(now + (rush ? 0.45 : 0.70), goAt - 0.25 - D(fl, E.flash) / 16) : now + (rush ? 0.45 : 0.9));
     }
     if (!rush && mate && !isC(byId(mate.id))) {
       const q = byId(mate.id), gap = D(q, E.staging) - D(p, E.staging);
@@ -1079,8 +1079,9 @@ function defenseTick(br, team) {
   for (const site of ['A', 'B']) {
     const t = th[site], o = th[other(site)];
     const carrierSeen = spikeConfirmed(team, site);
-    // 2 人以上目视 / 3 人以上（含听到）才算确认，防假打
-    const level = t.v >= 3 || (t.seen >= 2 && t.v >= 2.6) ? 2 : (t.seen >= 2 || carrierSeen ? 1 : 0);
+    // 爆弹加入口报点可提前调中路，仅道具不能触发转点。
+    const pressure = t.v + utilThreat(team, site);
+    const level = t.v >= 3 || (t.seen >= 2 && pressure >= 2.6) ? 2 : (t.seen >= 2 || carrierSeen || (t.v > 0 && pressure >= 2) ? 1 : 0);
     if (!level || o.v >= t.v) continue;
     if ((br.rotLevel[site] || 0) >= level && G.time - (br.rot[site] || -99) < 10) continue;
     const S = SITES[site];
@@ -1128,8 +1129,10 @@ function defenseTick(br, team) {
     const arrived = grp.filter(p => p.task && D(p, p.task.pos) < 3);
     const carrier = G.spike.state === 'carried' ? byId(G.spike.carrier) : null;
     const planting = carrier && carrier.planting;
+    // 增援已到且点内队友正在交火，及时解围，避免在点外等满编。
+    const support = arrived.length && ps.some(p => !pu.ids.includes(p.id) && inRect(p, S.rect) && p.lastEnemy && G.time - p.lastEnemy.t < 2);
     if (!grp.length) pu.done = true;
-    else if ((arrived.length >= Math.min(3, grp.length) && arrived.length >= grp.length - 1 && (grp.length >= 2 || alive(team).length === 1)) || G.time - pu.t0 > 14 || planting || timeLeft() < 20) {
+    else if ((arrived.length >= Math.min(3, grp.length) && arrived.length >= grp.length - 1 && (grp.length >= 2 || alive(team).length === 1)) || support || G.time - pu.t0 > 14 || planting || timeLeft() < 20) {
       pu.done = true;
       const fl = grp.find(p => p.util.flash);
       if (fl) reqUtil(fl, 'flash', P(lerp(fl.x, S.center.x, 0.5), lerp(fl.y, S.center.y, 0.5)), G.time);

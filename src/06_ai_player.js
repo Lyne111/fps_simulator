@@ -83,7 +83,9 @@ function stepMove(p, pos, speed) {
   }
   if (p.path.length > 1 && D(p, p.path[0]) < 0.42 &&
       matesOf(p).some(q => D(p, q) < 0.65) &&
-      clearLine(p.x, p.y, p.path[1].x, p.path[1].y)) p.path.shift();
+      // 两人挤在燃烧区边缘时，允许离开脚下的惩罚格。墙体、前方火区和烟仍照常检查。
+      clearLine(p.x, p.y, p.path[1].x, p.path[1].y,
+        p.stuckT > 1 && p.excursion < 0.75 && !inEnemyMolly(p) ? (p.y | 0) * MW + (p.x | 0) : -1)) p.path.shift();
   if (!inEnemyMolly(p) && !mollyUrgent(p)) {
     const n = p.path[0], dn = Math.max(0.01, D(p, n));
     const ahead = P(p.x + (n.x - p.x) * Math.min(1, 0.7 / dn), p.y + (n.y - p.y) * Math.min(1, 0.7 / dn));
@@ -431,20 +433,25 @@ function hiddenHold(p, t, d) {
     if (swing || !losGrid(p.x, p.y, t.aim.x, t.aim.y)) return null;
     const approach = calls.some(c => onLine(c) && D(p, c) >= 8 && D(p, c) <= 22);
     const incoming = G.projs.some(pr => {
-      if (pr.team === p.team || D(p, pr) > 15 || pr.t1 - now > 0.9) return false;
+      if (pr.type !== 'flash' || pr.team === p.team || D(p, pr) > 15 || pr.t1 - now > 0.9) return false;
       const k = (now - pr.t0) / (pr.t1 - pr.t0);
       const q = P(lerp(pr.x0, pr.x, k), lerp(pr.y0, pr.y, k));
-      return onLine(q) && los(p, q);
+      return onLine(q) && Math.abs(adiff(p.aim, ang(p, q))) <= FOV_HALF && los(p, q);
     });
     if (!approach && !incoming) return null;
+    // 同点只留一人反闪。独守时必须亲眼看到来闪，不能只凭脚步放空枪线。
+    const mates = matesOf(p), area = G.brains[p.team].area;
+    if (mates.some(m => m.antiFlash && (D(m, p) < 12 || (area?.[p.id] && area[m.id] === area[p.id])))) return null;
+    if (!incoming && !mates.some(m => !m.antiFlash && D(m, p) < 12 && D(m, t.aim) < 22 &&
+        m.blindUntil <= now && los(m, t.aim))) return null;
     p.hideNext = now + 1;
-    for (const sign of [1, -1]) {
-      const q = sideStep(p, ang(p, t.aim), sign, 1.1);
+    search: for (const dist of [0.75, 0.95]) for (const sign of [1, -1]) {
+      const q = sideStep(p, lane, sign, dist);
       if (!q || losGrid(q.x, q.y, t.aim.x, t.aim.y)) continue;
-      p.hide = { q, home: P(p.x, p.y), until: now + 1.2 };
+      p.hide = { q, home: P(p.x, p.y), until: now + 0.75 };
       p.hideNext = now + 8;
       G.rinfo.antiFlashPlays++;
-      break;
+      break search;
     }
   }
   if (!p.hide) return null;
@@ -811,6 +818,13 @@ function playerUpdate(p) {
       wantAim = ang(p, p.path[0]); moveTo = null; p.intent = '回身确认枪线';
     }
   }
+  // 打空后在视野边缘反复切换任务和撤退时，先退到掩体再接回原路线。
+  if (p.dry && !p.pick && moveTo && !inEnemyMolly(p) && !p.blastEsc) {
+    if (tgt && p.stuckT > 1 && p.excursion < 0.75 && !p.dryBack) p.dryBack = { pos: moveTo, until: now + 1 };
+    if (p.dryBack && now < p.dryBack.until && D(p, p.dryBack.pos) > 0.35) {
+      moveTo = p.dryBack.pos; mode = 'run'; p.intent = '没子弹撤退';
+    } else p.dryBack = null;
+  } else p.dryBack = null;
   if (p.dodge) { wantAim = p.dodge.angle; p.intent = '甩头背闪'; }
   // ---- 移动 ----
   let moved = false;
