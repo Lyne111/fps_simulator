@@ -48,6 +48,15 @@ function mollyUrgent(p) {
 }
 // 在燃烧区内直接选可走的出口。常规 clearLine 会排除着火的起点。
 function escapeFire(p, fire) {
+  // 急攻时反复擦过同一片火的边缘，若前方相邻拐点已出火，沿原路脱离。
+  // 只沿用当前路径的下一段，不直接朝任务终点移动。
+  const next = p.path?.[0];
+  if (p.escape?.fire === fire && mollyUrgent(p) && p.stuckT > 1 && p.excursion < 0.75 &&
+      p.task?.pos && next && next !== p.escape.goal && D(p, next) <= Math.SQRT2 && D(next, fire) > fire.r &&
+      !inEnemyMolly({ ...next, team: p.team }) && D(next, p.task.pos) < D(p, p.task.pos)) {
+    p.escape.goal = next;
+    return next;
+  }
   if (p.escape?.fire === fire && D(p, p.escape.goal) > 0.3) return p.escape.goal;
   let best = null, distance = 10;
   for (let i = 0; i < 16; i++) {
@@ -120,11 +129,15 @@ function stepMove(p, pos, speed) {
   if (G.mollies.length && !inEnemyMolly(p) && !mollyUrgent(p)) {
     // 首个拐点已在身位内时也看下一段，避免在火边争抢格心或一步跨进火区。
     const [n, next] = p.path;
-    // 队友在火边挤住时检查完整一格，避免反复抢占同一个转角。
-    const look = p.stuckT > 1 && p.excursion < 0.75 && matesOf(p).some(m => D(p, m) < 0.65) ? 1 : 0.7;
+    // 同伴挤在火边时看完整个相邻斜格，按寻路的半格安全边距排队。
+    // 否则 clearLine 拒绝跳过拐点，身位碰撞又把两人推离同一格心。
+    const crowded = p.stuckT > 1 && p.excursion < 0.75 && matesOf(p).some(m => D(p, m) < 0.65);
+    const look = crowded ? Math.SQRT2 : 0.7;
     const burningAhead = (from, to) => {
       const k = Math.min(1, look / Math.max(0.01, D(from, to)));
-      return inEnemyMolly({ x: lerp(from.x, to.x, k), y: lerp(from.y, to.y, k), team: p.team });
+      const x = lerp(from.x, to.x, k), y = lerp(from.y, to.y, k);
+      return crowded ? G.mollies.some(m => m.team !== p.team && D2(x, y, m.x, m.y) < m.r + 0.5) :
+        inEnemyMolly({ x, y, team: p.team });
     };
     if (burningAhead(p, n) || (next && D(p, n) < 0.42 && burningAhead(n, next))) {
       p.waitSmokeT = G.time; p.intent = '等燃烧烧完'; return true;
@@ -224,7 +237,7 @@ function reBackOn(p, now) {
   const L = p.reBack;
   if (!L) return false;
   if (now >= L.until || (L.kind !== 'low' && !(p.reloadUntil > now) && !p.dry) ||
-      p.pick || p.planting || p.defusing || p.saving || p.blastEsc || p.task?.interrupt || mollyUrgent(p) ||
+      p.pick || p.planting || p.defusing || p.saving || p.blastEsc || (L.kind === 'low' && p.task?.interrupt) || mollyUrgent(p) ||
       p.utilReq.some(u => u.at === G.spike && now >= u.time)) {
     p.reBack = null;
     return false;
@@ -317,7 +330,8 @@ function idleAim(p, moveDir, arrived) {
     const open = losGrid(p.x, p.y, c.x, c.y);
     if (!open && (direct || G.time - c.t > 2)) continue;
     const side = open ? a : edgeOf(p, c).a;
-    if (!covered(side) && Math.abs(adiff(main, side)) > 0.65) return side;
+    // 分工补看也要有枪线。墙后报点找不到可架的边时，继续架主角度。
+    if (!covered(side) && Math.abs(adiff(main, side)) > 0.65 && rayHit(p.x, p.y, side, 0.9) >= 0.9) return side;
   }
   return main;
 }
@@ -696,9 +710,13 @@ function escortGate(p, now) {
   if (!mates.length || (!p.escortUntil && mates.some(m => D(p, m) < 12))) return 0;
   return p.task?.kind === 'plant' || p.task?.execute ? 2 : 0;
 }
+function recoveringFlash(p, now) {
+  return p.blindCover && now < (p.postBlindUntil || 0);
+}
 function dashReady(p, now) {
   const t = p.task;
   if (!t || (t.kind !== 'go' && t.kind !== 'plant') || D(p, t.pos) < 2) return false;
+  if (p.pick || now < p.turnCheck || now < p.bolt?.until || recoveringFlash(p, now) || p.jig || p.dodge) return false;
   if (now < p.yieldUntil || now - (p.waitSmokeT ?? -9) < 0.2 || inEnemyMolly(p)) return false;
   return escortGate(p, now) !== 2 || !!(p.escortUntil && now >= p.escortUntil);
 }
@@ -834,7 +852,7 @@ function playerUpdate(p) {
       const pd = (p.dry || (p.pick && p.pick.quick)) && p.pick && G.drops.find(d => d.id === p.pick.id);
       if (pd) {
         moveTo = pd; mode = 'run'; p.intent = p.dry ? `没子弹，去捡${WEAPONS[pd.w].name}` : `打空弹匣，捡${WEAPONS[pd.w].name}顶上`;
-      } else if (reloading || (p.hp < 35 && nVis >= 2)) {
+      } else if (reloading || (p.hp < 35 && nVis >= 2 && !p.task?.interrupt)) {
         moveTo = lockRetreat(p, tgt, now, p.dry ? 'dry' : reloading ? 'reload' : 'low'); mode = 'run';
         p.intent = p.dry ? '没子弹撤退' : reloading ? '换弹撤退' : '残血撤退';
       } else if (p.jig && D(p, tgt) > 5) {
@@ -926,7 +944,7 @@ function playerUpdate(p) {
       } else if (reBackOn(p, now)) {
         const L = p.reBack, near = matesOf(p).some(m => D(m, L.pos) < 0.6) ? 0.6 : 0.3;
         moveTo = D(p, L.pos) > near ? L.pos : null; mode = 'run';
-        const e = p.lastEnemy;
+        const e = openThreat(p, 22) || p.lastEnemy;
         if (e) wantAim = losGrid(p.x, p.y, e.x, e.y) ? ang(p, e) : edgeOf(p, e).a;
         p.intent = p.dry ? '没子弹撤退' : L.kind === 'low' ? '残血撤退' : '换弹撤退';
       } else if (p.strafeDir) {
@@ -1186,8 +1204,9 @@ function playerUpdate(p) {
     moveTo = D(p, p.bolt.back) > 0.25 ? p.bolt.back : null;
     mode = 'run'; wantAim = p.bolt.angle; p.intent = '收身拉栓';
   }
-  const alert = !tgt && contactsFor(p, 2.5).some(c => D(p, c) < 18 &&
-    losGrid(p.x, p.y, c.x, c.y) && Math.abs(adiff(p.aim, ang(p, c))) > FOV_HALF);
+  // 已收到的通视报点若无人照看，回撤、回防或等烟时先转向来敌。
+  const threat = !tgt && !blind && openThreat(p, 22);
+  const alert = threat && Math.abs(adiff(p.aim, ang(p, threat))) > FOV_HALF;
   // 换向时避免沿刚走过的枪线立即折返。先稳住准星，再按最新任务走。
   if (moveTo && !tgt && !alert && free && microGate(p, 'turn') && !(p.trade?.until > now) && !p.jig && !(p.bolt?.until > now) &&
       (p.task?.kind === 'go' || p.task?.kind === 'plant') && now >= p.dashUntil && !smokeOK(p) && !p.opPlay &&
@@ -1235,7 +1254,11 @@ function playerUpdate(p) {
   // ---- 移动 ----
   let moved = false;
   // 闪光刚结束：先在掩体边稳住 0.8 秒，再按原任务走
-  if (moveTo && !tgt && !blind && now < (p.postBlindUntil || 0) && !inEnemyMolly(p) && p.blindCover) { moveTo = null; if (p.task && p.task.aim && !openThreat(p, 18)) wantAim = wantAim === null ? ang(p, p.task.aim) : wantAim; }
+  if (moveTo && !tgt && !blind && recoveringFlash(p, now) && !inEnemyMolly(p)) {
+    moveTo = null;
+    if (threat) wantAim = ang(p, threat);
+    else if (wantAim === null && p.task?.aim) wantAim = holdAngle(p, p.task.aim);
+  }
   if (micro && !p.planting && !p.defusing) {
     moveTo = null;
     moved = microMove(p, micro, moveSpeed(p, mode));
@@ -1286,6 +1309,11 @@ function playerUpdate(p) {
   } else { p.stuckT = 0; p.excursion = 0; p.lastPos = P(p.x, p.y); }
 
   // ---- 转向 ----
+  if (threat && !p.dodge && !p.planting && !p.defusing && !(p.bf?.until > now) && !op && !p.reBack) {
+    const axis = ang(p, threat);
+    if (!matesOf(p).some(m => D(p, m) < 5 && Math.abs(adiff(m.aim, ang(m, threat))) < 0.48))
+      wantAim = axis;
+  }
   const prep = p.throwPrep, alertRate = 8 + 4 * p.st.sense / 100;
   let rate = tgt ? 11 + 9 * (p.st.aimD / 100) : alert ? alertRate : 5.5;
   if (prep && !tgt && !p.dodge && !blind && !inEnemyMolly(p) && now < prep.until && p.utilReq.includes(prep.u)) {

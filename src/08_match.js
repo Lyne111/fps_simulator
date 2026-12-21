@@ -229,14 +229,15 @@ function yieldTo(s, m) {
   if (dn < 1e-3) return false;
   const hx = (n.x - m.x) / dn, hy = (n.y - m.y) / dn;
   let nx = -hy, ny = hx;
-  const L = s.yieldSide, locked = L && L.m === m.id && G.time < L.until;
+  // 多人同时挤过时，各自保留让路方向，避免第三人覆盖上一对的锁。
+  const L = s.yieldSide[m.id], locked = L && G.time < L.until;
   // 路径的法线可能反转，锁住的是场地中的实际方向。
   const dot = locked ? L.sx * nx + L.sy * ny : (s.x - m.x) * nx + (s.y - m.y) * ny;
   if (dot < 0) { nx = -nx; ny = -ny; }
   const off = (s.x - m.x) * nx + (s.y - m.y) * ny, need = 0.46 - off;
-  if (locked && off < -0.15) { s.yieldSide = null; return false; }
+  if (locked && off < -0.15) { s.yieldSide[m.id] = null; return false; }
   if (need <= 0) {
-    s.yieldSide = { m: m.id, sx: nx, sy: ny, until: G.time + 0.6 };
+    s.yieldSide[m.id] = { sx: nx, sy: ny, until: G.time + 0.6 };
     return true;
   }
   const step = Math.min(need, 0.12);
@@ -248,7 +249,7 @@ function yieldTo(s, m) {
     if (!walkP(tx + nx * 0.3, ty + ny * 0.3)) return false;
   }
   s.x = tx; s.y = ty; pushOutWalls(s);
-  s.yieldSide = { m: m.id, sx: nx, sy: ny, until: G.time + 0.6 };
+  s.yieldSide[m.id] = { sx: nx, sy: ny, until: G.time + 0.6 };
   s.yieldUntil = Math.max(s.yieldUntil, G.time + 0.3);
   return true;
 }
