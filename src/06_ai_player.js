@@ -280,6 +280,23 @@ function threatAxis(p) {
   if (!nearest) return null;
   return losGrid(p.x, p.y, nearest.x, nearest.y) ? ang(p, nearest) : edgeOf(p, nearest).a;
 }
+function holdAngle(p, pt) {
+  const a = ang(p, pt);
+  if (rayHit(p.x, p.y, a, 1.6) >= 1.2) return a;
+  // 地图高 54，半格坐标超过 6 位。
+  const key = ((p.y | 0) * MW + (p.x | 0)) * 65536 + ((pt.x * 2) | 0) * 256 + ((pt.y * 2) | 0);
+  if (p.aimFix && p.aimFix.key === key) return p.aimFix.a;
+  let out = a;
+  const e = edgeOf(p, pt);
+  if (e.dq < 99 && rayHit(p.x, p.y, e.a, 1.6) >= 1.2) out = e.a;
+  else for (let k = 1; k <= 12 && out === a; k++) for (const s of [1, -1]) {
+    const b = a + s * k * 0.1;
+    if (rayHit(p.x, p.y, b, 3) >= 3) { out = b; break; }
+  }
+  p.aimFix = { key, a: out };
+  return out;
+}
+
 function primaryAim(p, moveDir, arrived, calls) {
   if (p.jig && p.jig.aim && (!p.jig.out || D(p, p.jig.to) < 3)) return ang(p, p.jig.aim);
   const now = G.time;
@@ -313,7 +330,7 @@ function primaryAim(p, moveDir, arrived, calls) {
   }
   if (p.preAimT === now && p.preAimA !== null) return p.preAimA;
   // 轮看：定时在两个入口间切换准星（看错方向时被拉就不是架枪状态）
-  if (arrived && p.task && p.task.watch) return ang(p, p.task.watch[Math.floor(G.time / p.task.per) % 2]);
+  if (arrived && p.task && p.task.watch) return holdAngle(p, p.task.watch[Math.floor(G.time / p.task.per) % 2]);
   // 架烟：架点方向上有敌方的烟 → 准星放在烟靠自己这边的边缘（出烟就是脸）
   if (arrived && p.task && p.task.aim) {
     const ta = ang(p, p.task.aim);
@@ -325,7 +342,7 @@ function primaryAim(p, moveDir, arrived, calls) {
     }
   }
   // 架枪：保持对准自己的角度
-  if (arrived && p.task && p.task.aim) return ang(p, p.task.aim);
+  if (arrived && p.task && p.task.aim) return holdAngle(p, p.task.aim);
   const pts = G.clearPts[p.team];
   if (pts && pts.length && moveDir !== null) {
     const ck = G.intel[p.team].checked;
@@ -345,7 +362,7 @@ function primaryAim(p, moveDir, arrived, calls) {
     }
     if (bp) return ang(p, bp);
   }
-  if (p.task && p.task.aim && (arrived || D(p, p.task.pos) < 5)) return ang(p, p.task.aim);
+  if (p.task && p.task.aim && (arrived || D(p, p.task.pos) < 5)) return arrived ? holdAngle(p, p.task.aim) : ang(p, p.task.aim);
   if (moveDir !== null) return moveDir;
   if (p.task && p.task.aim) return ang(p, p.task.aim);
   return p.aim;

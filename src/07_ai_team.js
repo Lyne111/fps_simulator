@@ -427,7 +427,8 @@ function attackTick(br, team) {
         setTask(p, { kind: 'plant', pos: P(sp.x, sp.y), aim: null, mode: 'run', label: '去下包' });
         continue;
       }
-      setTask(p, goTask(e.spot, pick(S.retake), p.role === 'entry' ? '突破进点' : '跟进', 'run', { entry: p.role === 'entry', execute: true }));
+      const visible = S.retake.filter(q => losGrid(e.spot.x, e.spot.y, q.x, q.y));
+      setTask(p, goTask(e.spot, pick(visible.length ? visible : S.retake), p.role === 'entry' ? '突破进点' : '跟进', 'run', { entry: p.role === 'entry', execute: true }));
       if (p.role === 'entry') reqUtil(p, 'dash', null, G.time);
     }
     // 坚决突烟：进点路线被防守方的烟封住 → 闪光过烟，突破手冲烟，其余人间隔跟进
