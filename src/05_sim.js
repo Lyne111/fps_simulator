@@ -26,7 +26,7 @@ function resetPlayer(p, pos, facing) {
     coldAngle: null, holdOffset: null, turnCheck: 0, turnNext: 0, spaceNext: 0, yieldUntil: 0, sliceNext: 0,
     x: pos.x, y: pos.y, aim: facing, alive: true, hp: 100, util: { ...ROLES[p.role].util },
     task: null, path: null, pathGoal: null, pathT: -9, spot: {}, tgtId: -1, lastEnemy: null, trade: null, chase: null,
-    utilReq: [], planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, dashUntil: 0,
+    utilReq: [], throwPrep: null, throwHoldUntil: 0, planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, dashUntil: 0,
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9, tagUntil: 0, punchUntil: 0, defuseHeard: -99, bf: null, tapReport: -99, tapBurst: -99, escortUntil: 0, escortBudget: 0, escortStart: 0, waitTick: -1, waitKind: null, baitClear: null, rally: null, rallyFrom: null, throwType: null,
     escape: null,

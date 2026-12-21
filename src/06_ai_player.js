@@ -881,14 +881,23 @@ function playerUpdate(p) {
             }
             u.at = edge;
           }
-          if (u.type === 'dash' || D(p, u.at) < 34) {
+          if (u.type === 'dash' || (u.type === 'wire' && !u.at) || D(p, u.at) < 34) {
             if (!canDeploy(p, u.type)) continue;
             if (p.reloadUntil > now) {
               if (u.at !== G.spike && !(['flash', 'smoke'].includes(u.type) && mollyUrgent(p))) continue;
               p.reloadUntil = 0;
             }
-            if (u.type !== 'dash') { p.aim = ang(p, u.at); }
+            if (u.type !== 'dash' && u.at && D(p, u.at) > 0.8) {
+              const ta = ang(p, u.at), off = Math.abs(adiff(p.aim, ta));
+              if (off > 0.45) {
+                if (p.throwPrep?.u !== u) p.throwPrep = { u, a: ta, until: now + 0.35 };
+                else p.throwPrep.a = ta;
+                if (now < p.throwPrep.until) break;
+              }
+            }
+            p.throwPrep = null;
             if (throwUtil(p, u.type, u.at || p, u.why)) {
+              p.throwHoldUntil = now + 0.12;
               if (u.type !== 'dash' && u.type !== 'wire') log(`${p.name} 投掷${UTIL[u.type].name} → ${zoneName(u.at.x, u.at.y)}`, 'util', p.team);
             }
             p.utilReq.splice(i--, 1);
@@ -1163,8 +1172,16 @@ function playerUpdate(p) {
   } else { p.stuckT = 0; p.excursion = 0; p.lastPos = P(p.x, p.y); }
 
   // ---- 转向 ----
+  const prep = p.throwPrep, alertRate = 8 + 4 * p.st.sense / 100;
+  let rate = tgt ? 11 + 9 * (p.st.aimD / 100) : alert ? alertRate : 5.5;
+  if (prep && !tgt && !p.dodge && !blind && !inEnemyMolly(p) && now < prep.until && p.utilReq.includes(prep.u)) {
+    wantAim = prep.a;
+    rate = Math.max(12, alertRate);
+  } else {
+    p.throwPrep = null;
+    if (!tgt && !alert && !p.dodge && !blind && now < p.throwHoldUntil) wantAim = p.aim;
+  }
   if (wantAim === null) wantAim = idleAim(p, moved ? moveDir : null, !moveTo);
-  const rate = tgt ? 11 + 9 * (p.st.aimD / 100) : alert ? 8 + 4 * (p.st.sense / 100) : 5.5;
   p.aim += clamp(adiff(p.aim, wantAim), -rate * DT, rate * DT);
 }
 
