@@ -2326,6 +2326,24 @@ function escapeFire(p, fire) {
   if (best) p.escape = { fire, goal: best };
   return best;
 }
+function spliceDetour(p, q) {
+  const [n0, n1] = p.path, prevNav = NAV_TEAM;
+  try {
+    NAV_TEAM = smokeOK(p) ? -1 : p.team;
+    // 两段方向点积为负时，绕回旧拐点会掉头。
+    if (n1 && (D(p, n0) < 0.75 || (n0.x - q.x) * (n1.x - n0.x) + (n0.y - q.y) * (n1.y - n0.y) < 0)) {
+      if (!clearLine(q.x, q.y, n1.x, n1.y)) return false;
+      p.path[0] = q;
+    } else {
+      if (!clearLine(q.x, q.y, n0.x, n0.y)) return false;
+      p.path.unshift(q);
+    }
+    return true;
+  } finally {
+    NAV_TEAM = prevNav;
+  }
+}
+
 function stepMove(p, pos, speed) {
   if (!walkP(pos.x, pos.y)) { const [wx, wy] = nearestWalk(pos.x, pos.y); pos = P(wx + 0.5, wy + 0.5); }
   if (pos === p.escape?.goal) {
@@ -2386,7 +2404,7 @@ function stepMove(p, pos, speed) {
     p.spaceNext = G.time + 1.8;
     for (const sign of [1, -1]) {
       const q = sideStep(p, ang(p, n), sign, 0.78);
-      if (q && clearLine(q.x, q.y, n.x, n.y)) { p.path.unshift(q); break; }
+      if (q && spliceDetour(p, q)) break;
     }
   }
   let rem = speed * DT;
@@ -3341,10 +3359,8 @@ function playerUpdate(p) {
     if (front) {
       const sign = Math.sin(ang(p, front) - a) > 0 ? -1 : 1;
       const q = sideStep(p, a - sign * 0.45, sign, 1.25);
-      if (q && D(q, front) > 1 && clearLine(q.x, q.y, p.path[0].x, p.path[0].y)) {
-        p.path.unshift(q);
-        p.spaceNext = now + 1.5;
-      }
+      if (q && D(q, front) > 1) spliceDetour(p, q);
+      p.spaceNext = now + 1.5;
     }
   }
   if (p.dodge) { wantAim = p.dodge.angle; p.intent = '甩头背闪'; }
