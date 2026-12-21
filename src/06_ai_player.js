@@ -368,14 +368,14 @@ function microMove(p, q, speed) {
 
 function burstStep(p, tgt) {
   const a = ang(p, tgt), first = -p.lastSide || (p.id % 2 ? 1 : -1);
-  for (const sign of [first, -first]) {
-    const q = sideStep(p, a, sign, 0.93);
-    if (!q || !losGrid(q.x, q.y, tgt.x, tgt.y)) continue;
+  for (const r of [0.78, 0.56]) for (const sign of [first, -first]) {
+    const q = sideStep(p, a, sign, r);
+    if (!q) continue;
     p.strafeDir = p.lastSide = sign;
-    p.strafeUntil = G.time + 0.28;
+    p.strafeUntil = G.time + (r > 0.6 ? 0.28 : 0.24);
     p.strafeTo = q;
     G.rinfo.strafeBursts++;
-    break;
+    return;
   }
 }
 
@@ -409,27 +409,46 @@ function operatorPlay(p, tgt) {
   return op;
 }
 
-// 仅在架点稳定、入口安静时短暂藏身，报点到达就横拉回原位。
+// 仅在本线出现威胁时藏身。听近脚步、队友交火或闪爆后回架。
 function hiddenHold(p, t, d) {
   const now = G.time;
   if (!t.aim || p.team === G.atk || G.spike.state === 'planted' || timeLeft() < 25 ||
       (p.role !== 'sent' && p.st.sense < 84) || p.saving || p.blastEsc || d > 1.7) return null;
   if (p.hide && D(p.hide.home, t.pos) > 0.4) p.hide = null;
   if (!p.hide && (d > 0.35 || p.stillT < 1 || now < p.hideNext)) return null;
-  const alert = nearestContactDist(p, 3) < 26;
+  const calls = contactsFor(p, 4);
+  if (!p.hide && !calls.length && !G.projs.length) return null;
+  const lane = ang(p, t.aim);
+  const onLine = q => Math.abs(adiff(lane, ang(p, q))) < 0.85;
+  // 队友报点的新鲜度按收到的时间判断，避免通信延迟吞掉回架窗口。
+  const age = c => now - c.t - (c.by === p.id ? 0 : Math.min(2, c.dl * recvMul(p)));
+  const close = calls.some(c => age(c) < 1 && D(p, c) < 9);
+  const fight = calls.some(c => age(c) < 0.6 && D(p, c) < 22 && onLine(c) &&
+    (c.src === 'shot' || (c.src === 'seen' && c.by !== p.id)));
+  const flash = now >= p.blindUntil && G.fx.some(f => f.k === 'flash' && now - f.t < 0.3 && D(p, f) < UTIL.flash.range);
+  const swing = close || fight || flash;
   if (!p.hide) {
-    p.hideNext = now + 15;
-    if (alert || !losGrid(p.x, p.y, t.aim.x, t.aim.y)) return null;
+    if (swing || !losGrid(p.x, p.y, t.aim.x, t.aim.y)) return null;
+    const approach = calls.some(c => onLine(c) && D(p, c) >= 8 && D(p, c) <= 22);
+    const incoming = G.projs.some(pr => {
+      if (pr.team === p.team || D(p, pr) > 15 || pr.t1 - now > 0.9) return false;
+      const k = (now - pr.t0) / (pr.t1 - pr.t0);
+      const q = P(lerp(pr.x0, pr.x, k), lerp(pr.y0, pr.y, k));
+      return onLine(q) && los(p, q);
+    });
+    if (!approach && !incoming) return null;
+    p.hideNext = now + 1;
     for (const sign of [1, -1]) {
       const q = sideStep(p, ang(p, t.aim), sign, 1.1);
       if (!q || losGrid(q.x, q.y, t.aim.x, t.aim.y)) continue;
-      p.hide = { q, home: P(p.x, p.y), until: now + 1.55 };
+      p.hide = { q, home: P(p.x, p.y), until: now + 1.2 };
+      p.hideNext = now + 8;
       G.rinfo.antiFlashPlays++;
       break;
     }
   }
   if (!p.hide) return null;
-  if (alert || now >= p.hide.until) p.hide.out = true;
+  if (swing || now >= p.hide.until) p.hide.out = true;
   if (p.hide.out && d < 0.35) { p.hide = null; return null; }
   p.antiFlash = !p.hide.out;
   p.intent = p.antiFlash ? '藏身防闪' : '横拉回架';
@@ -486,8 +505,9 @@ function playerUpdate(p) {
     p.holdOffset = null;
   if (!free || (tgt && visibleEnemyCount(p) > 1)) p.opPlay = null;
   const op = free && (p.opPlay || tgt?.weapon === 'longbow') && visibleEnemyCount(p) <= 1 ? operatorPlay(p, tgt) : null;
-  if (!free || !tgt || now >= p.strafeUntil || now < p.tagUntil || now < tgt.tagUntil ||
-      D(p, tgt) <= 14 || visibleEnemyCount(p) > 1 || op) {
+  // 横移进掩体会短暂丢失视野，先完成这一步再回到任务路线。
+  if (!free || now >= p.strafeUntil || p.tagUntil - now > 0.16 || op ||
+      (tgt && (tgt.tagUntil - now > 0.16 || D(p, tgt) <= 11 || visibleEnemyCount(p) > 1))) {
     p.strafeDir = 0; p.strafeUntil = 0;
   }
   if (blind) p.tgtId = -1;
@@ -559,19 +579,20 @@ function playerUpdate(p) {
     const sp = p.spot[tgt.id];
     const d = D(p, tgt);
     const confirm = p.lastShotT < sp.first && d > 8 && p.st.aimS >= 82 && p.st.comp >= 78 && nVis === 1;
-    const burst = w.type === 'rifle' && d > 14 && nVis === 1 && now >= tgt.tagUntil && now >= p.tagUntil
-      ? (d > 22 ? 2 : 3) : w.type === 'smg' && d > 12 && nVis === 1 && now >= tgt.tagUntil ? 6 : w.mag;
+    const burst = w.type === 'rifle' && d > 11 && nVis === 1 && tgt.tagUntil - now <= 0.16 && p.tagUntil - now <= 0.16
+      ? (d > 17 ? 2 : 3) : w.type === 'smg' && d > 12 && nVis === 1 && now >= tgt.tagUntil ? 6 : w.mag;
     if (!op && now >= p.baitOpUntil && !p.strafeDir && !p.planting && !p.defusing && !p.dodge &&
-      now >= p.switchUntil && !reloading && now >= sp.ready + (confirm ? (sp.kind === 'hold' ? 0.02 : 0.035) : 0) &&
+      now >= p.switchUntil && !reloading && now >= sp.ready + (confirm ? 0.016 : 0) &&
       now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
       Math.abs(adiff(p.aim, wantAim)) < (confirm ? 0.055 : 0.16) && !(moveTo && w.type === 'sniper')) {
       if (p.spray + 1 < burst || now - p.lastShotT >= recoilReset(w)) {
-        fire(p, tgt);
-        if (free && !moveTo && w.type === 'rifle' && burst <= 3 && p.spray + 1 === burst &&
-            p.mag && tgt.alive && now >= tgt.tagUntil && now >= p.slowUntil) burstStep(p, tgt);
+        fire(p, tgt, confirm);
+        if (free && (!moveTo || p.speed <= 0.6) && !p.jig && !(p.split && !p.split.done) && now >= p.dashUntil &&
+            w.type === 'rifle' && burst <= 3 && p.spray + 1 === burst && p.mag &&
+            tgt.alive && tgt.tagUntil - now <= 0.16 && now >= p.slowUntil) burstStep(p, tgt);
       }
     }
-    if (p.strafeDir && !moveTo) { micro = p.strafeTo; p.intent = '横移重置'; }
+    if (p.strafeDir) { moveTo = null; micro = p.strafeTo; p.intent = '横移重置'; }
     if (moveTo && now - p.lastShotT < 1 && !losGrid(moveTo.x, moveTo.y, tgt.x, tgt.y))
       p.coldAngle = { x: tgt.x, y: tgt.y, until: now + 1.4 };
   } else {
@@ -597,6 +618,8 @@ function playerUpdate(p) {
         }
         // 准星对着闪光来的方向，复明时就是架枪状态
         if (p.blindFrom) wantAim = ang(p, p.blindFrom);
+      } else if (p.strafeDir) {
+        micro = p.strafeTo; p.intent = '收身重置'; wantAim = ang(p, p.lastEnemy);
       } else if (p.bf && now < p.bf.until) {
         // 听声打烟：对着烟里脚步的位置扫一小串
         wantAim = ang(p, p.bf.c); p.intent = '对烟里的脚步开枪';
@@ -698,7 +721,7 @@ function playerUpdate(p) {
             const d = D(p, t.pos);
             const cover = free && !tr && t.kind === 'go' && hiddenHold(p, t, d);
             if (cover) {
-              micro = cover; mode = p.antiFlash ? 'walk' : 'run'; wantAim = ang(p, t.aim);
+              micro = cover; mode = 'run'; wantAim = ang(p, t.aim);
             } else if (t.kind === 'plant' && d < 0.5 && isPlantable(p.x, p.y) && G.spike.carrier === p.id) {
               p.planting = true; p.plantProg = 0; p.intent = '下包中';
               noise(p, 25, 'heard');
@@ -740,8 +763,9 @@ function playerUpdate(p) {
     if (G.spike.defProg >= RULES.defuseTime) { defuseSpike(p); return; }
   }
   // ---- 准星摆放：按搜点顺序预瞄（平滑 / 分段） ----
-  if (taskMove && G.phase === 'live' && wantAim === null) {
-    if (p.path === null || !p.path) ensurePath(p, moveTo);
+  if (taskMove && moveTo && !p.pick && G.phase === 'live' && wantAim === null) {
+    // 换任务先刷新路径，避免切角横步仍沿上一条路线。
+    ensurePath(p, moveTo);
     const retake = p.team !== G.atk && G.spike.state === 'planted';
     const pa = preAim(p, retake ? { ...p.task, mode: 'run' } : p.task);
     if (pa) {
@@ -770,16 +794,17 @@ function playerUpdate(p) {
   }
   // 换向时避免沿刚走过的枪线立即折返。先稳住准星，再按最新任务走。
   if (moveTo && !tgt && free && !(p.trade?.until > now) && !p.jig && !(p.bolt?.until > now) &&
-      p.task?.kind === 'go' && !p.task.entry && !smokeOK(p) && !p.opPlay &&
+      (p.task?.kind === 'go' || p.task?.kind === 'plant') && now >= p.dashUntil && !smokeOK(p) && !p.opPlay &&
       (p.team === G.atk || G.spike.state !== 'planted')) {
     ensurePath(p, moveTo);
     if (p.path?.length && now >= p.turnNext && p.trail.length >= 5) {
-      const next = p.path[0];
-      const backtrack = p.trail.slice(-7, -2).some(prev =>
+      // 回撤时看整段行进方向，略过近在脚下的过渡点。
+      const next = p.path.find(q => D(p, q) > 0.6) || p.path[0];
+      const backtrack = p.trail.slice(-10, -2).some(prev =>
         D(p, prev) > 0.85 && Math.abs(adiff(ang(p, prev), ang(p, next))) < 0.38);
       if (D(p, next) > 0.6 && backtrack) {
-        p.turnCheck = now + 0.16;
-        p.turnNext = now + 2.1;
+        p.turnCheck = now + (p.task.entry ? 0.1 : 0.18);
+        p.turnNext = now + 1.8;
       }
     }
     if (p.path?.length && now < p.turnCheck) {

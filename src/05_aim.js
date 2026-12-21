@@ -136,7 +136,7 @@ function preAim(p, t) {
     if (p.seg?.i !== cur.i && Math.abs(adiff(p.aim, a)) < 0.25) ck.set(cur.i, now);
     if (p.seg && p.seg.i === cur.i) {
       // 分段：到切角位置后站定看一会儿
-      if (!p.seg.until) { p.seg.until = now + 0.14; G.v10.segStop++; }
+      if (!p.seg.until) { p.seg.until = now + 0.26; G.v10.segStop++; }
       if (now < p.seg.until) return { aim: a + p.xErr, stop: true, walk: true, label: `分段清点 ${p.pre.n}/${p.pre.tot}` };
       ck.set(cur.i, now); p.seg = null;
     }

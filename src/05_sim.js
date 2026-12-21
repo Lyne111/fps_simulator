@@ -182,7 +182,7 @@ function aimSkill(p, t) {
   if (t.speed > 1.5) ws *= 0.5;
   return clamp((p.st.aimS * ws + p.st.aimD * (1 - ws) + currentForm(p)) / 100, 0, 1);
 }
-function hitChance(p, t, d, w) {
+function hitChance(p, t, d, w, confirmed = false) {
   const a = aimSkill(p, t);
   let pc = w.acc * (0.3 + 0.7 * a);
   pc *= 1 / (1 + Math.pow(d / (w.eff * (0.75 + 0.5 * a)), 2));
@@ -199,6 +199,7 @@ function hitChance(p, t, d, w) {
   else if (p.stillT < 0.2) pc *= 0.7 + 0.28 * (p.st.stop / 100);  // 刚急停：急停越好越准
   const stress = (p.hp < 40 ? 1 : 0) + (alive(p.team).length === 1 ? 1 : 0);
   pc *= 1 - stress * 0.07 * (1 - p.st.comp / 100);
+  if (confirmed) pc *= 1.05;
   return clamp(pc, 0.02, 0.96);
 }
 // 换弹：从备弹里补；备弹打光就是"没子弹"
@@ -215,7 +216,7 @@ function finishReload(p) {
 function recoilReset(w) {
   return w.type === 'smg' ? 0.30 : w.type === 'rifle' ? 0.32 : 0.38;
 }
-function fire(p, t) {
+function fire(p, t, confirm = false) {
   const w = WEAPONS[p.weapon];
   if (G.time - p.lastShotT >= recoilReset(w)) p.spray = 0; else p.spray++;
   p.lastShotT = G.time;
@@ -224,13 +225,15 @@ function fire(p, t) {
   if (p.mag <= 0) startReload(p);
   noise(p, 45, 'shot', p.spray === 0);
   const d = D(p, t);
-  const hc = hitChance(p, t, d, w);
+  // 确认收益仅本次射击有效，转火连喷和盲射不继承。
+  const confirmed = confirm && p.spray === 0 && p.speed < 0.6;
+  const hc = hitChance(p, t, d, w, confirmed);
   const hit = rng() < hc;
   let tx = t.x, ty = t.y, head = false;
   if (hit) {
     const a = aimSkill(p, t);
     let hs = 0.1 + 0.32 * a;
-    if (p.spray === 0) hs *= 1.25;
+    if (p.spray === 0) hs *= confirmed ? 1.31 : 1.25;
     if (p.spray > 3) hs *= 0.6;
     if (coverBetween(p, t)) hs *= 1.6;
     head = rng() < clamp(hs, 0, 0.8);
