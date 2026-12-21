@@ -73,7 +73,19 @@ function stepMove(p, pos, speed) {
     p.pathGoal = null;
     p.path = [pos];
   } else ensurePath(p, pos);
+  if (!p.path?.length && p.task?.retakeCover && D(p, pos) < 2) {
+    // 包旁的预设掩护点不可达时留在本侧，给拆包手让出过道。
+    p.task.pos = P(p.x, p.y);
+    return true;
+  }
   if (!p.path || !p.path.length) return false;
+  // 三人堵在同一个拐角，后排短停让前排先走。补枪和强拆照常通过。
+  if (p.stuckT > 2 && p.excursion < 0.3 && p.task?.kind === 'go' && !p.task.interrupt &&
+      !(p.trade && G.time < p.trade.until) && matesOf(p).filter(m => D(p, m) < 0.65).length >= 2) {
+    p.yieldUntil = G.time + 0.45;
+    p.path = null;
+    return true;
+  }
   // 两人挤在同一拐角时，不必同时踩到格心。只在下一段可直达时略过中间点。
   // 一段时间没有净位移时重新从当前位置寻路，保留原三秒检测。
   if (p.stuckT > 1 && D(p, p.lastPos) < 0.22 && G.time - p.pathT > 0.9 &&
@@ -98,6 +110,16 @@ function stepMove(p, pos, speed) {
     if (enemySmokeAt(ahead.x, ahead.y, p.team)) { p.waitSmokeT = G.time; p.intent = '等烟散'; return true; }
   }
   // 走不出拥挤的拐角时换到侧边，再接回原路线。保留三秒卡住检测。
+  // 护拆者被固定的拆包人挡住时，就近守侧角，不穿过队友再回头。
+  if (p.stuckT > 0.7 && p.excursion < 0.75 && G.time >= p.spaceNext && p.task?.kind === 'go' && pos === p.task.pos &&
+      matesOf(p).some(m => m.defusing && D(p, m) < 0.8)) {
+    const a = ang(p, G.spike);
+    const q = sideStep(p, a, 1, 1.5) || sideStep(p, a, -1, 1.5);
+    p.task.pos = q || P(p.x, p.y);
+    p.spaceNext = G.time + 1.5;
+    p.path = null;
+    return true;
+  }
   if (p.stuckT > 1.1 && p.excursion < 0.75 && G.time >= p.spaceNext &&
       !inEnemyMolly(p) && G.time - (p.waitSmokeT || -9) > 1) {
     const n = p.path[0];
@@ -194,13 +216,38 @@ function visibleEnemyCount(p) { let n = 0; for (const id in p.spot) if (p.spot[i
 
 // 没有交火目标时的视线方向：最近情报 > 未检查的常见点位 > 任务朝向 > 移动方向
 function idleAim(p, moveDir, arrived) {
+  const calls = contactsFor(p, 4);
+  const main = primaryAim(p, moveDir, arrived, calls);
+  if (!calls.length || main == null || p.jig || G.time - p.lastHitT < 1.3) return main;
+  const nearby = matesOf(p).filter(m => D(m, p) < 5 && !m.planting && !m.defusing);
+  const covered = a => nearby.some(m => Math.abs(adiff(m.aim, a)) < 0.48);
+  // 同时到位时只让一人转头，避免两人跟着彼此的准星来回换边。
+  const keeper = nearby.some(m => Math.abs(adiff(m.aim, main)) < 0.48 &&
+    (m.stillT > p.stillT || (m.stillT === p.stillT && m.id < p.id) || Math.abs(adiff(p.aim, main)) > 0.48));
+  if (!keeper) return main;
+  // 不因墙后的旧报点放掉已经通视的近角。
+  const direct = calls.some(c => D(p, c) < 14 && los(p, c) && Math.abs(adiff(main, ang(p, c))) < 0.48);
+  for (const c of calls.sort((a, b) => b.t - a.t)) {
+    const a = ang(p, c);
+    if (D(p, c) > 24 || Math.abs(adiff(main, a)) <= 0.65 || covered(a)) continue;
+    const open = losGrid(p.x, p.y, c.x, c.y);
+    if (!open && (direct || G.time - c.t > 2)) continue;
+    const side = open ? a : edgeOf(p, c).a;
+    if (!covered(side) && Math.abs(adiff(main, side)) > 0.65) return side;
+  }
+  return main;
+}
+function primaryAim(p, moveDir, arrived, calls) {
   if (p.jig && p.jig.aim && (!p.jig.out || D(p, p.jig.to) < 3)) return ang(p, p.jig.aim);
   const now = G.time;
   // 对方刚躲回去：准星停在他消失的那条墙边
   if (p.lastEnemy && now - p.lastEnemy.t < 2.2) return losGrid(p.x, p.y, p.lastEnemy.x, p.lastEnemy.y) ? ang(p, p.lastEnemy) : edgeOf(p, p.lastEnemy).a;
-  if (now - p.lastHitT < 1.3 && p.lastHitBy >= 0) return ang(p, byId(p.lastHitBy));
+  if (now - p.lastHitT < 1.3) {
+    const hit = calls.find(c => c.id === p.lastHitBy);
+    if (hit) return ang(p, hit);
+  }
   let best = null, bd = 99;
-  for (const c of contactsFor(p, 4)) {
+  for (const c of calls) {
     const d = D(p, c);
     if (d < 24 && d < bd && losGrid(p.x, p.y, c.x, c.y)) { bd = d; best = c; }
   }
@@ -208,7 +255,7 @@ function idleAim(p, moveDir, arrived) {
   // 移动中：已知敌人位置（队友报点/侦察）在前方 → 提前预瞄
   if (moveDir !== null) {
     let kb = null, kd = 22;
-    for (const c of contactsFor(p, 4)) {
+    for (const c of calls) {
       const d = D(p, c);
       if (d < kd && Math.abs(adiff(moveDir, ang(p, c))) < 1.3) { kd = d; kb = c; }
     }
@@ -467,7 +514,7 @@ function offsetLine(p, a, holding) {
   p.spaceNext = G.time + 0.5;
   for (const m of matesOf(p)) {
     const d = D(p, m), delta = ang(p, m) - a;
-    if (d > 4 || d < 0.7 || Math.cos(delta) < 0 || Math.abs(d * Math.sin(delta)) > 0.38 || !losGrid(p.x, p.y, m.x, m.y)) continue;
+    if (d > 4 || d < 0.2 || Math.cos(delta) < 0 || Math.abs(d * Math.sin(delta)) > 0.38 || !losGrid(p.x, p.y, m.x, m.y)) continue;
     const sign = Math.sin(delta) > 0 ? -1 : 1;
     const q = sideStep(p, a, sign, holding ? 0.32 : 0.62);
     if (!q || (holding && D(q, p.task.pos) > 0.35)) continue;
@@ -475,6 +522,53 @@ function offsetLine(p, a, holding) {
     return q;
   }
   return null;
+}
+
+// 两人任务终点重叠时，后到者改守侧位，避免下一帧又走回原点。
+function spreadHold(p, t) {
+  if (t.kind !== 'go' || t.interrupt || t.retakeCover || t.save || t.hunt || t.blast || p.jig || G.time < p.spaceNext) return;
+  for (const m of matesOf(p)) {
+    if (D(p, m) > (m.planting ? 1.6 : 1.1) || (!m.planting && (m.speed > 1 || m.id > p.id))) continue;
+    if (!m.planting && t.covered && D(p, m) > 0.9) continue;
+    if (D(t.pos, m) > (m.planting ? 1.6 : 1.15)) continue;
+    const a = t.aim ? ang(p, t.aim) : p.aim;
+    for (const sign of [1, -1]) {
+      const q = sideStep(p, a, sign, m.planting ? 1.8 : 1.25);
+      if (!q || D(q, m) < (m.planting ? 1.4 : 1.1)) continue;
+      t.pos = q;
+      p.spaceNext = G.time + 1;
+      return;
+    }
+  }
+}
+// 同一轮脱节最多等一次，重新汇合后才恢复等待额度。
+function waitEscort(p, now) {
+  if (G.spike.carrier !== p.id || timeLeft() <= 26 || p.saving || inEnemyMolly(p)) return false;
+  const refused = p.trade?.aimOnly && now < p.trade.until;
+  const mates = matesOf(p);
+  if (!refused && (!mates.length || mates.some(m => D(p, m) < (p.escortUntil ? 9 : 12)))) {
+    if (mates.some(m => D(p, m) < 9)) p.escortUntil = 0;
+    return false;
+  }
+  if (!refused && p.task?.kind !== 'plant' && !p.task?.execute) return false;
+  if (!p.escortUntil) {
+    p.escortUntil = now + 3.5;
+    const mate = mates.sort((a, b) => D(p, a) - D(p, b))[0];
+    p.rally = mate && P(mate.x, mate.y);
+  }
+  return now < p.escortUntil;
+}
+function staleFlash(p, u) {
+  const lead = u.leadId == null ? p : byId(u.leadId);
+  if (!lead.alive || D(lead, u.at) > 16 || smokeAt(u.at.x, u.at.y)) return true;
+  const threats = contactsFor(p, 4).filter(c => D(c, u.at) < 10);
+  if (threats.length) return threats.every(c => !los(c, u.at));
+  if (!u.through && smokeBlocks(lead.x, lead.y, u.at.x, u.at.y) && !matesOf(p).some(m => D(m, u.at) < 8 && los(m, u.at))) return true;
+  if (G.brains[p.team].phase === 'control' && !matesOf(p).some(m => D(m, u.at) < 10)) return true;
+  if (!u.through && D(lead, u.at) > 12 && !los(lead, u.at)) return true;
+  return G.clearPts[p.team].some((q, i) => D(q, u.at) < 3 &&
+    G.time - (G.intel[p.team].checked.get(i) ?? -99) < 3) ||
+    matesOf(p).some(m => D(m, u.at) < 3 && los(m, u.at));
 }
 
 function playerUpdate(p) {
@@ -629,11 +723,20 @@ function playerUpdate(p) {
         micro = p.strafeTo; p.intent = '收身重置'; wantAim = ang(p, p.lastEnemy);
       } else if (p.bf && now < p.bf.until) {
         // 听声打烟：对着烟里脚步的位置扫一小串
-        wantAim = ang(p, p.bf.c); p.intent = '对烟里的脚步开枪';
-        if (now >= (p.nextShot || 0) && p.mag > 0 && !p.reloadUntil) fireBlind(p, p.bf.c);
+        wantAim = ang(p, p.bf.c); p.intent = p.bf.spike ? '穿烟压拆' : '对烟里的脚步开枪';
+        if (now >= p.throwUntil && now >= (p.nextShot || 0) && p.mag > 0 && !p.reloadUntil &&
+            (!p.bf.spike || Math.abs(adiff(p.aim, wantAim)) < 0.25)) fireBlind(p, p.bf.c);
       } else {
+        // 用听到的起拆时间估算半拆，不查询烟内是否仍有人拆。
+        const age = now - p.tapReport;
+        if (p.team === G.atk && G.spike.state === 'planted' && age > 0.25 && age < RULES.defuseTime &&
+            (p.tapBurst < p.tapReport || (age >= RULES.defuseHalf && p.tapBurst < p.tapReport + RULES.defuseHalf)) && now >= p.throwUntil && !p.reloadUntil && p.mag > 0 &&
+            smokeAt(G.spike.x, G.spike.y) && D(p, G.spike) < 19 && losGrid(p.x, p.y, G.spike.x, G.spike.y)) {
+          p.tapBurst = now;
+          p.bf = { spike: true, c: P(G.spike.x, G.spike.y), until: now + (age >= RULES.defuseHalf ? 0.7 : 0.45) };
+        }
         // 听到烟里有跑步声：架着的人可能直接打提前枪
-        if (p.speed < 0.5 && p.mag > 3 && !p.reloadUntil && p.ammo >= w.mag) {
+        if (p.tapBurst !== now && p.speed < 0.5 && p.mag > 3 && !p.reloadUntil && p.ammo >= w.mag) {
           const c = contactsFor(p, 0.7).find(c => c.src === 'heard' && c.run && c.t !== p.bfT && D(p, c) < 14 && losGrid(p.x, p.y, c.x, c.y) && smokeBlocks(p.x, p.y, c.x, c.y));
           if (c) {
             p.bfT = c.t;
@@ -641,13 +744,25 @@ function playerUpdate(p) {
           }
         }
         // 空闲时换弹
-        if (!p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.lastEnemy || now - p.lastEnemy.t > 1.2)) p.reloadUntil = now + w.reload;
+        if (p.tapBurst !== now && now >= p.throwUntil && !p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.mag || !p.lastEnemy || now - p.lastEnemy.t > 1.2)) p.reloadUntil = now + w.reload;
         // 投掷道具
         for (let i = 0; i < p.utilReq.length; i++) {
           const u = p.utilReq[i];
-          if (now < u.time) continue;
-          if (now > u.time + 8 || !p.util[u.type]) { p.utilReq.splice(i--, 1); continue; }
+          if (now < u.time || p.tapBurst === now) continue;
+          if (now > u.time + (u.type === 'flash' ? 3.5 : 8) || !p.util[u.type] ||
+              (u.type === 'flash' && staleFlash(p, u))) { p.utilReq.splice(i--, 1); continue; }
+          if (u.type === 'molly' && !legalMolly(p, u.at)) {
+            // 赶往投点途中只短暂保留同区请求；目标过远或已经过时就撤单。
+            if (now < u.time + 2 && D(p, u.at) <= 19 && p.speed > 0.5) continue;
+            p.utilReq.splice(i--, 1);
+            continue;
+          }
           if (u.type === 'dash' || D(p, u.at) < 34) {
+            if (!canDeploy(p, u.type)) continue;
+            if (p.reloadUntil > now) {
+              if (u.at !== G.spike && !(['flash', 'smoke'].includes(u.type) && mollyUrgent(p))) continue;
+              p.reloadUntil = 0;
+            }
             if (u.type !== 'dash') { p.aim = ang(p, u.at); }
             if (throwUtil(p, u.type, u.at || p)) {
               if (u.type !== 'dash' && u.type !== 'wire') log(`${p.name} 投掷${UTIL[u.type].name} → ${zoneName(u.at.x, u.at.y)}`, 'util', p.team);
@@ -657,7 +772,7 @@ function playerUpdate(p) {
           }
         }
         // 补枪 / 追击
-        const tr = p.trade && now < p.trade.until && byId(p.trade.id).alive && !p.saving ? p.trade : null;
+        const tr = !p.task?.interrupt && p.trade && now < p.trade.until && byId(p.trade.id).alive && !p.saving ? p.trade : null;
         let holdStill = false;
         if (op || (p.opPlay && !p.opPlay.swing)) {
           wantAim = p.opPlay.a;
@@ -676,7 +791,13 @@ function playerUpdate(p) {
         } else if (tr && tr.act === 'fall' && tr.back) {
           moveTo = tr.back; mode = 'run'; wantAim = ang(p, tr); p.intent = '后撤避开交叉火力';
           if (D(p, tr.back) < 0.5) tr.act = 'hold';
-        } else if (p.chase && now < p.chase.until && !p.saving) {
+        } else if (waitEscort(p, now)) {
+          p.chase = null;
+          p.intent = '带包等队友';
+          if (p.rally && D(p, p.rally) > 10 && !p.pick) {
+            moveTo = p.rally; mode = 'walk'; p.intent = '带包回集合';
+          }
+        } else if (!p.task?.interrupt && p.chase && now < p.chase.until && !p.saving) {
           moveTo = p.chase; mode = 'walk'; wantAim = ang(p, p.chase); p.intent = '追击';
           if (D(p, p.chase) < 1) p.chase = null;
         } else {
@@ -686,7 +807,7 @@ function playerUpdate(p) {
             holdStill = losGrid(p.x, p.y, tr.x, tr.y);
             p.intent = `架住 ${byId(tr.id).name} 的出口`;
           } else p.trade = null;
-          if (p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && !p.blastEsc && p.st.aggr > 62 && p.hp > 60 && (p.team === G.atk || G.spike.state === 'planted') &&
+          if (!p.task?.interrupt && p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && !p.blastEsc && p.st.aggr > 62 && p.hp > 60 && (p.team === G.atk || G.spike.state === 'planted') &&
             alive(p.team).length >= alive(1 - p.team).length && rng() < 0.03 + p.st.aggr / 2500) {
             p.chase = { x: p.lastEnemy.x, y: p.lastEnemy.y, until: now + 2.5 };
           }
@@ -725,6 +846,7 @@ function playerUpdate(p) {
             }
           }
           if (t && !p.jig) {
+            if (free && !tr) spreadHold(p, t);
             const d = D(p, t.pos);
             const cover = free && !tr && t.kind === 'go' && hiddenHold(p, t, d);
             if (cover) {
@@ -770,7 +892,7 @@ function playerUpdate(p) {
     if (G.spike.defProg >= RULES.defuseTime) { defuseSpike(p); return; }
   }
   // ---- 准星摆放：按搜点顺序预瞄（平滑 / 分段） ----
-  if (taskMove && moveTo && !p.pick && G.phase === 'live' && wantAim === null) {
+  if (taskMove && moveTo && !p.task.interrupt && !p.pick && G.phase === 'live' && wantAim === null) {
     // 换任务先刷新路径，避免切角横步仍沿上一条路线。
     ensurePath(p, moveTo);
     const retake = p.team !== G.atk && G.spike.state === 'planted';
@@ -825,7 +947,26 @@ function playerUpdate(p) {
       moveTo = p.dryBack.pos; mode = 'run'; p.intent = '没子弹撤退';
     } else p.dryBack = null;
   } else p.dryBack = null;
+  // 汇流时后排横移一小步，保留前进分量，不拦补枪和拆包。
+  if (taskMove && moveTo && free && !micro && !p.seg && !p.jig && !p.saving && !p.blastEsc && !p.hunting &&
+      p.task.kind === 'go' && !p.task.interrupt && D(p, moveTo) > 2 &&
+      now >= p.spaceNext && p.path?.length && !(p.trade && now < p.trade.until)) {
+    const a = ang(p, p.path[0]);
+    const front = matesOf(p).find(m => D(p, m) < 1.12 && Math.cos(ang(p, m) - a) > 0.15);
+    if (front) {
+      const sign = Math.sin(ang(p, front) - a) > 0 ? -1 : 1;
+      const q = sideStep(p, a - sign * 0.45, sign, 1.25);
+      if (q && D(q, front) > 1 && clearLine(q.x, q.y, p.path[0].x, p.path[0].y)) {
+        p.path.unshift(q);
+        p.spaceNext = now + 1.5;
+      }
+    }
+  }
   if (p.dodge) { wantAim = p.dodge.angle; p.intent = '甩头背闪'; }
+  if (taskMove && now < p.yieldUntil && p.task.kind === 'go' && !p.task.interrupt &&
+      !inEnemyMolly(p) && !mollyUrgent(p) && !p.blastEsc && !p.pick) {
+    moveTo = null; p.intent = '让队友先过';
+  }
   // ---- 移动 ----
   let moved = false;
   // 闪光刚结束：先在掩体边稳住 0.8 秒，再按原任务走

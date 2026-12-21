@@ -23,12 +23,12 @@ function resetPlayer(p, pos, facing) {
   Object.assign(p, {
     strafeDir: 0, strafeUntil: 0, strafeTo: null, lastSide: 0, antiFlash: false, hide: null, hideNext: 0,
     soundMask: false, maskUntil: 0, maskCounted: false, baitOpUntil: 0, opPlay: null, opNext: 0,
-    coldAngle: null, holdOffset: null, turnCheck: 0, turnNext: 0, spaceNext: 0, sliceNext: 0,
+    coldAngle: null, holdOffset: null, turnCheck: 0, turnNext: 0, spaceNext: 0, yieldUntil: 0, sliceNext: 0,
     x: pos.x, y: pos.y, aim: facing, alive: true, hp: 100, util: { ...ROLES[p.role].util },
     task: null, path: null, pathGoal: null, pathT: -9, spot: {}, tgtId: -1, lastEnemy: null, trade: null, chase: null,
     utilReq: [], planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, dashUntil: 0,
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
-    speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9, tagUntil: 0, punchUntil: 0, defuseHeard: -99,
+    speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9, tagUntil: 0, punchUntil: 0, defuseHeard: -99, bf: null, tapReport: -99, tapBurst: -99, escortUntil: 0, rally: null, throwType: null,
     escape: null,
     silent: false, switchUntil: 0, bolt: null, dodge: null, baitEnd: 0, tradeEnd: 0, pickupEnd: 0,
     excursion: 0, stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
@@ -278,15 +278,18 @@ function fireBlind(p, c) {
   p.lastShotT = G.time; p.nextShot = G.time + 1 / w.rate; p.mag--;
   if (p.mag <= 0) startReload(p);
   noise(p, 45, 'shot', p.spray === 0);
-  const e = byId(p.bf.id);
+  // 先确定散布落点，再做命中检测；断拆没有目标 ID。
+  const sweep = p.bf.spike;
+  const at = sweep ? P(c.x + rr(-0.85, 0.85), c.y + rr(-0.85, 0.85)) : c;
+  const e = sweep ? alive(1 - p.team).find(q => D(q, at) < 0.48 && losGrid(p.x, p.y, q.x, q.y)) : byId(p.bf.id);
   let hit = false;
   if (e && e.alive && D(e, c) < 1.5) {
     const d = D(p, e);
-    hit = rng() < hitChance(p, e, d, w) * 0.2;
+    hit = rng() < hitChance(p, e, d, w) * (sweep ? 1 : 0.2);
     if (hit) { e.smokeShotT = G.time; p.stats.hits++; damage(e, d > w.eff * 1.2 ? Math.round(w.body * w.falloff) : w.body, p, false, w.name); }
   }
   const off = rr(-1.2, 1.2), a = ang(p, c) + Math.PI / 2;
-  G.fx.push({ k: 'tracer', x1: p.x, y1: p.y, x2: c.x + (hit ? 0 : Math.cos(a) * off), y2: c.y + (hit ? 0 : Math.sin(a) * off), t: G.time, hit, head: false, team: p.team, type: w.type });
+  G.fx.push({ k: 'tracer', x1: p.x, y1: p.y, x2: sweep ? at.x : c.x + (hit ? 0 : Math.cos(a) * off), y2: sweep ? at.y : c.y + (hit ? 0 : Math.sin(a) * off), t: G.time, hit, head: false, team: p.team, type: w.type });
 }
 function damage(t, dmg, src, head, wname) {
   if (!t.alive) return;
@@ -428,18 +431,24 @@ function tradeDecision(m, k, victim) {
 }
 
 // ---------- 道具 ----------
+const legalMolly = (p, at) => D(p, at) <= 19 && losGrid(p.x, p.y, at.x, at.y);
+const canDeploy = (p, type) => G.time >= p.throwUntil ||
+  (type === 'smoke' && p.role === 'ctrl' && p.throwType === 'smoke');
 function throwUtil(p, type, target) {
-  if (!p.util[type]) return false;
+  if (!p.util[type] || p.reloadUntil > G.time || !canDeploy(p, type) ||
+      (type === 'molly' && !legalMolly(p, target))) return false;
   p.util[type]--;
   if (type === 'dash') { p.dashUntil = G.time + UTIL.dash.dur; return true; }
   const err = (1 - p.st.util / 100) * 2 + 0.25;
   const a = rng() * Math.PI * 2, e = rng() * err;
   let to = P(target.x + Math.cos(a) * e, target.y + Math.sin(a) * e);
   if (!walkP(to.x, to.y)) { const [nx, ny] = nearestWalk(to.x, to.y); to = P(nx + 0.5, ny + 0.5); }
+  if (type === 'molly' && !legalMolly(p, to)) to = P(target.x, target.y);
+  p.throwType = type;
+  p.throwUntil = G.time + 0.45;
   if (type === 'wire') { placeWire(p, to); return true; }
   const d = D(p, to);
   G.projs.push({ type, team: p.team, owner: p.id, x0: p.x, y0: p.y, x: to.x, y: to.y, t0: G.time, t1: G.time + 0.25 + d / 16 });
-  p.throwUntil = G.time + 0.45;
   return true;
 }
 function placeWire(p, at) {
@@ -519,7 +528,7 @@ function enemySmokeAt(x, y, team) {
 }
 // 什么时候可以穿烟：进攻方时间不够、防守方来不及拆包、保枪
 function smokeOK(p) {
-  if (p.saving) return true;
+  if (p.saving || p.task?.interrupt) return true;
   if (G.time < (p.diveUntil || 0)) return true;
   if (p.pushFrom && G.time >= p.pushFrom && G.time < p.pushUntil) return true;
   const tl = timeLeft();
