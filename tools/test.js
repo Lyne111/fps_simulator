@@ -1,13 +1,35 @@
 // 无头批量测试：node tools/test.js [场数] [起始种子] [地图 port|mist]
-const fs = require('fs'), path = require('path'), vm = require('vm');
+const fs = require('fs'), path = require('path');
 const dir = path.join(__dirname, '..', 'src');
 const files = fs.readdirSync(dir).filter(f => /^0[1-8]_.*\.js$/.test(f)).sort();
 const code = files.map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
 const N = +process.argv[2] || 5, S0 = +process.argv[3] || 1, MAPID = process.argv[4] || 'port';
 const harness = `
-const out = { v7: {}, still: [], how: {}, fl: {}, smoke: {}, teamInfo: [{}, {}], names: TEAMS.map(t => t.name), matches: [], rounds: [], players: {}, stuck: 0, util: {}, duel: { n: 0, hw: 0 }, tradeLog: {} };
+const out = { v7: {}, still: [], how: {}, fl: {}, smoke: {}, teamInfo: [{}, {}], names: TEAMS.map(t => t.name), matches: [], rounds: [], players: {}, stuck: 0, duel: { n: 0, hw: 0 }, tradeLog: {} };
 loadMap(MAPID);
 out.sv = (() => { let n = 0; const A = [], B = []; for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) if (walk(x, y)) { const z = plantZ[y * MW + x]; if (z === 1) A.push([x + .5, y + .5]); if (z === 2) B.push([x + .5, y + .5]); } for (const a of A) for (const b of B) if (losGrid(a[0], a[1], b[0], b[1])) n++; return n; })();
+// 只在无头测试跟踪连续暴露。每个观察者与报点单独计段，丢失条件立即中断。
+out.back = { move: 0, retreat: 0, hold: 0 };
+const update = playerUpdate, exposed = new WeakMap();
+playerUpdate = function(p) {
+  const x = p.x, y = p.y;
+  update(p);
+  if (!p.alive || G.phase !== 'live') return;
+  const prev = G.t <= DT ? null : exposed.get(p), next = new Map();
+  exposed.set(p, next);
+  for (const c of contactsFor(p, 2.5)) {
+    if (D(p, c) > 22 || !losGrid(p.x, p.y, c.x, c.y)) continue;
+    const axis = ang(p, c);
+    if (Math.abs(adiff(p.aim, axis)) <= FOV_HALF ||
+        matesOf(p).some(m => D(m, p) < 5 && Math.abs(adiff(m.aim, ang(m, c))) < 0.6)) continue;
+    const ticks = (prev?.get(c.id) || 0) + 1;
+    next.set(c.id, ticks);
+    if (ticks === Math.ceil(0.4 / DT)) {
+      const retreat = Math.abs(adiff(Math.atan2(p.y - y, p.x - x), axis)) > 2.1;
+      out.back[p.speed <= 0.5 ? 'hold' : retreat ? 'retreat' : 'move']++;
+    }
+  }
+};
 const t0 = Date.now();
 for (let s = S0; s < S0 + N; s++) {
   simMatch(s);
@@ -31,14 +53,11 @@ for (let s = S0; s < S0 + N; s++) {
     for (const k of ['tr', 'trd', 'hw', 'hl', 'pw', 'pl', 'loud']) o[k] = (o[k] || 0) + p.stats[k];
     o.k += p.stats.k; o.d += p.stats.d; o.a += p.stats.a; o.dmg += p.stats.dmg; o.r += p.stats.rounds; o.hs += p.stats.hs; o.hits += p.stats.hits; o.fk += p.stats.fk;
   }
-  for (const l of G.log) { const m = l.msg.match(/投掷(\\S+?) →/); if (m) out.util[m[1]] = (out.util[m[1]] || 0) + 1; }
 }
 out.ms = Date.now() - t0;
-out;
+return out;
 `;
-const ctx = { console, S0, N, MAPID };
-vm.createContext(ctx);
-const res = vm.runInContext(code + '\n' + harness, ctx);
+const res = Function('S0', 'N', 'MAPID', code + '\n' + harness)(S0, N, MAPID);
 const R = res.rounds;
 const pct = (n, d) => (100 * n / Math.max(1, d)).toFixed(1) + '%';
 console.log('比赛', res.matches.map(m => `#${m.seed} ${m.score.join(':')}`).join('  '));
@@ -51,7 +70,21 @@ console.log(`平均回合时长 ${(R.reduce((s, r) => s + r.dur, 0) / R.length).
 const bp = {};
 for (const r of R) { const o = bp[r.plan] || (bp[r.plan] = [0, 0]); o[0]++; if (r.atkWin) o[1]++; }
 console.log('战术', Object.entries(bp).map(([k, v]) => `${k} ${v[0]}局 胜${pct(v[1], v[0])}`).join('  '));
-console.log('道具', JSON.stringify(res.util));
+const counters = { util: {}, flashBy: {}, flashDrop: {}, mollyMode: {}, mollyBy: {}, mollyDrop: {} };
+for (const { info } of R) {
+  for (const [key, out] of Object.entries(counters)) {
+    for (const [k, v] of Object.entries(info[key])) {
+      if (Array.isArray(v)) {
+        const row = out[k] ||= [0, 0, 0];
+        v.forEach((n, i) => row[i] += n);
+      } else out[k] = (out[k] || 0) + v;
+    }
+  }
+}
+for (const k of ['toSave', 'toMix', 'toTempo', 'mollyMultiWall', 'reloadThrow'])
+  counters[k] = R.reduce((s, r) => s + r.info[k], 0);
+console.log('道具与超时', JSON.stringify(counters));
+console.log('危险背身 v2', JSON.stringify(res.back), '每百回合', (100 * Object.values(res.back).reduce((a, b) => a + b) / R.length).toFixed(1));
 // 保留历史口径，另列三秒内未曾离开起点一格的局部停滞。
 const returns = R.reduce((s, r) => s + (r.info.returns || 0), 0);
 console.log('卡住次数', res.stuck, '其中局部停滞', res.stuck - returns, '折返', returns);

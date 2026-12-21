@@ -42,6 +42,10 @@ function startRound() {
   Object.assign(G, { drops: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [], intel: [mkIntel(), mkIntel()], clearPts: [[], []], claim: [new Map(), new Map()], kills: [], heat: null, hunt: [0, 1].map(() => ({ sus: new Map(), decided: false, inferred: false, nextT: 0, checked: [] })), seenW: [{}, {}], rinfo: { fwd: 0, fwdRes: '', jig: 0, jigInfo: 0, shift: 0, space: 0, locExec: -1, heardAtk: 0, heardDef: 0, covN: 0, covT: 0, cross: 0, why: '', execT: null, execSet: 0, execUtil: 0, gather: null, lurkCall: 0, fakeBite: 0, rushRead: null, delayUtil: 0 }, firstBlood: false, fkAtk: null, planted: false, feed: [] });
   penalty.fill(0); smokePen[0].fill(0); smokePen[1].fill(0);
   G.comms = [];
+  Object.assign(G.rinfo, {
+    util: {}, flashBy: {}, flashDrop: {}, mollyMode: { direct: 0, arc: 0, bank: 0 },
+    mollyBy: {}, mollyDrop: {}, mollyMultiWall: 0, reloadThrow: 0, toSave: 0, toMix: 0, toTempo: 0
+  });
   Object.assign(G.rinfo, { commCalls: 0, askFlashes: 0, contactSyncs: 0, cancelRotates: 0, gamblePlays: 0, syncRetakes: 0, adaptCounters: 0 });
   G.lastExit = [-9, -9]; G.utilLog = [];
   for (const p of G.players) { p.pushFrom = 0; p.pushUntil = 0; p.pushGo = false; p.diveUntil = 0; }
@@ -248,6 +252,10 @@ function checkEnd() {
 
 const MULTI = [0, 150, 280, 390, 480, 560];
 function endRound(win, reason) {
+  if (reason === 'time') {
+    const left = alive(G.atk), saving = left.filter(p => p.saving).length;
+    G.rinfo[saving === left.length ? 'toSave' : saving ? 'toMix' : 'toTempo']++;
+  }
   if (G.phase !== 'live') return;
   G.phase = 'end'; G.phaseT = RULES.endTime;
   const lose = 1 - win;

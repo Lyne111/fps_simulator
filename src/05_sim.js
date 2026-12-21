@@ -434,9 +434,24 @@ function tradeDecision(m, k, victim) {
 const legalMolly = (p, at) => D(p, at) <= 19 && losGrid(p.x, p.y, at.x, at.y);
 const canDeploy = (p, type) => G.time >= p.throwUntil ||
   (type === 'smoke' && p.role === 'ctrl' && p.throwType === 'smoke');
-function throwUtil(p, type, target) {
+// 独立核验最终落点，避免把相邻的实墙格当作多堵墙。
+function multiWallThrow(p, to) {
+  const n = Math.ceil(D(p, to) * 5);
+  let walls = 0, inside = false;
+  for (let i = 1; i < n; i++) {
+    const x = lerp(p.x, to.x, i / n), y = lerp(p.y, to.y, i / n);
+    const solid = grid[(y | 0) * MW + (x | 0)] === T_WALL;
+    if (solid && !inside) walls++;
+    inside = solid;
+  }
+  return walls >= 2 && pathLen(p, findPath(p, to)) > D(p, to) * 1.6;
+}
+function throwUtil(p, type, target, why = 'other') {
   if (!p.util[type] || p.reloadUntil > G.time || !canDeploy(p, type) ||
       (type === 'molly' && !legalMolly(p, target))) return false;
+  const info = G.rinfo;
+  info.util[type] = (info.util[type] || 0) + 1;
+  if (p.reloadUntil > G.time) info.reloadThrow++;
   p.util[type]--;
   if (type === 'dash') { p.dashUntil = G.time + UTIL.dash.dur; return true; }
   const err = (1 - p.st.util / 100) * 2 + 0.25;
@@ -448,7 +463,12 @@ function throwUtil(p, type, target) {
   p.throwUntil = G.time + 0.45;
   if (type === 'wire') { placeWire(p, to); return true; }
   const d = D(p, to);
-  G.projs.push({ type, team: p.team, owner: p.id, x0: p.x, y0: p.y, x: to.x, y: to.y, t0: G.time, t1: G.time + 0.25 + d / 16 });
+  if (type === 'molly') {
+    info.mollyMode.direct++;
+    info.mollyBy[why] = (info.mollyBy[why] || 0) + 1;
+    if (multiWallThrow(p, to)) info.mollyMultiWall++;
+  }
+  G.projs.push({ type, why, team: p.team, owner: p.id, x0: p.x, y0: p.y, x: to.x, y: to.y, t0: G.time, t1: G.time + 0.25 + d / 16 });
   return true;
 }
 function placeWire(p, at) {
@@ -497,6 +517,10 @@ function landProj(pr) {
         if (p.team !== pr.team) hits++;
       }
     }
+    const row = G.rinfo.flashBy[pr.why] ||= [0, 0, 0];
+    row[0]++;
+    if (!hits) row[1]++;
+    row[2] += hits;
     if (hits && o) log(`${o.name} 的闪光致盲了 ${hits} 名敌人`, 'util', o.team);
   } else if (pr.type === 'recon') {
     G.recons.push({ x: pr.x, y: pr.y, team: pr.team, pulses: [G.time + 0.5, G.time + 2.2], t0: G.time });
