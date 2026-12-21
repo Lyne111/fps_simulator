@@ -2462,6 +2462,11 @@ function idleAim(p, moveDir, arrived) {
   }
   return main;
 }
+function threatAxis(p) {
+  const nearest = contactsFor(p, 6).sort((a, b) => D(p, a) - D(p, b))[0];
+  if (!nearest) return null;
+  return losGrid(p.x, p.y, nearest.x, nearest.y) ? ang(p, nearest) : edgeOf(p, nearest).a;
+}
 function primaryAim(p, moveDir, arrived, calls) {
   if (p.jig && p.jig.aim && (!p.jig.out || D(p, p.jig.to) < 3)) return ang(p, p.jig.aim);
   const now = G.time;
@@ -2479,6 +2484,9 @@ function primaryAim(p, moveDir, arrived, calls) {
   if (best) return ang(p, best);
   // 移动中：已知敌人位置（队友报点/侦察）在前方 → 提前预瞄
   if (moveDir !== null) {
+    // 回撤时倒退架住刚收到的威胁方向。
+    const axis = threatAxis(p);
+    if (axis != null && nearestContactDist(p, 6) < 20 && Math.abs(adiff(moveDir, axis)) > 2.1) return axis;
     let kb = null, kd = 22;
     for (const c of calls) {
       const d = D(p, c);
@@ -3196,8 +3204,10 @@ function playerUpdate(p) {
     moveTo = D(p, p.bolt.back) > 0.25 ? p.bolt.back : null;
     mode = 'run'; wantAim = p.bolt.angle; p.intent = '收身拉栓';
   }
+  const alert = !tgt && contactsFor(p, 1).some(c => D(p, c) < 18 &&
+    losGrid(p.x, p.y, c.x, c.y) && Math.abs(adiff(p.aim, ang(p, c))) > FOV_HALF);
   // 换向时避免沿刚走过的枪线立即折返。先稳住准星，再按最新任务走。
-  if (moveTo && !tgt && free && !(p.trade?.until > now) && !p.jig && !(p.bolt?.until > now) &&
+  if (moveTo && !tgt && !alert && free && !(p.trade?.until > now) && !p.jig && !(p.bolt?.until > now) &&
       (p.task?.kind === 'go' || p.task?.kind === 'plant') && now >= p.dashUntil && !smokeOK(p) && !p.opPlay &&
       (p.team === G.atk || G.spike.state !== 'planted')) {
     ensurePath(p, moveTo);
@@ -3297,7 +3307,7 @@ function playerUpdate(p) {
 
   // ---- 转向 ----
   if (wantAim === null) wantAim = idleAim(p, moved ? moveDir : null, !moveTo);
-  const rate = tgt ? 11 + 9 * (p.st.aimD / 100) : 5.5;
+  const rate = tgt ? 11 + 9 * (p.st.aimD / 100) : alert ? 8 + 4 * (p.st.sense / 100) : 5.5;
   p.aim += clamp(adiff(p.aim, wantAim), -rate * DT, rate * DT);
 }
 
