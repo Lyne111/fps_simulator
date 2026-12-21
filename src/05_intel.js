@@ -188,15 +188,30 @@ function shareCalls(team) {
     if (G.time < I.whiff.until && byId(I.whiff.id).alive) followUp(team, I.whiff);
     I.whiff = null;
   }
-  // 哨卫每轮只有一颗火，只推断已听见/看到的落点，不读取敌方库存。
+  // 只记听见或看见的落点；烟可多次补封，按类型独立刷新消散时间。
   for (let i = I.utilIndex || 0; i < G.utilLog.length; i++) {
     const u = G.utilLog[i];
-    if (u.team === team || u.type !== 'molly') continue;
-    const witness = alive(team).find(p => D(p, u) < 18);
+    if (u.team === team || !['molly', 'smoke'].includes(u.type)) continue;
+    const witness = alive(team).find(p => D(p, u) < 18 ||
+      (G.time >= p.blindUntil && D(p, u) < 30 && Math.abs(adiff(p.aim, ang(p, u))) < FOV_HALF &&
+       losGrid(p.x, p.y, u.x, u.y) && !G.smokes.some(s => s.on && s.t0 < u.t && segDist(s.x, s.y, p.x, p.y, u.x, u.y) < s.r * 0.9)));
     const site = ['A', 'B'].find(k => D(SITES[k].center, u) < 15);
     if (!site || !witness) continue;
-    (I.utilOut ||= {})[site] = u.t + UTIL.molly.dur;
-    comm(team, 'utilOut', site + ' 点火已交', u, witness.id);
+    const spent = (I.utilOut ||= {})[site] ||= {};
+    spent[u.type] = u.t + UTIL[u.type].dur;
+    const smoke = u.type === 'smoke';
+    if (smoke) spent.smokes = (spent.smokes || 0) + 1;
+    comm(team, 'utilOut', site + (smoke ? ' 点烟已交' : ' 点火已交'), u, witness.id);
   }
   I.utilIndex = G.utilLog.length;
+}
+
+// 正在封锁时避开该点，消散后短暂提高进点意愿。烟已交不等于全队无烟。
+function utilOpening(spent) {
+  if (!spent) return 0;
+  const fireBias = !spent.molly ? 0 : G.time < spent.molly ? -0.25 : 0.25;
+  if (!spent.smoke) return fireBias;
+  const smoke = G.time - spent.smoke;
+  const smokeBias = smoke < 0 ? -0.2 : smoke < 18 ? Math.min(0.24, 0.12 * spent.smokes) * (1 - smoke / 18) : 0;
+  return fireBias + smokeBias;
 }

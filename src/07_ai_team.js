@@ -276,7 +276,7 @@ function attackTick(br, team) {
     // ④ 时间到：最晚 35 秒决定，按估计加权选点
     if (!site && (G.t > br.decideBy || tl < attackNeed(br, team, ps) + 12)) {
       const spent = G.intel[team].utilOut || {};
-      const sa = 1 + dirA + (sk.B - sk.A) * 0.2 + 0.25 * ((spent.A < G.time) - (spent.B < G.time));
+      const sa = 1 + dirA + (sk.B - sk.A) * 0.2 + utilOpening(spent.A) - utilOpening(spent.B);
       site = rng() < clamp(sa / 2, 0.12, 0.88) ? 'A' : 'B';
       why = `${tl < attackNeed(br, team, ps) + 12 ? '读秒' : '时间到'}（剩 ${Math.ceil(tl)} 秒，已定位 ${loc} 人，A 约 ${hA.toFixed(1)} / B 约 ${hB.toFixed(1)}）→ 打 ${site}`;
     }
@@ -351,9 +351,12 @@ function attackTick(br, team) {
   if (br.phase === 'exec') {
     const ex = br.exec;
     for (const e of ex.order) {
-      if (e.flash != null && !e.synced) {
+      if (!e.sent && e.flash != null && !e.synced) {
         const pr = G.projs.find(q => q.owner === e.flash && q.type === 'flash' && q.t0 >= e.request);
-        if (pr) { e.at = Math.max(e.waitUntil || 0, pr.t1); e.synced = true; }
+        if (pr) {
+          e.at = Math.max(e.waitUntil || 0, pr.t1 + 0.14);
+          e.synced = true;
+        }
       }
     }
     // 牵制位：进点时在另一侧出声，几秒后从背后摸过去断回防
@@ -377,7 +380,12 @@ function attackTick(br, team) {
     // 依次放人进点
     for (const e of ex.order) {
       const p = byId(e.id);
-      if (!p.alive || e.sent || G.time < e.at) continue;
+      if (!p.alive || e.sent) continue;
+      // 搭档按首人真正拉出的时间跟进，避免投闪延误导致抢跑。
+      if (e.after && byId(e.after.id).alive) {
+        if (!e.after.sent || G.time < e.after.sentAt + 0.45) continue;
+      } else if (G.time < e.at) continue;
+      e.sentAt = G.time;
       e.sent = true;
       // 背包的人最后进，有队友已经进点就直接去最安全的下包点
       if (G.spike.state === 'carried' && G.spike.carrier === p.id && ex.order.some(o => o.sent && o.id !== p.id && byId(o.id).alive)) {
@@ -482,8 +490,6 @@ function startExecute(br, team) {
   const flasherMain = (rush && mainGroup.find(p => p !== ini && p.util.flash && p.role !== 'entry')) ||
     mainGroup.find(p => p.util.flash && p.role !== 'entry') || mainGroup.find(p => p.util.flash);
 
-  const ent = mainGroup.find(p => p.role === 'entry');
-  if (ent && ent !== flasherMain && ent.util.flash) reqUtil(ent, 'flash', S.entries.main.flash, now + 2.2);
   const flasherLink = linkGroup.find(p => p.util.flash);
 
   const goAt = now + (rush ? 0.9 : 1.4);
@@ -501,14 +507,19 @@ function startExecute(br, team) {
     pushG(group);
     const lead = order[start], mate = order[start + 1], p = byId(lead.id);
     const E = S.entries[lane];
-    if (!p.util.flash && (!fl || D(fl, p) > 12)) fl = group.find(q => q.util.flash && D(q, p) <= 12) || fl;
+    const wantsFlash = !p.util.flash || p.role === 'entry';
+    const canAssist = q => q !== p && q.util.flash && !canSeeAnyEnemy(q) && D(q, p) <= 12 && D(q, E.flash) < 24;
+    if (wantsFlash && (!fl || !canAssist(fl))) fl = group.find(canAssist) || fl;
     if (fl) {
-      const ask = !p.util.flash && D(fl, p) <= 12 && D(fl, E.flash) < 24;
+      const ask = wantsFlash && canAssist(fl);
       if (ask) {
         comm(team, 'askFlash', '给闪，我拉', E.flash, p.id, fl.id);
         G.rinfo.askFlashes++;
         lead.flash = fl.id; lead.request = now;
         lead.at = goAt + 0.6;
+        // 突破手持枪进点，保留自闪供后续突烟。近处看得见首人的搭档按动作跟进。
+        const buddy = mate && byId(mate.id);
+        if (buddy && !isC(buddy) && D(p, buddy) < 6 && los(p, buddy)) mate.after = lead;
       }
       reqUtil(fl, 'flash', E.flash, ask ? Math.max(now, goAt - 0.25 - D(fl, E.flash) / 16) : now + (rush ? 0.45 : 0.9));
     }
@@ -517,7 +528,7 @@ function startExecute(br, team) {
       if (gap > 1 && gap < 7 && D(p, E.staging) < 5 && timeLeft() > 20 && !canSeeAnyEnemy(p)) {
         lead.waitUntil = goAt + Math.min(0.85, gap / RULES.runSpeed);
         lead.at = Math.max(lead.at, lead.waitUntil);
-        mate.at = lead.at + 0.22;
+        mate.after = lead;
         comm(team, 'contact', '等你到位，一起拉', E.staging, p.id, q.id);
         G.rinfo.contactSyncs++;
       }
@@ -672,11 +683,13 @@ function initDefense(br, team) {
   const mem = G.mem[team];
   const fa = mem.atkSite.A, fb = mem.atkSite.B;
   const bias = (fa - fb) / Math.max(2, fa + fb); // >0 对手偏好 A
+  // 雾林站北回廊串联两点，提高中路机动阵型的权重，仍允许放中重防。
+  const wide = MAP_ID === 'mist' ? 0.4 : 0.7;
   const forms = [
-    { w: 3, v: [2, 1, 2] },
+    { w: MAP_ID === 'mist' ? 6 : 3, v: [2, 1, 2] },
     { w: 1 + Math.max(0, bias) * 4, v: [3, 1, 1] },
     { w: 1 + Math.max(0, -bias) * 4, v: [1, 1, 3] },
-    { w: 0.7, v: [2, 0, 3] }, { w: 0.7, v: [3, 0, 2] },
+    { w: wide, v: [2, 0, 3] }, { w: wide, v: [3, 0, 2] },
   ];
   let f = wpick(forms).slice();
   const recent = G.adapt.filter(r => r.atk !== team);
@@ -690,8 +703,6 @@ function initDefense(br, team) {
     f = [2, 1, 2];
     G.rinfo.adaptCounters++;
   }
-  // 雾林站的北回廊串联两点，保留中路机动位应对夹击和假打。
-  if (MAP_ID === 'mist' && !br.reserve) f = [2, 1, 2];
   while (f[0] + f[1] + f[2] > ps.length) { if (f[1] > 0) f[1]--; else if (f[0] >= f[2]) f[0]--; else f[2]--; }
   br.form = f; br.shiftInfo = null; br.rush = null; br.rot = {}; br.rotLevel = {}; br.push = null; br.antiPlant = false; br.retake = null; br.saving = false; br.defUtil = {};
   // 分配：狙击优先中路，哨卫守人多的点
