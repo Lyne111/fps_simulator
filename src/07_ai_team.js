@@ -1286,6 +1286,7 @@ function loadoutCost(p) { return WEAPONS[p.weapon].price + ARMOR_COST(p.armor); 
 function moneyIfDie(p) { return Math.min(RULES.maxMoney, p.money + RULES.lossBonus[Math.min(2, G.lossStreak[p.team])]); }
 function shouldSave(p) {
   if (G.round === RULES.halfRounds || G.round >= RULES.halfRounds * 2) return false; // 下回合钱会重置，保了也没用
+  if (roundEndsMatch(1 - p.team)) return false;
   return moneyIfDie(p) < loadoutCost(p);
 }
 // 局面没救时逐人决定：买不回的人去保枪，买得回的人继续打
@@ -1296,7 +1297,8 @@ function decideSaves(team, ps, spots, why) {
   G.rinfo.saveN = (G.rinfo.saveN || 0) + sv.length; G.rinfo.saveSkip = (G.rinfo.saveSkip || 0) + go.length;
   const fmt = p => `${p.name}（${WEAPONS[p.weapon].name}，死了下回合 ¤${moneyIfDie(p)} ${moneyIfDie(p) >= loadoutCost(p) ? '≥' : '<'} 配置 ¤${loadoutCost(p)}）`;
   if (sv.length) log(`${why}：${sv.map(fmt).join('、')} 买不回来，保枪`, 'eco', team);
-  if (go.length) log(`${why}：${go.map(fmt).join('、')} 下回合买得回来，不保，打到最后`, 'eco', team);
+  if (roundEndsMatch(1 - team)) log(`${why}：对手赛点，打到最后`, 'eco', team);
+  else if (go.length) log(`${why}：${go.map(fmt).join('、')} 下回合买得回来，不保，打到最后`, 'eco', team);
   return { sv, go };
 }
 // 回防闪爆点落在墙里或烟里时，就近改到能看到包或在包区内的空地，只用包点位置。

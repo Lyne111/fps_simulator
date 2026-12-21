@@ -252,6 +252,10 @@ function checkEnd() {
 }
 
 const MULTI = [0, 150, 280, 390, 480, 560];
+function roundEndsMatch(win) {
+  const s = G.score[win] + 1, o = G.score[1 - win];
+  return s >= RULES.winTo && s - o >= 2;
+}
 function endRound(win, reason) {
   if (G.phase !== 'live') return;
   if (reason === 'time') {
@@ -261,11 +265,12 @@ function endRound(win, reason) {
   G.phase = 'end'; G.phaseT = RULES.endTime;
   const lose = 1 - win;
   G.score[win]++;
+  const ends = G.score[win] >= RULES.winTo && G.score[win] - G.score[lose] >= 2;
   G.lossStreak[win] = 0; G.lossStreak[lose]++;
   { const lp = G.players.filter(p => p.team === lose && p.alive);
-    if (lp.length && lose === G.atk && !G.planted) log(`进攻方没下包：活着的 ${lp.map(p => p.name).join('、')} 下回合没有失败补贴（+0），但留着枪甲`, 'eco', lose);
+    if (!ends && lp.length && lose === G.atk && !G.planted) log(`进攻方没下包：活着的 ${lp.map(p => p.name).join('、')} 下回合没有失败补贴（+0），但留着枪甲`, 'eco', lose);
     const ss = lp.filter(p => lose !== G.atk && p.saving);
-    if (ss.length) log(`保枪成功：${ss.map(p => p.name + '（' + WEAPONS[p.weapon].name + '）').join('、')} 下回合 +${RULES.saveBonus}`, 'eco', lose);
+    if (!ends && ss.length) log(`保枪成功：${ss.map(p => p.name + '（' + WEAPONS[p.weapon].name + '）').join('、')} 下回合 +${RULES.saveBonus}`, 'eco', lose);
     G.rinfo.saveOK = lp.filter(p => p.saving).length;
     for (const p of G.players) if (p.alive && p.saving) G.v11.saveOK[p.team === G.atk ? 0 : 1]++; }
   for (const p of G.players) {
@@ -310,7 +315,7 @@ function endRound(win, reason) {
   }
   log(`${TEAMS[win].name} 赢下第 ${G.round} 回合（${REASON[reason]}）  比分 ${G.score[0]} : ${G.score[1]}`, 'big', win);
   G.banner = { text: `${TEAMS[win].name} 赢下回合`, sub: REASON[reason], team: win, t: G.time };
-  if (G.score[win] >= RULES.winTo && G.score[win] - G.score[lose] >= 2) {
+  if (ends) {
     G.over = true; G.winner = win;
     log(`比赛结束：${TEAMS[win].name} ${G.score[win]} : ${G.score[lose]} 获胜`, 'big', win);
   }
