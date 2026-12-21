@@ -325,12 +325,13 @@ function fireBlind(p, c) {
 }
 function damage(t, dmg, src, head, wname) {
   if (!t.alive) return;
-  if (src && wname === WEAPONS[src.weapon].name && dmg < t.hp + t.armor) {
+  const gun = src && WEAPONS[src.weapon] && wname === WEAPONS[src.weapon].name;
+  if (gun && dmg < t.hp + t.armor) {
     t.tagUntil = G.time + (dmg >= 40 ? 0.26 : 0.18);
     if (!t.armor) t.punchUntil = G.time + 0.24;
     G.rinfo.tags = (G.rinfo.tags || 0) + 1;
   }
-  if (src && wname === WEAPONS[src.weapon].name)
+  if (gun)
     G.fx.push({ k: 'impact', vis: [0, 1].map(T => teamSpots(T, t)), t: G.time, x: t.x, y: t.y, armor: t.armor > 0, head });
   let rem = dmg;
   const real = Math.min(dmg, t.hp + t.armor);
@@ -339,7 +340,7 @@ function damage(t, dmg, src, head, wname) {
   if (src) {
     src.stats.dmg += Math.min(real, 150); src.roundDmg += Math.min(real, 150);
     t.damagedBy[src.id] = G.time;
-    G.seenW[t.team][src.id] = src.weapon;
+    if (gun) G.seenW[t.team][src.id] = src.weapon;
   }
   if (head) G.fx.push({ k: 'hs', x: t.x, y: t.y, t: G.time });
   if (t.hp <= 0) kill(t, src, head, wname);
