@@ -19,7 +19,11 @@ function makePlayer(def, team, i) {
   };
 }
 function resetPlayer(p, pos, facing) {
+  for (const key of ['strafeBursts', 'slicePeeks', 'soundMasks', 'antiFlashPlays', 'opBaits']) G.rinfo[key] ??= 0;
   Object.assign(p, {
+    strafeDir: 0, strafeUntil: 0, strafeTo: null, lastSide: 0, antiFlash: false, hide: null, hideNext: 0,
+    soundMask: false, maskUntil: 0, maskCounted: false, baitOpUntil: 0, opPlay: null, opNext: 0,
+    coldAngle: null, holdOffset: null, turnCheck: 0, turnNext: 0, spaceNext: 0, sliceNext: 0,
     x: pos.x, y: pos.y, aim: facing, alive: true, hp: 100, util: { ...ROLES[p.role].util },
     task: null, path: null, pathGoal: null, pathT: -9, spot: {}, tgtId: -1, lastEnemy: null, trade: null, chase: null,
     utilReq: [], planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, dashUntil: 0,
@@ -93,11 +97,22 @@ function contactsFor(p, maxAge) {
 
 // ---------- 声音 ----------
 // 返回是否有敌人听到；ring=false 时不画声波（例如连发的后续子弹）
+function maskSound(src, radius, duration, friendlyOnly = false) {
+  for (const p of G.players) {
+    if (!p.alive || p === src || (friendlyOnly && p.team !== src.team) || D(p, src) > radius) continue;
+    if (G.time >= p.maskUntil) p.maskCounted = false;
+    p.maskUntil = Math.max(p.maskUntil, G.time + duration);
+  }
+}
 function noise(src, radius, kind, ring = true) {
+  if (kind === 'shot') maskSound(src, 10, 1.2, true);
+  else if (radius > RULES.stepRadius) maskSound(src, 12, 1.6);
   let heard = false;
   for (const e of G.players) {
     if (!e.alive || e.team === src.team) continue;
     const d = D(e, src);
+    if (kind === 'shot' && d < radius && src.weapon === 'longbow' && e.opPlay?.id === src.id)
+      e.opPlay.shot = G.time;
     if (d < radius) { heard = true; reportContact(e.team, src, kind, d, e.id); }
   }
   if (ring) G.fx.push({ k: 'sound', x: src.x, y: src.y, t: G.time, r: kind === 'shot' ? 9 : radius, team: src.team, kind, heard, id: src.id });
@@ -436,6 +451,7 @@ function placeWire(p, at) {
 function landProj(pr) {
   const o = byId(pr.owner);
   (G.utilLog || (G.utilLog = [])).push({ type: pr.type, x: pr.x, y: pr.y, t: G.time, team: pr.team });
+  if (pr.type === 'smoke') maskSound(pr, 12, 1.4);
   if (pr.type === 'smoke') { G.smokes.push({ x: pr.x, y: pr.y, r: UTIL.smoke.r, t0: G.time, t1: G.time + UTIL.smoke.dur, on: true, team: pr.team }); updatePenalty(); }
   else if (pr.type === 'molly') { G.mollies.push({ x: pr.x, y: pr.y, r: UTIL.molly.r, t0: G.time, t1: G.time + UTIL.molly.dur, team: pr.team, owner: pr.owner }); updatePenalty(); }
   else if (pr.type === 'flash') {
