@@ -794,7 +794,7 @@ function coverTick(br, team, ps) {
     G.rinfo.covN += (has('main') ? 1 : 0) + (has('link') ? 1 : 0); G.rinfo.covT += 2;
     if (!def.length || (has('main') && has('link'))) continue;
     if (br.push && br.push.site === site && !br.push.done) continue;
-    if (siteThreat(team, site).v >= 2) continue; // 已经打起来了，不挪人
+    if (callThreat(team, site).v >= 2) continue; // 已经打起来了，不挪人
     if (br.rush && br.rush.site === site) continue;
     const free = def.filter(p => !canSeeAnyEnemy(p) && !(p.trade && G.time < p.trade.until) && !p.defusing && G.time - p.lastShotT > 2 && !(p.pairUntil > G.time));
     const miss = has('main') ? 'link' : 'main';
@@ -868,16 +868,6 @@ function utilThreat(team, site) {
     v += u.type === 'molly' ? 0.5 : u.type === 'smoke' || u.type === 'flash' ? 1 : 0;
   }
   return Math.min(v, 1.5);
-}
-function siteThreat(team, site) {
-  const S = SITES[site];
-  let seen = 0, heard = 0;
-  for (const c of contactsOf(team, 5)) {
-    const z = zoneAt(c.x, c.y);
-    if (!z || !S.approach.includes(z.k)) continue;
-    if (c.src === 'heard') heard++; else seen++;
-  }
-  return { seen, heard, v: seen + heard * 0.7 };
 }
 
 function fwdLaunch(fw, p, pos, F, nm, team) {
@@ -1086,7 +1076,7 @@ function defenseTick(br, team) {
   pairTick(br, team, ps);
 
   // 读取进攻方动向并回防
-  const th = { A: siteThreat(team, 'A'), B: siteThreat(team, 'B') };
+  const th = { A: callThreat(team, 'A'), B: callThreat(team, 'B') };
   for (const site of ['A', 'B']) {
     const t = th[site], o = th[other(site)];
     const carrierSeen = G.spike.state === 'carried' && byId(G.spike.carrier).revealedUntil > G.time && inSiteArea(byId(G.spike.carrier), site);
@@ -1131,26 +1121,22 @@ function defenseTick(br, team) {
     G.clearPts[team] = CLEAR_PTS[site].slice(0, 6);
   }
 
-  // v11.5 剩下的进攻方位置都清楚：每个人最后被发现的位置离这边太远，按时间算还走不过来，而且都在另一个点那边
-  // → 这边不用再守了，所有人去那个点（集合后一起进点，没下包就阻止下包）。典型场景：残局 1v1，对面最后一人在 B 点被看到，A 点的人还傻守着
+  // v11.5 → v13 人数核对：指挥手里的信息能对上对面所有活着的人（认出来的 + 脚步听出的人数），
+  // 而且都在另一个点那边、按时间算走不过来 → 这边不用再守了，所有人去那个点（集合后一起进点）
   if (!br.retake && G.spike.state !== 'planted') {
-    const atk = alive(G.atk), known = new Map(contactsOf(team, 10).map(c => [c.id, c]));
-    if (atk.length && atk.length <= 2 && atk.every(e => known.has(e.id))) {
-      for (const site of ['A', 'B']) {
-        const os = other(site), S = SITES[os];
-        const cs = atk.map(e => known.get(e.id));
-        const far = cs.every(c => inSiteArea(c, os) && travelDist(c, SITES[site].center) / RULES.runSpeed > G.time - c.t + 5);
-        if (!far) continue;
-        const movers = ps.filter(p => br.area[p.id] !== os && !p.saving && !p.hunting);
-        if (!movers.length) continue;
+    const acc = accountFor(team, null);
+    if (acc.all && acc.side && G.time - ((br.accT || {})[acc.side] || -99) > 8) {
+      const os = acc.side, site = other(os), S = SITES[os];
+      const far = acc.pts.every(c => travelDist(c, SITES[site].center) / RULES.runSpeed > G.time - c.t + 5);
+      const movers = ps.filter(p => br.area[p.id] !== os && !p.saving && !p.hunting);
+      if (far && movers.length) {
         for (const p of movers) { br.area[p.id] = os; setTask(p, goTask(nearestRetake(p, os), S.center, `补防 ${os}（对面位置都清楚）`, 'run')); }
         const prev = br.push && br.push.site === os && !br.push.done ? br.push : null;
         br.push = { site: os, ids: [...new Set([...(prev ? prev.ids : []), ...movers.map(p => p.id)])], t0: prev ? prev.t0 : G.time };
-        br.rot[os] = G.time; br.rotLevel[os] = 2;
+        br.rot[os] = G.time; br.rotLevel[os] = 2; (br.accT || (br.accT = {}))[os] = G.time;
         G.clearPts[team] = CLEAR_PTS[os].slice(0, 6);
-        G.v11.allKnownRot = (G.v11.allKnownRot || 0) + 1;
-        log(`进攻方剩下 ${atk.length} 人的位置都清楚（都在 ${os} 点那边，赶不过来），${movers.map(p => p.name).join('、')} 不守 ${site} 了，去 ${os} 点`, 'call', team);
-        break;
+        G.v11.allKnownRot = (G.v11.allKnownRot || 0) + 1; G.v13.acc++;
+        log(`指挥 ${byId(G.igl[team]).name}：对面 ${acc.N} 人都对上了（都在 ${os} 点那边，赶不过来），${movers.map(p => p.name).join('、')} 不守 ${site} 了，去 ${os} 点`, 'call', team);
       }
     }
   }
@@ -1321,6 +1307,7 @@ function onPlanted() {
   const dbr = G.brains[1 - G.atk];
   dbr.retake = null;
   for (const p of alive(1 - G.atk)) { p.trade = null; }
+  G.callUrgent[0] = G.callUrgent[1] = true;
 }
 
 // 支援：残局 / 下包后，队友交火 → 其他人收到报点（有延迟）后赶去能看到这些敌人的位置
@@ -1329,7 +1316,14 @@ function supportTick(team) {
   if (G.phase !== 'live') return;
   const ps = alive(team), es = alive(1 - team);
   if (!ps.length || !es.length) return;
-  if (!(ps.length <= 3 && es.length <= 3) && G.spike.state !== 'planted') return;
+  // v13 人多的时候：只有自己看的那片已经确认没人（看全了、一个也没有）的守方才去支援
+  const small = (ps.length <= 3 && es.length <= 3) || G.spike.state === 'planted';
+  const clearHere = p => {
+    if (p.team === G.atk || !p.task || !p.task.aim || !G.board) return false;
+    const z = zIdx(p.task.aim), c = z >= 0 ? boardView(p.team, p).get(z) : null;
+    return !!c && c.exact && c.n === 0 && G.time - c.t < 1.5;
+  };
+  if (!small && !ps.some(clearHere)) return;
   if (!SUPP_SPOTS) SUPP_SPOTS = [].concat(HOLDS.A.main, HOLDS.A.link, HOLDS.B.main, HOLDS.B.link, HOLDS.mid, SITES.A.retake, SITES.B.retake).map(h => P(h.x, h.y));
   const engaged = ps.filter(p => canSeeAnyEnemy(p) || G.time - p.lastShotT < 1);
   if (!engaged.length) return;
@@ -1337,6 +1331,8 @@ function supportTick(team) {
     if (engaged.includes(p) || p.saving || p.planting || p.defusing || (p.trade && G.time < p.trade.until)) continue;
     if (p.task && p.task.supp && G.time - p.task.supp < 6) continue;
     if (p.team === G.atk && G.spike.state === 'carried' && G.spike.carrier === p.id) continue;
+    const cleared = !small && clearHere(p);
+    if (!small && !cleared) continue;
     const cs = contactsFor(p, 2).filter(c => c.src !== 'heard' && engaged.some(m => D(m, c) < 16) && D(p, c) < 28);
     if (!cs.length) continue;
     const c = cs.sort((a, b) => D(p, a) - D(p, b))[0];
@@ -1347,7 +1343,8 @@ function supportTick(team) {
     const mate = engaged.sort((a, b) => D(a, c) - D(b, c))[0];
     setTask(p, goTask(sp, P(c.x, c.y), `支援 ${mate.name}`, 'auto', { supp: G.time, quiet: true, quietR: 5, back: p.task && p.task.back }));
     G.teamInfo[team].supp++;
-    log(`${p.name} 收到 ${mate.name} 报点（延迟 ${(G.time - c.t).toFixed(1)}s），赶去 ${zoneName(sp.x, sp.y)} 支援`, 'call', team);
+    if (cleared) G.v13.selfSup++;
+    log(`${p.name} ${cleared ? `看的${zoneName(p.task.aim.x, p.task.aim.y)}确认没人，` : ''}收到 ${mate.name} 报点（延迟 ${(G.time - c.t).toFixed(1)}s），赶去 ${zoneName(sp.x, sp.y)} 支援`, 'call', team);
   }
 }
 
@@ -1371,7 +1368,7 @@ function laneFree(p) {
 }
 function laneWeight(team, L) {
   if (L.site === 'mid') return L.w + 0.6 * contactsIn(team, ['mid', 'midtop', 'midbot'], 6);
-  return L.w + 0.35 * siteThreat(team, L.site).v;
+  return L.w + 0.35 * callThreat(team, L.site).v;
 }
 function holdOnLane(br, team, p, L, used, label) {
   let h;

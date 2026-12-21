@@ -56,6 +56,8 @@ node tools/duel2.js 300           # 对枪场景表（校准架枪优势）
   - `reportContact(team, e, src)` 记录情报，来源有 `seen`、`heard`、`shot`、`recon`、`wire`；
   - `contactsOf(team, maxAge)` 是队伍层面的情报；
   - `knownBy(c, p)` 是"这个人此刻知道没有"，队友报点有延迟；
+  - 听到的脚步（`heard`）标 `anon: true`：位置能用，身份不能用（人数核对、察觉保枪都跳过它）；
+  - v13 报点板（`05_board.js`）：`boardView(team, p)` 是某人眼里各区域的人数结论（至少 k / 就 k 个 / 没人），`G.call[team]` 是指挥定期整理的快照，团队决策用 `callThreat`；`accountFor(team, p)` 核对对面存活人数是否都已定位；
   - 反应时间在 `05_sim.js` 的 `reactionTime`，架枪优势、非预瞄位、已知位置都在这里计算。
 - **地图**：
   - 在 `03_map.js` 里定义（矩形墙块、包点、入口 `entries.main/link`、回防点等）；

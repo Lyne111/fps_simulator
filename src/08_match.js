@@ -10,7 +10,7 @@ function newMatch(seed) {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
-    log: [], feed: [], history: [], rs: [], stuck: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0, dlSum: 0, dlN: 0 })), thinkT: 0, firstBlood: false, planted: false,
+    log: [], feed: [], history: [], rs: [], stuck: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0 }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0, dlSum: 0, dlN: 0 })), thinkT: 0, firstBlood: false, planted: false,
     lossStreak: [0, 0],
     mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0 })),
   };
@@ -32,6 +32,7 @@ function startRound() {
   Object.assign(G, { drops: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [], intel: [mkIntel(), mkIntel()], clearPts: [[], []], claim: [new Map(), new Map()], kills: [], heat: null, hunt: [0, 1].map(() => ({ sus: new Map(), decided: false, inferred: false, nextT: 0, checked: [] })), seenW: [{}, {}], burned: [[], []], holdT: [-9, -9], rinfo: { fwd: 0, fwdRes: '', jig: 0, jigInfo: 0, shift: 0, space: 0, locExec: -1, heardAtk: 0, heardDef: 0, covN: 0, covT: 0, cross: 0, why: '', execT: null, execSet: 0, execUtil: 0, gather: null, lurkCall: 0, fakeBite: 0, rushRead: null, delayUtil: 0 }, firstBlood: false, fkAtk: null, planted: false, feed: [] });
   penalty.fill(0); smokePen[0].fill(0); smokePen[1].fill(0);
   G.lastExit = [-9, -9]; G.utilLog = [];
+  G.board = [mkBoard(), mkBoard()]; G.call = [null, null]; G.callUrgent = [false, false]; pickIgl();
   for (const p of G.players) { p.pushFrom = 0; p.pushUntil = 0; p.pushGo = false; p.diveUntil = 0; }
   G.spike = { state: 'none' };
   const aS = shuffle(ATK_SPAWN.slice()), dS = shuffle(DEF_SPAWN.slice());
@@ -144,9 +145,11 @@ function step() {
   if (G.thinkT <= 0) {
     G.thinkT = 0.25;
     intelStep();
+    boardStep();
     attackTick(G.brains[G.atk], G.atk);
     if (G.phase !== 'live') return;
     defenseTick(G.brains[1 - G.atk], 1 - G.atk);
+    selfReadTick(G.brains[1 - G.atk], 1 - G.atk);
     supportTick(0); supportTick(1);
     for (const t of [0, 1]) { saveTick(t); inferSavers(t); huntTick(t); blastTick(t); holdTick(t); }
   }

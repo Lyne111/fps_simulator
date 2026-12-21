@@ -50,8 +50,11 @@ function reportContact(team, e, src, dist = 0, by = -1) {
   if (dl && (!prev || G.time - prev.t > 2)) { G.teamInfo[team].dlSum += dl * 0.85; G.teamInfo[team].dlN++; }
   // 保留上一条队友已经能用的版本，新点还没传到时先用旧点
   const keep = prev ? (G.time >= prev.t + prev.dl * 1.3 ? prev : prev.prev) : null;
-  I.c.set(e.id, { id: e.id, x: e.x + (err ? rr(-err, err) : 0), y: e.y + (err ? rr(-err, err) : 0), t: G.time, src, by, dl, run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, prev: keep ? { ...keep, prev: null } : null });
-  if (e.saving && (src === 'seen' || src === 'heard') && G.phase === 'live') noteSaver(team, e, src);
+  const nx = e.x + (err ? rr(-err, err) : 0), ny = e.y + (err ? rr(-err, err) : 0);
+  // v13 听到的脚步认不出是谁（anon）：位置能用，身份不能用
+  I.c.set(e.id, { id: e.id, x: nx, y: ny, t: G.time, src, by, dl, anon: src === 'heard', run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, prev: keep ? { ...keep, prev: null } : null });
+  if (src === 'heard') boardHeard(team, e, nx, ny, by);
+  if (e.saving && src === 'seen' && G.phase === 'live') noteSaver(team, e, src);
 }
 // 某个人眼里的这条情报（自己报的立刻知道，队友报的要等延迟）
 function knownBy(c, p) {
@@ -318,6 +321,7 @@ function kill(t, src, head, wname) {
     if (G.time < t.blindUntil + 0.3) G.khow.blindDeath = (G.khow.blindDeath || 0) + 1;
     // 队友得知击杀者位置，然后各自权衡是否补枪
     reportContact(t.team, src, 'shot', 0, t.id);
+    boardKill(t, src);
     let logged = false;
     for (const m of alive(t.team)) {
       if (D(m, t) > 18 || m.planting || m.defusing || m.saving || m.blastEsc) continue;

@@ -35,6 +35,7 @@ main{display:grid;grid-template-columns:236px minmax(0,1fr) 236px;min-height:0}
 .card{display:block;width:100%;text-align:left;cursor:pointer;background:var(--card);border:0;border-left:4px solid var(--tc);border-radius:6px;padding:6px 9px 7px;transition:opacity .3s}
 .card:focus-visible{outline:2px solid #fff}
 .card.dead{opacity:.42}
+.card.igl .nm::after{content:'指挥';margin-left:5px;padding:0 4px;border-radius:3px;font-size:10px;font-weight:600;background:var(--tc);color:#fff;vertical-align:1px}
 .card.sel{box-shadow:0 0 0 2px #fff inset}
 .r1,.r2{display:flex;justify-content:space-between;align-items:baseline;gap:6px}
 .nm{font-weight:700;font-size:17px}
