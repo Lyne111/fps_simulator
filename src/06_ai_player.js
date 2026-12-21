@@ -44,7 +44,7 @@ function pathLenP(path) { let l = 0; for (let i = 1; i < path.length; i++) l += 
 // 前面这一步要不要踩进敌方燃烧区：不急就在边上等它烧完
 function mollyUrgent(p) {
   if (G.spike.state === 'planted') return p.team !== G.atk && RULES.spikeTime - (G.time - G.spike.plantT) < RULES.defuseTime + 3;
-  return p.team === G.atk && RULES.roundTime - G.t < 18;
+  return p.team === G.atk && G.brains[p.team].tempo >= 2;
 }
 // 在燃烧区内直接选可走的出口。常规 clearLine 会排除着火的起点。
 function escapeFire(p, fire) {
@@ -81,8 +81,8 @@ function stepMove(p, pos, speed) {
   if (!p.path || !p.path.length) return false;
   // 三人堵在同一个拐角，后排短停让前排先走。补枪和强拆照常通过。
   if (p.stuckT > 2 && p.excursion < 0.3 && p.task?.kind === 'go' && !p.task.interrupt &&
-      !(p.trade && G.time < p.trade.until) && matesOf(p).filter(m => D(p, m) < 0.65).length >= 2) {
-    p.yieldUntil = G.time + 0.45;
+      !(p.trade && G.time < p.trade.until) && matesOf(p).filter(m => D(p, m) < 0.65).length >= 2 && microGate(p, 'yield')) {
+    p.yieldUntil = G.time + (tempoFor(p) ? 0.3 : 0.45);
     p.path = null;
     return true;
   }
@@ -549,9 +549,19 @@ function spreadHold(p, t) {
     }
   }
 }
-// 同一轮脱节最多等一次，重新汇合后才恢复等待额度。
+// 等待类动作只执行最高优先级的一项；防守与包后继续用宽松档。
+const MICRO_PRIO = { turn: 1, yield: 2, escort: 3 };
+const tempoFor = p => p.team === G.atk && !G.planted ? G.brains[p.team].tempo || 0 : 0;
+function microGate(p, kind) {
+  if (tempoFor(p) >= 2) return false;
+  if (p.waitTick === G.time && MICRO_PRIO[p.waitKind] > MICRO_PRIO[kind]) return false;
+  if (kind === 'turn' && G.time < p.yieldUntil) return false;
+  p.waitTick = G.time; p.waitKind = kind;
+  return true;
+}
+// 重聚只重置本段等待，整回合护送总预算不刷新。
 function waitEscort(p, now) {
-  if (G.spike.carrier !== p.id || timeLeft() <= 26 || p.saving || inEnemyMolly(p)) return false;
+  if (G.spike.carrier !== p.id || p.escortBudget + DT > 5 + 1e-8 || tempoFor(p) >= 2 || timeLeft() <= 26 || p.saving || inEnemyMolly(p)) return false;
   const refused = p.trade?.aimOnly && now < p.trade.until;
   const mates = matesOf(p);
   if (!refused && (!mates.length || mates.some(m => D(p, m) < (p.escortUntil ? 9 : 12)))) {
@@ -560,11 +570,16 @@ function waitEscort(p, now) {
   }
   if (!refused && p.task?.kind !== 'plant' && !p.task?.execute) return false;
   if (!p.escortUntil) {
-    p.escortUntil = now + 3.5;
+    p.escortStart = now;
+    p.escortUntil = now + (tempoFor(p) ? 1.5 : 3.5);
+    p.rallyFrom = P(p.x, p.y);
     const mate = mates.sort((a, b) => D(p, a) - D(p, b))[0];
     p.rally = mate && P(mate.x, mate.y);
   }
-  return now < p.escortUntil;
+  if (tempoFor(p)) p.escortUntil = Math.min(p.escortUntil, p.escortStart + 1.5);
+  if (now >= p.escortUntil || !microGate(p, 'escort')) return false;
+  p.escortBudget += DT;
+  return true;
 }
 const FLASH_MIN = { exec: 0.25, retake: 0.25, space: 0.3, fwd: 0.3, delay: 0, default: 0.6, fake: -1 };
 // 返回撤单原因。只按投手已收到的报点和本队区域判断评估爆点。
@@ -625,6 +640,10 @@ function playerUpdate(p) {
     p.wasInSmoke = inS; }
   if (G.projs.length || p.dodge) watchFlash(p, now);
   const tgt = blind ? null : pickTarget(p);
+  // 非空弹匣可中断换弹。近敌和露身捡包时同步抑制空闲自动换弹。
+  const gunReady = p.mag >= 4 && (tgt || p.task?.kind === 'pickup' ||
+    contactsFor(p, 2.5).some(c => D(p, c) < 10 && losGrid(p.x, p.y, c.x, c.y)));
+  if (gunReady && p.reloadUntil > now) p.reloadUntil = 0;
   p.antiFlash = p.soundMask = false;
   let micro = null, masked = false;
   if (!tgt && p.lastEnemy && now - p.lastEnemy.t <= DT * 1.1 && now - p.lastShotT < 0.8 &&
@@ -775,7 +794,7 @@ function playerUpdate(p) {
           }
         }
         // 空闲时换弹
-        if (p.tapBurst !== now && now >= p.throwUntil && !p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.mag || !p.lastEnemy || now - p.lastEnemy.t > 1.2)) p.reloadUntil = now + w.reload;
+        if (!gunReady && p.tapBurst !== now && now >= p.throwUntil && !p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.mag || !p.lastEnemy || now - p.lastEnemy.t > 1.2)) p.reloadUntil = now + w.reload;
         // 投掷道具
         for (let i = 0; i < p.utilReq.length; i++) {
           const u = p.utilReq[i];
@@ -846,7 +865,9 @@ function playerUpdate(p) {
         } else if (waitEscort(p, now)) {
           p.chase = null;
           p.intent = '带包等队友';
-          if (p.rally && D(p, p.rally) > 10 && !p.pick) {
+          const axis = tr ? ang(p, tr) : threatAxis(p);
+          if (axis != null) wantAim = axis;
+          if (!tr && !tempoFor(p) && p.rally && D(p, p.rallyFrom) < 6 && D(p, p.rally) > 10 && !p.pick) {
             moveTo = p.rally; mode = 'walk'; p.intent = '带包回集合';
           }
         } else if (!p.task?.interrupt && p.chase && now < p.chase.until && !p.saving) {
@@ -914,7 +935,17 @@ function playerUpdate(p) {
               noise(p, 25, 'heard');
             } else if (t.kind === 'defuse' && D(p, G.spike) < 0.9 && G.spike.state === 'planted') {
               if (now < G.spike.baitUntil) p.intent = '假拆后架枪';
-              else if (G.spike.defuser == null) startDefuse(p);
+              else if (G.spike.defuser == null) {
+                const safeTime = spikeLeft() > RULES.defuseTime + 5;
+                if (p.baitEnd && now >= p.baitEnd) {
+                  p.baitEnd = 0;
+                  const near = contactsFor(p, 2.5).filter(c => D(p, c) < 12).sort((a, b) => D(p, a) - D(p, b))[0];
+                  if (safeTime && near) p.baitClear = { angle: ang(p, near), until: now + 0.8 };
+                }
+                if (safeTime && alive(G.atk).length && now < p.baitClear?.until) {
+                  wantAim = p.baitClear.angle; p.intent = '假拆后清角';
+                } else startDefuse(p);
+              }
             } else if (d > 0.35 && !holdStill) {
               moveTo = t.pos;
               mode = moveMode(p, t);
@@ -982,7 +1013,7 @@ function playerUpdate(p) {
   const alert = !tgt && contactsFor(p, 1).some(c => D(p, c) < 18 &&
     losGrid(p.x, p.y, c.x, c.y) && Math.abs(adiff(p.aim, ang(p, c))) > FOV_HALF);
   // 换向时避免沿刚走过的枪线立即折返。先稳住准星，再按最新任务走。
-  if (moveTo && !tgt && !alert && free && !(p.trade?.until > now) && !p.jig && !(p.bolt?.until > now) &&
+  if (moveTo && !tgt && !alert && free && microGate(p, 'turn') && !(p.trade?.until > now) && !p.jig && !(p.bolt?.until > now) &&
       (p.task?.kind === 'go' || p.task?.kind === 'plant') && now >= p.dashUntil && !smokeOK(p) && !p.opPlay &&
       (p.team === G.atk || G.spike.state !== 'planted')) {
     ensurePath(p, moveTo);
@@ -992,7 +1023,7 @@ function playerUpdate(p) {
       const backtrack = p.trail.slice(-10, -2).some(prev =>
         D(p, prev) > 0.85 && Math.abs(adiff(ang(p, prev), ang(p, next))) < 0.38);
       if (D(p, next) > 0.6 && backtrack) {
-        p.turnCheck = now + (p.task.entry ? 0.1 : 0.18);
+        p.turnCheck = now + (tempoFor(p) || p.task.entry ? 0.1 : 0.18);
         p.turnNext = now + 1.8;
       }
     }
@@ -1023,7 +1054,7 @@ function playerUpdate(p) {
     }
   }
   if (p.dodge) { wantAim = p.dodge.angle; p.intent = '甩头背闪'; }
-  if (taskMove && now < p.yieldUntil && p.task.kind === 'go' && !p.task.interrupt &&
+  if (taskMove && now < p.yieldUntil && microGate(p, 'yield') && p.task.kind === 'go' && !p.task.interrupt &&
       !inEnemyMolly(p) && !mollyUrgent(p) && !p.blastEsc && !p.pick) {
     moveTo = null; p.intent = '让队友先过';
   }

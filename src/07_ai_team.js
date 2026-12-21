@@ -224,8 +224,14 @@ function collapse(br, team, ps) {
   G.clearPts[team] = CLEAR_PTS[br.site].concat(link.length ? HOLDS.mid.slice(0, 4).map(h => P(h.x, h.y)) : []);
 }
 
+function tempoOf(br, team, ps) {
+  if (G.spike.state === 'planted') return 0;
+  const slack = timeLeft() - attackNeed(br, team, ps);
+  return slack > 20 ? 0 : slack > 10 ? 1 : slack > 3 ? 2 : 3;
+}
 function attackTick(br, team) {
   const ps = alive(team).filter(p => !p.saving);
+  br.tempo = tempoOf(br, team, ps);
   if (!ps.length) return;
   const S = SITES[br.site];
   const tl = timeLeft();
@@ -308,7 +314,7 @@ function attackTick(br, team) {
     const F = SITES[other(br.site)];
     const fakers = (br.fakers || []).map(byId).filter(p => p.alive);
     const arrived = fakers.filter(p => D(p, F.entries.main.staging) < 4);
-    if (br.fakeT === null && ((arrived.length >= Math.max(1, fakers.length) && G.t > br.fakeAt) || G.t > br.fakeAt + 8 || tl < attackNeed(br, team, ps) + 10)) {
+    if (fakers.length && br.fakeT === null && ((arrived.length >= Math.max(1, fakers.length) && G.t > br.fakeAt) || G.t > br.fakeAt + 8 || tl < attackNeed(br, team, ps) + 10)) {
       br.fakeT = G.t;
       const c = fakers.find(p => p.util.smoke) || roleP(ps, 'ctrl');
       if (c) { reqUtil(c, 'smoke', F.smokes.back, G.time); reqUtil(c, 'smoke', F.smokes.link, G.time + 0.4); }
@@ -317,8 +323,8 @@ function attackTick(br, team) {
       log(`进攻方在 ${F.key} 点佯攻：${fakers.map(p => p.name).join('、')} 跑动出声、投放道具`, 'call', team);
     }
     // 佯攻后：等防守转过去（读到补位）或最多 6 秒，主力开打，佯攻的人跟进
-    if (br.fakeT !== null && (G.t - br.fakeT > 6 || (G.rinfo.shift > br.shift0 && G.t - br.fakeT > 2))) {
-      if (G.rinfo.shift > br.shift0) { G.rinfo.fakeBite = (G.rinfo.fakeBite || 0) + 1; log('防守方被假打骗动，主力开打', 'call', team); }
+    if (!fakers.length || br.fakeT !== null && (G.t - br.fakeT > 6 || (G.rinfo.shift > br.shift0 && G.t - br.fakeT > 2))) {
+      if (br.fakeT !== null && G.rinfo.shift > br.shift0) { G.rinfo.fakeBite = (G.rinfo.fakeBite || 0) + 1; log('防守方被假打骗动，主力开打', 'call', team); }
       const real = ps.filter(p => !fakers.includes(p));
       br.groups = { main: real.map(p => p.id), link: [] };
       for (const p of fakers) setTask(p, goTask(S.entries.link.staging, MID.choke, `佯攻结束，转 中路→${S.entries.link.name}`, 'run'));
@@ -339,7 +345,8 @@ function attackTick(br, team) {
     });
     const anyArrived = ps.some(p => D(p, S.entries.main.staging) < 3.5 || D(p, S.entries.link.staging) < 3.5);
     if (anyArrived && br.firstArrive == null) br.firstArrive = G.t;
-    const waitMax = br.plan === 'rush' ? 3 : br.plan === 'default' ? 6 : 10;
+    const waitScale = [1, 0.6, 0.3, 0][br.tempo];
+    const waitMax = (br.plan === 'rush' ? 3 : 10) * waitScale;
     // 牵制位听到/看到防守往进点方向转：不等了，马上打
     const lk = br.lurker != null ? byId(br.lurker) : null;
     if (lk && lk.alive && !br.lurkCall && br.plan === 'default') {
@@ -352,7 +359,7 @@ function attackTick(br, team) {
         startExecute(br, team); return;
       }
     }
-    const timeout = br.plan === 'default' ? G.t - br.gatherT0 > (MAP_ID === 'port' ? 14 : 12) : (br.firstArrive != null && G.t - br.firstArrive > waitMax);
+    const timeout = br.plan === 'default' ? G.t - br.gatherT0 > (MAP_ID === 'port' ? 14 : 12) * waitScale : (br.firstArrive != null && G.t - br.firstArrive > waitMax);
     const need = attackNeed(br, team, ps);
     if (tl < need) {
       if (!br.lateCall) { br.lateCall = true; G.rinfo.lateExec = 1; log(`读秒：只剩 ${Math.ceil(tl)} 秒（进点下包至少要 ${Math.ceil(need)} 秒），不等了，进 ${br.site} 点`, 'call', team); }
