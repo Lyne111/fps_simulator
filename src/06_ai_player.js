@@ -337,17 +337,28 @@ function threatAxis(p) {
 }
 function holdAngle(p, pt) {
   const key = `${p.x * 2 | 0},${p.y * 2 | 0},${pt.x * 2 | 0},${pt.y * 2 | 0}`;
-  if (p.aimFix?.key === key) return p.aimFix.a;
+  if (p.aimFix?.key === key && rayHit(p.x, p.y, p.aimFix.a, 0.9) >= 0.9) return p.aimFix.a;
   const a = ang(p, pt);
   if (rayHit(p.x, p.y, a, 1.6) >= 1.2) return a;
-  let out = a;
+  let out = null;
   const e = edgeOf(p, pt);
   if (e.dq < 99 && rayHit(p.x, p.y, e.a, 1.6) >= 1.2) out = e.a;
-  else for (let k = 1; k <= 12 && out === a; k++) for (const s of [1, -1]) {
+  else for (let k = 1; k <= 12 && out === null; k++) for (const s of [1, -1]) {
     const b = a + s * k * 0.1;
     if (rayHit(p.x, p.y, b, 3) >= 3) { out = b; break; }
   }
-  p.aimFix = { key, a: out };
+  if (out === null) {
+    let best = 0;
+    for (let k = 0; k <= 12; k++) for (const s of [1, -1]) {
+      const b = a + s * k * 0.1, r = rayHit(p.x, p.y, b, 3);
+      if (r > best + 1e-9) { best = r; out = b; }
+    }
+    if (best < 1.2) {
+      const n = findPath(p, pt)?.find(q => D(p, q) > 0.6);
+      if (n) out = ang(p, n);
+    }
+  }
+  p.aimFix = out !== a && rayHit(p.x, p.y, out, 0.9) >= 0.9 ? { key, a: out } : null;
   return out;
 }
 
@@ -676,20 +687,30 @@ function microGate(p, kind) {
   return true;
 }
 // 重聚只重置本段等待，整回合护送总预算不刷新。
-function waitEscort(p, now) {
-  if (G.spike.carrier !== p.id || p.escortBudget + DT > 5 + 1e-8 || tempoFor(p) >= 2 || timeLeft() <= 26 || p.saving || inEnemyMolly(p)) return false;
-  const refused = p.trade?.aimOnly && now < p.trade.until;
+// 0 无需等待，1 队友已到，2 需要护送。预检疾冲时不消耗等待预算。
+function escortGate(p, now) {
+  if (G.spike.carrier !== p.id || p.escortBudget + DT > 5 + 1e-8 || tempoFor(p) >= 2 || timeLeft() <= 26 || p.saving || inEnemyMolly(p)) return 0;
+  if (p.trade?.aimOnly && now < p.trade.until) return 2;
   const mates = matesOf(p);
-  if (!refused && (!mates.length || mates.some(m => D(p, m) < (p.escortUntil ? 9 : 12)))) {
-    if (mates.some(m => D(p, m) < 9)) p.escortUntil = 0;
-    return false;
-  }
-  if (!refused && p.task?.kind !== 'plant' && !p.task?.execute) return false;
+  if (mates.some(m => D(p, m) < 9)) return 1;
+  if (!mates.length || (!p.escortUntil && mates.some(m => D(p, m) < 12))) return 0;
+  return p.task?.kind === 'plant' || p.task?.execute ? 2 : 0;
+}
+function dashReady(p, now) {
+  const t = p.task;
+  if (!t || (t.kind !== 'go' && t.kind !== 'plant') || D(p, t.pos) < 2) return false;
+  if (now < p.yieldUntil || now - (p.waitSmokeT ?? -9) < 0.2 || inEnemyMolly(p)) return false;
+  return escortGate(p, now) !== 2 || !!(p.escortUntil && now >= p.escortUntil);
+}
+function waitEscort(p, now) {
+  const gate = escortGate(p, now);
+  if (gate === 1) p.escortUntil = 0;
+  if (gate !== 2) return false;
   if (!p.escortUntil) {
     p.escortStart = now;
     p.escortUntil = now + (tempoFor(p) ? 1.5 : 3.5);
     p.rallyFrom = P(p.x, p.y);
-    const mate = mates.sort((a, b) => D(p, a) - D(p, b))[0];
+    const mate = matesOf(p).sort((a, b) => D(p, a) - D(p, b) || a.id - b.id)[0];
     p.rally = mate && P(mate.x, mate.y);
   }
   if (tempoFor(p)) p.escortUntil = Math.min(p.escortUntil, p.escortStart + 1.5);
@@ -900,7 +921,8 @@ function playerUpdate(p) {
           moveTo = walkP(q.x, q.y) && clearLine(p.x, p.y, q.x, q.y) ? q : c; mode = 'run';
         }
         // 准星对着闪光来的方向，复明时就是架枪状态
-        if (p.blindFrom) wantAim = ang(p, p.blindFrom);
+        const F = p.blindFrom;
+        if (F) wantAim = losGrid(p.x, p.y, F.x, F.y) ? ang(p, F) : edgeOf(p, F).a;
       } else if (reBackOn(p, now)) {
         const L = p.reBack, near = matesOf(p).some(m => D(m, L.pos) < 0.6) ? 0.6 : 0.3;
         moveTo = D(p, L.pos) > near ? L.pos : null; mode = 'run';
@@ -968,6 +990,10 @@ function playerUpdate(p) {
             u.at = edge;
           }
           if (u.type === 'dash' || (u.type === 'wire' && !u.at) || D(p, u.at) < 34) {
+            if (u.type === 'dash' && !dashReady(p, now)) {
+              G.rinfo.dashHold = (G.rinfo.dashHold || 0) + 1;
+              continue;
+            }
             if (!canDeploy(p, u.type)) continue;
             if (p.reloadUntil > now && u.at !== G.spike && !(['flash', 'smoke'].includes(u.type) && mollyUrgent(p))) continue;
             if (u.type !== 'dash' && u.at && D(p, u.at) > 0.8) {

@@ -170,15 +170,23 @@ function takeSpace(br, team, ps) {
   // 优先估计敌人少的那一路（拿空间而不是硬顶枪线）
   const k = lanes.sort((a, b) => heatSum(team, [a]) - heatSum(team, [b]))[0];
   const L = CTRL_SPOTS[k], deep = L.deep[0];
-  const runner = ps.filter(p => p.ctrlZone === k && p.id !== G.spike.carrier).sort((a, b) => b.st.aggr - a.st.aggr)[0];
+  const runner = ps.filter(p => p.ctrlZone === k && p.id !== G.spike.carrier).sort((a, b) => b.st.aggr - a.st.aggr || a.id - b.id)[0];
   if (!runner) return;
-  const flasher = ps.filter(p => p.util.flash && D(p, deep) < 22).sort((a, b) => D(a, deep) - D(b, deep))[0];
-  if (flasher) reqUtil(flasher, 'flash', deep.aim, G.time, runner.id, false, 'space');
-  else { const r = ps.find(p => p.util.recon && D(p, deep) < 30); if (r) reqUtil(r, 'recon', deep.aim, G.time); }
+  const flasher = ps.filter(p => p.util.flash && D(p, deep) < 22).sort((a, b) => D(a, deep) - D(b, deep) || a.id - b.id)[0];
+  const veto = flasher ? flashWorth(flasher, { why: 'space', leadId: runner.id, at: deep.aim }) : 'none';
+  const useFlash = !!flasher && (!veto || veto === 'noSwing');
+  if (useFlash) reqUtil(flasher, 'flash', deep.aim, G.time, runner.id, false, 'space');
+  else if (flasher) {
+    const key = 'space:pre:' + veto, drops = G.rinfo.flashDrop;
+    drops[key] = (drops[key] || 0) + 1;
+  } else {
+    const r = ps.find(p => p.util.recon && D(p, deep) < 30);
+    if (r) reqUtil(r, 'recon', deep.aim, G.time);
+  }
   setTask(runner, goTask(deep, deep.aim, `推进 ${L.name}（掩体位）`, 'walk', { jiggle: true, lane: k }));
   runner.ctrlZone = null;
   br.space.k = k; G.rinfo.space++;
-  log(`进攻方在 ${L.name} ${flasher ? '闪光' : ''}推进，拿图权`, 'call', team);
+  log(`进攻方在 ${L.name} ${useFlash ? '闪光' : '静步清角'}推进，拿图权`, 'call', team);
 }
 // nLink：走连廊（经中路）的人数
 function assignGroups(br, ps, nLink, team = G.atk) {

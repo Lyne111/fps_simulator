@@ -274,6 +274,18 @@ function fire(p, t, confirm = false) {
 }
 // 盲射烟里：只有人真的在声音位置附近才可能打中，命中率很低、不爆头
 // 被闪后找最近的掩体：对闪光位置、投掷者和已知敌人都没有视线
+// 只用本人收到的报点，未知投手时朝可见的来向复瞄。
+function flashThreat(p, pr) {
+  const own = knownBy(G.intel[p.team].c.get(pr.owner), p);
+  const near = own && G.time - own.t < 3 && byId(own.id).alive ? own :
+    contactsFor(p, 3).filter(c => D(c, pr) < 12).sort((a, b) => D(a, pr) - D(b, pr) || a.id - b.id)[0];
+  if (near) return { from: P(near.x, near.y), aim: P(near.x, near.y) };
+  for (const k of [0.6, 0.75, 0.9]) {
+    const q = P(lerp(pr.x0, pr.x, k), lerp(pr.y0, pr.y, k));
+    if (los(p, q)) return { from: null, aim: q };
+  }
+  return { from: null, aim: P(pr.x, pr.y) };
+}
 function flashCover(p, from, thrower) {
   const th = [P(from.x, from.y)].concat(contactsFor(p, 3).filter(c => D(c, p) < 30).map(c => P(c.x, c.y)));
   if (thrower) th.push(P(thrower.x, thrower.y));
@@ -557,8 +569,9 @@ function landProj(pr) {
         if (p.team !== pr.team) {
           // 被闪：记下威胁方向，找最近的掩体（对闪光位置和已知敌人都没有视线）
           p.blindDur = dur; p.blindStart = G.time; p.blindJit = 0; p.blindJitT = 0;
-          const best = flashCover(p, pr, o && o.alive ? o : null);
-          p.blindCover = best; p.blindFrom = o && o.alive ? P(o.x, o.y) : P(pr.x, pr.y);
+          const F = flashThreat(p, pr);
+          const best = flashCover(p, pr, F.from) || retreatPoint(p, pr);
+          p.blindCover = best; p.blindFrom = F.aim;
           if (!G.fl) G.fl = { n: 0, cover: 0, surv: 0, hold: 0, holdSurv: 0 };
           G.fl.n++; if (best) G.fl.cover++;
           p.flashRec = { held: p.speed < 0.5, until: p.blindUntil };

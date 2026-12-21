@@ -1862,6 +1862,18 @@ function fire(p, t, confirm = false) {
 }
 // 盲射烟里：只有人真的在声音位置附近才可能打中，命中率很低、不爆头
 // 被闪后找最近的掩体：对闪光位置、投掷者和已知敌人都没有视线
+// 只用本人收到的报点，未知投手时朝可见的来向复瞄。
+function flashThreat(p, pr) {
+  const own = knownBy(G.intel[p.team].c.get(pr.owner), p);
+  const near = own && G.time - own.t < 3 && byId(own.id).alive ? own :
+    contactsFor(p, 3).filter(c => D(c, pr) < 12).sort((a, b) => D(a, pr) - D(b, pr) || a.id - b.id)[0];
+  if (near) return { from: P(near.x, near.y), aim: P(near.x, near.y) };
+  for (const k of [0.6, 0.75, 0.9]) {
+    const q = P(lerp(pr.x0, pr.x, k), lerp(pr.y0, pr.y, k));
+    if (los(p, q)) return { from: null, aim: q };
+  }
+  return { from: null, aim: P(pr.x, pr.y) };
+}
 function flashCover(p, from, thrower) {
   const th = [P(from.x, from.y)].concat(contactsFor(p, 3).filter(c => D(c, p) < 30).map(c => P(c.x, c.y)));
   if (thrower) th.push(P(thrower.x, thrower.y));
@@ -2145,8 +2157,9 @@ function landProj(pr) {
         if (p.team !== pr.team) {
           // 被闪：记下威胁方向，找最近的掩体（对闪光位置和已知敌人都没有视线）
           p.blindDur = dur; p.blindStart = G.time; p.blindJit = 0; p.blindJitT = 0;
-          const best = flashCover(p, pr, o && o.alive ? o : null);
-          p.blindCover = best; p.blindFrom = o && o.alive ? P(o.x, o.y) : P(pr.x, pr.y);
+          const F = flashThreat(p, pr);
+          const best = flashCover(p, pr, F.from) || retreatPoint(p, pr);
+          p.blindCover = best; p.blindFrom = F.aim;
           if (!G.fl) G.fl = { n: 0, cover: 0, surv: 0, hold: 0, holdSurv: 0 };
           G.fl.n++; if (best) G.fl.cover++;
           p.flashRec = { held: p.speed < 0.5, until: p.blindUntil };
@@ -2598,17 +2611,28 @@ function threatAxis(p) {
 }
 function holdAngle(p, pt) {
   const key = `${p.x * 2 | 0},${p.y * 2 | 0},${pt.x * 2 | 0},${pt.y * 2 | 0}`;
-  if (p.aimFix?.key === key) return p.aimFix.a;
+  if (p.aimFix?.key === key && rayHit(p.x, p.y, p.aimFix.a, 0.9) >= 0.9) return p.aimFix.a;
   const a = ang(p, pt);
   if (rayHit(p.x, p.y, a, 1.6) >= 1.2) return a;
-  let out = a;
+  let out = null;
   const e = edgeOf(p, pt);
   if (e.dq < 99 && rayHit(p.x, p.y, e.a, 1.6) >= 1.2) out = e.a;
-  else for (let k = 1; k <= 12 && out === a; k++) for (const s of [1, -1]) {
+  else for (let k = 1; k <= 12 && out === null; k++) for (const s of [1, -1]) {
     const b = a + s * k * 0.1;
     if (rayHit(p.x, p.y, b, 3) >= 3) { out = b; break; }
   }
-  p.aimFix = { key, a: out };
+  if (out === null) {
+    let best = 0;
+    for (let k = 0; k <= 12; k++) for (const s of [1, -1]) {
+      const b = a + s * k * 0.1, r = rayHit(p.x, p.y, b, 3);
+      if (r > best + 1e-9) { best = r; out = b; }
+    }
+    if (best < 1.2) {
+      const n = findPath(p, pt)?.find(q => D(p, q) > 0.6);
+      if (n) out = ang(p, n);
+    }
+  }
+  p.aimFix = out !== a && rayHit(p.x, p.y, out, 0.9) >= 0.9 ? { key, a: out } : null;
   return out;
 }
 
@@ -2937,20 +2961,30 @@ function microGate(p, kind) {
   return true;
 }
 // 重聚只重置本段等待，整回合护送总预算不刷新。
-function waitEscort(p, now) {
-  if (G.spike.carrier !== p.id || p.escortBudget + DT > 5 + 1e-8 || tempoFor(p) >= 2 || timeLeft() <= 26 || p.saving || inEnemyMolly(p)) return false;
-  const refused = p.trade?.aimOnly && now < p.trade.until;
+// 0 无需等待，1 队友已到，2 需要护送。预检疾冲时不消耗等待预算。
+function escortGate(p, now) {
+  if (G.spike.carrier !== p.id || p.escortBudget + DT > 5 + 1e-8 || tempoFor(p) >= 2 || timeLeft() <= 26 || p.saving || inEnemyMolly(p)) return 0;
+  if (p.trade?.aimOnly && now < p.trade.until) return 2;
   const mates = matesOf(p);
-  if (!refused && (!mates.length || mates.some(m => D(p, m) < (p.escortUntil ? 9 : 12)))) {
-    if (mates.some(m => D(p, m) < 9)) p.escortUntil = 0;
-    return false;
-  }
-  if (!refused && p.task?.kind !== 'plant' && !p.task?.execute) return false;
+  if (mates.some(m => D(p, m) < 9)) return 1;
+  if (!mates.length || (!p.escortUntil && mates.some(m => D(p, m) < 12))) return 0;
+  return p.task?.kind === 'plant' || p.task?.execute ? 2 : 0;
+}
+function dashReady(p, now) {
+  const t = p.task;
+  if (!t || (t.kind !== 'go' && t.kind !== 'plant') || D(p, t.pos) < 2) return false;
+  if (now < p.yieldUntil || now - (p.waitSmokeT ?? -9) < 0.2 || inEnemyMolly(p)) return false;
+  return escortGate(p, now) !== 2 || !!(p.escortUntil && now >= p.escortUntil);
+}
+function waitEscort(p, now) {
+  const gate = escortGate(p, now);
+  if (gate === 1) p.escortUntil = 0;
+  if (gate !== 2) return false;
   if (!p.escortUntil) {
     p.escortStart = now;
     p.escortUntil = now + (tempoFor(p) ? 1.5 : 3.5);
     p.rallyFrom = P(p.x, p.y);
-    const mate = mates.sort((a, b) => D(p, a) - D(p, b))[0];
+    const mate = matesOf(p).sort((a, b) => D(p, a) - D(p, b) || a.id - b.id)[0];
     p.rally = mate && P(mate.x, mate.y);
   }
   if (tempoFor(p)) p.escortUntil = Math.min(p.escortUntil, p.escortStart + 1.5);
@@ -3161,7 +3195,8 @@ function playerUpdate(p) {
           moveTo = walkP(q.x, q.y) && clearLine(p.x, p.y, q.x, q.y) ? q : c; mode = 'run';
         }
         // 准星对着闪光来的方向，复明时就是架枪状态
-        if (p.blindFrom) wantAim = ang(p, p.blindFrom);
+        const F = p.blindFrom;
+        if (F) wantAim = losGrid(p.x, p.y, F.x, F.y) ? ang(p, F) : edgeOf(p, F).a;
       } else if (reBackOn(p, now)) {
         const L = p.reBack, near = matesOf(p).some(m => D(m, L.pos) < 0.6) ? 0.6 : 0.3;
         moveTo = D(p, L.pos) > near ? L.pos : null; mode = 'run';
@@ -3229,6 +3264,10 @@ function playerUpdate(p) {
             u.at = edge;
           }
           if (u.type === 'dash' || (u.type === 'wire' && !u.at) || D(p, u.at) < 34) {
+            if (u.type === 'dash' && !dashReady(p, now)) {
+              G.rinfo.dashHold = (G.rinfo.dashHold || 0) + 1;
+              continue;
+            }
             if (!canDeploy(p, u.type)) continue;
             if (p.reloadUntil > now && u.at !== G.spike && !(['flash', 'smoke'].includes(u.type) && mollyUrgent(p))) continue;
             if (u.type !== 'dash' && u.at && D(p, u.at) > 0.8) {
@@ -3753,15 +3792,23 @@ function takeSpace(br, team, ps) {
   // 优先估计敌人少的那一路（拿空间而不是硬顶枪线）
   const k = lanes.sort((a, b) => heatSum(team, [a]) - heatSum(team, [b]))[0];
   const L = CTRL_SPOTS[k], deep = L.deep[0];
-  const runner = ps.filter(p => p.ctrlZone === k && p.id !== G.spike.carrier).sort((a, b) => b.st.aggr - a.st.aggr)[0];
+  const runner = ps.filter(p => p.ctrlZone === k && p.id !== G.spike.carrier).sort((a, b) => b.st.aggr - a.st.aggr || a.id - b.id)[0];
   if (!runner) return;
-  const flasher = ps.filter(p => p.util.flash && D(p, deep) < 22).sort((a, b) => D(a, deep) - D(b, deep))[0];
-  if (flasher) reqUtil(flasher, 'flash', deep.aim, G.time, runner.id, false, 'space');
-  else { const r = ps.find(p => p.util.recon && D(p, deep) < 30); if (r) reqUtil(r, 'recon', deep.aim, G.time); }
+  const flasher = ps.filter(p => p.util.flash && D(p, deep) < 22).sort((a, b) => D(a, deep) - D(b, deep) || a.id - b.id)[0];
+  const veto = flasher ? flashWorth(flasher, { why: 'space', leadId: runner.id, at: deep.aim }) : 'none';
+  const useFlash = !!flasher && (!veto || veto === 'noSwing');
+  if (useFlash) reqUtil(flasher, 'flash', deep.aim, G.time, runner.id, false, 'space');
+  else if (flasher) {
+    const key = 'space:pre:' + veto, drops = G.rinfo.flashDrop;
+    drops[key] = (drops[key] || 0) + 1;
+  } else {
+    const r = ps.find(p => p.util.recon && D(p, deep) < 30);
+    if (r) reqUtil(r, 'recon', deep.aim, G.time);
+  }
   setTask(runner, goTask(deep, deep.aim, `推进 ${L.name}（掩体位）`, 'walk', { jiggle: true, lane: k }));
   runner.ctrlZone = null;
   br.space.k = k; G.rinfo.space++;
-  log(`进攻方在 ${L.name} ${flasher ? '闪光' : ''}推进，拿图权`, 'call', team);
+  log(`进攻方在 ${L.name} ${useFlash ? '闪光' : '静步清角'}推进，拿图权`, 'call', team);
 }
 // nLink：走连廊（经中路）的人数
 function assignGroups(br, ps, nLink, team = G.atk) {
