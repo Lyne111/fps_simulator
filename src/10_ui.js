@@ -38,7 +38,12 @@ function buildUI() {
   }
   UI.cards = G.players.map(p => {
     const el = $('c' + p.id);
-    el.addEventListener('click', () => { R.follow = R.follow === p.id ? -1 : p.id; if (R.follow >= 0) setDirector(false); onSelect(R.follow); });
+    el.addEventListener('click', () => {
+      if (!p.alive || (R.view >= 0 && !teamSees(R.view, p))) return;
+      R.follow = R.follow === p.id ? -1 : p.id;
+      if (R.follow >= 0) setDirector(false);
+      onSelect(R.follow);
+    });
     return { el, form: el.querySelector('.form'), money: el.querySelector('.money'), hp: el.querySelector('.bar i'), ar: el.querySelector('.bar u'), gun: el.querySelector('.gun'), gtx: el.querySelector('.gtx'), gic: el.querySelector('.gic'), gunKey: '', icKey: '', kda: el.querySelector('.kda'), intent: el.querySelector('.intent'), ut: el.querySelector('.ut'), utKey: '' };
   });
 }
@@ -53,7 +58,7 @@ function updateUI() {
     const atk = t === G.atk;
     sd.textContent = atk ? '进攻' : '防守';
     sd.className = 'sideTag ' + (atk ? 'atk' : 'def');
-    $('ec' + t).textContent = G.brains[t].econ ? ECON_NAMES[G.brains[t].econ] : '';
+    $('ec' + t).textContent = (R.view < 0 || t === R.view) && G.brains[t].econ ? ECON_NAMES[G.brains[t].econ] : '';
   }
   const half = G.round <= 12 ? '上半场' : G.round <= 24 ? '下半场' : '加时';
   $('rnd').textContent = `${MAP_NAME} · 第 ${G.round} 回合 · ${half}`;
@@ -61,7 +66,7 @@ function updateUI() {
   if (G.phase === 'buy') { clock.textContent = fmtT(G.phaseT); clock.className = ''; ph.textContent = '购买阶段'; }
   else if (G.phase === 'live') {
     if (G.spike.state === 'planted') { clock.textContent = fmtT(RULES.spikeTime - (now - G.spike.plantT)); clock.className = 'spike'; ph.textContent = `炸弹已安放 · ${G.spike.site} 点`; }
-    else { clock.textContent = fmtT(RULES.roundTime - G.t); clock.className = ''; ph.textContent = G.spike.state === 'dropped' ? '炸弹掉落' : ''; }
+    else { clock.textContent = fmtT(RULES.roundTime - G.t); clock.className = ''; ph.textContent = G.spike.state === 'dropped' && (R.view < 0 || R.view === G.atk || G.spike.known?.[R.view]) ? '炸弹掉落' : ''; }
   } else if (G.phase === 'end') { ph.textContent = '回合结束'; }
   else if (G.phase === 'over') { ph.textContent = '比赛结束'; clock.textContent = `${G.score[0]} : ${G.score[1]}`; clock.className = ''; }
 
@@ -122,23 +127,25 @@ function updateUI() {
   for (const p of G.players) {
     const c = UI.cards[p.id];
     c.el.classList.toggle('dead', !p.alive);
-    c.money.textContent = '¤' + p.money;
-    c.hp.style.width = (p.alive ? p.hp : 0) * 0.8 + '%';
-    c.hp.style.background = p.hp > 50 ? '#7ee081' : p.hp > 25 ? '#ffd166' : '#ff5a4a';
-    c.ar.style.width = (p.alive ? p.armor : 0) * 0.4 + '%';
-    const w = WEAPONS[p.weapon];
-    if (c.gunKey !== p.weapon) { c.gunKey = p.weapon; c.gun.innerHTML = GUN_SVG[p.weapon] || ''; c.gun.title = w.name; }
-    c.gtx.textContent = `${w.name}${p.pickedW ? '·捡' : ''} ${p.dry ? '没子弹' : p.mag + '/' + p.ammo}`;
-    const ik = (p.armor >= 50 ? 'H' : p.armor > 0 ? 'L' : '') + (G.spike.state === 'carried' && G.spike.carrier === p.id ? 'B' : '');
+    const foe = R.view >= 0 && R.view !== p.team, own = !foe;
+    const prefix = foe ? 'f:' : 'o:';
+    c.money.textContent = foe ? '¤?' : '¤' + p.money;
+    c.hp.style.width = (p.alive ? (foe ? 100 : p.hp) : 0) * 0.8 + '%';
+    c.hp.style.background = foe ? '#5d6b70' : p.hp > 50 ? '#7ee081' : p.hp > 25 ? '#ffd166' : '#ff5a4a';
+    c.ar.style.width = (own && p.alive ? p.armor : 0) * 0.4 + '%';
+    const weapon = foe ? G.seenW[R.view]?.[p.id] : p.weapon;
+    const w = WEAPONS[weapon], gunKey = prefix + weapon;
+    if (c.gunKey !== gunKey) { c.gunKey = gunKey; c.gun.innerHTML = GUN_SVG[weapon] || ''; c.gun.title = w?.name || '?'; }
+    c.gtx.textContent = foe ? (w?.name || '?') : `${w.name}${p.pickedW ? '·捡' : ''} ${p.dry ? '没子弹' : p.mag + '/' + p.ammo}`;
+    const ik = foe ? prefix : prefix + (p.armor >= 50 ? 'H' : p.armor > 0 ? 'L' : '') + (G.spike.state === 'carried' && G.spike.carrier === p.id ? 'B' : '');
     if (ik !== c.icKey) { c.icKey = ik; c.gic.innerHTML = (ik.includes('H') ? ICON.heavy : ik.includes('L') ? ICON.light : '') + (ik.includes('B') ? ICON.bomb : ''); }
     c.kda.textContent = `${p.stats.k}/${p.stats.d}/${p.stats.a}`;
-    const form = currentForm(p);
+    const form = foe ? 0 : currentForm(p);
     c.form.textContent = !p.alive ? '' : form >= 2 ? '火热' : form <= -2 ? '慢热' : '';
-    c.form.title = '手感与信心对瞄准的修正 ' + (form > 0 ? '+' : '') + form.toFixed(1);
+    c.form.title = foe ? '' : '手感与信心对瞄准的修正 ' + (form > 0 ? '+' : '') + form.toFixed(1);
     c.form.classList.toggle('hot', form >= 2);
-    c.el.classList.toggle('tagged', p.alive && now < p.tagUntil);
-    const own = R.view < 0 || R.view === p.team;
-    c.el.title = p.name + ' · ' + p.hp + ' HP · ' + p.armor + ' 甲' + (own ? ' · ' + p.intent : '');
+    c.el.classList.toggle('tagged', own && p.alive && now < p.tagUntil);
+    c.el.title = foe ? p.name : p.name + ' · ' + p.hp + ' HP · ' + p.armor + ' 甲' + ' · ' + p.intent;
     c.el.classList.toggle('paired', own && p.alive && G.phase === 'live' && G.comms.some(call =>
       call.team === p.team && now - call.t < 1.4 && call.to != null && call.from != null &&
       (call.from === p.id || call.to === p.id) && byId(call.from).alive && byId(call.to).alive));
@@ -146,16 +153,16 @@ function updateUI() {
       p.soundMask ? '借声' : p.antiFlash ? '防闪' : now < p.baitOpUntil ? '骗狙' : p.reloadUntil ? '换弹' : p.switchUntil > now ? '转火' : p.tagUntil > now ? '受击' : '';
     c.intent.textContent = !p.alive ? '阵亡' : !own ? '对手' : G.phase === 'buy' ? '购买中' :
       (state && !p.intent.includes(state) ? state + ' · ' : '') + p.intent;
-    const uk = Object.entries(ROLES[p.role].util).map(([k, max]) => k + (p.util[k] || 0)).join();
+    const uk = foe ? prefix : prefix + Object.entries(ROLES[p.role].util).map(([k, max]) => k + (p.util[k] || 0)).join();
     if (uk !== c.utKey) {
       c.utKey = uk;
-      c.ut.innerHTML = Object.entries(ROLES[p.role].util).map(([k, max]) => `<span class="${p.util[k] ? '' : 'z'}">${UTIL_SHORT[k]}×${p.util[k] || 0}</span>`).join('');
+      c.ut.innerHTML = foe ? '道具 ?' : Object.entries(ROLES[p.role].util).map(([k, max]) => `<span class="${p.util[k] ? '' : 'z'}">${UTIL_SHORT[k]}×${p.util[k] || 0}</span>`).join('');
     }
   }
 
   // 击杀播报
   const feed = G.feed.filter(f => now - f.t < 6).slice(0, 5);
-  const fk = feed.map(f => f.t + f.v).join();
+  const fk = R.view + ':' + feed.map(f => f.t + f.v).join();
   if (fk !== UI.feedKey) {
     UI.feedKey = fk;
     $('feed').innerHTML = feed.map(f => {
@@ -287,7 +294,14 @@ function boot(saved) {
   window.onDirector = on => { $('dirb').classList.toggle('on', on); $('dirb').setAttribute('aria-pressed', on); $('dirb').textContent = on ? '导播：开' : '导播：关'; };
   if (saved.director === false) setDirector(false); else onDirector(true);
   $('vw0').textContent = TEAMS[0].name; $('vw1').textContent = TEAMS[1].name;
-  const setView = v => { R.view = v; updateUI(); document.querySelectorAll('.vw').forEach(b => { const on = +b.dataset.v === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); };
+  const setView = v => {
+    R.view = v;
+    const p = G.players[R.follow];
+    if (p && v >= 0 && (!p.alive || !teamSees(v, p))) { R.follow = -1; onSelect(-1); }
+    R.dir.shot = null; R.dir.nextT = 0; R.dir.label = ''; R.dir.slowK = 1;
+    updateUI();
+    document.querySelectorAll('.vw').forEach(b => { const on = +b.dataset.v === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  };
   document.querySelectorAll('.vw').forEach(b => b.addEventListener('click', () => setView(+b.dataset.v)));
   if (saved.view === 0 || saved.view === 1) setView(saved.view);
   addEventListener('keydown', e => {

@@ -366,7 +366,7 @@ function pickupTick(p, now) {
       if (p.pickHold >= (p.pick.quick ? 0.25 : 0.4)) {
         if (p.reloadUntil) finishReload(p);
         const old = { w: p.weapon, mag: p.mag, ammo: p.ammo };
-        if (old.mag + old.ammo > 0) G.drops.push({ id: G.dropSeq++, w: old.w, mag: old.mag, ammo: old.ammo, x: p.x + 0.2, y: p.y + 0.2, from: p.name, claim: -1 });
+        if (old.mag + old.ammo > 0) G.drops.push({ known: [p.team === 0, p.team === 1], id: G.dropSeq++, w: old.w, mag: old.mag, ammo: old.ammo, x: p.x + 0.2, y: p.y + 0.2, from: p.name, claim: -1 });
         G.drops.splice(G.drops.indexOf(d), 1);
         p.weapon = d.w; p.mag = d.mag; p.ammo = d.ammo; p.dry = false; p.pickedW = true; p.reloadUntil = 0;
         p.pickupEnd = now + 0.8;

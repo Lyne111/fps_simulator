@@ -64,6 +64,23 @@ function computeWatched(team, W) {
   }
 }
 const PRECISE = { seen: 1, recon: 1, wire: 1, shot: 1 };
+// 物件情报随模拟更新，快进与切换视角不影响发现记录。
+function teamLos(T, x, y, eyes = alive(T)) {
+  return eyes.some(q => q.blindUntil <= G.time && D2(q.x, q.y, x, y) < 30 &&
+    losGrid(q.x, q.y, x, y) && !smokeBlocks(q.x, q.y, x, y));
+}
+function objIntelStep() {
+  for (const T of [0, 1]) {
+    const eyes = alive(T).filter(q => q.blindUntil <= G.time);
+    const sees = p => teamLos(T, p.x, p.y, eyes);
+    for (const list of [G.corpses, G.drops]) for (const obj of list)
+      if (!obj.known[T] && sees(obj)) obj.known[T] = true;
+    for (const w of G.wires) if (w.on && !w.known[T] &&
+        (sees(w.a) || sees(w.b) || teamLos(T, (w.a.x + w.b.x) / 2, (w.a.y + w.b.y) / 2, eyes))) w.known[T] = true;
+    const sp = G.spike;
+    if (sp.state === 'dropped' && !sp.known[T] && sees(sp)) sp.known[T] = true;
+  }
+}
 function intelStep() {
   if (!G.heat) initIntelMaps();
   const n = ZONES.length;

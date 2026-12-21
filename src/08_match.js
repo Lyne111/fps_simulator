@@ -185,6 +185,7 @@ function step() {
       }
     }
     intelStep();
+    objIntelStep();
     attackTick(G.brains[G.atk], G.atk);
     if (G.phase !== 'live') return;
     defenseTick(G.brains[1 - G.atk], 1 - G.atk);

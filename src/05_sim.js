@@ -216,6 +216,20 @@ function finishReload(p) {
 function recoilReset(w) {
   return w.type === 'smg' ? 0.30 : w.type === 'rifle' ? 0.32 : 0.38;
 }
+function pushTracer(p, tx, ty, hit, head, type) {
+  if (!hit && !losGrid(p.x, p.y, tx, ty)) {
+    const L = D2(p.x, p.y, tx, ty), a = Math.atan2(ty - p.y, tx - p.x);
+    // rayHit 按步长采样，二分退到墙面前，也处理擦过墙角的短遮挡。
+    let lo = 0, hi = rayHit(p.x, p.y, a, L) / L;
+    while ((hi - lo) * L > 0.001) {
+      const k = (lo + hi) / 2;
+      if (losGrid(p.x, p.y, lerp(p.x, tx, k), lerp(p.y, ty, k))) lo = k;
+      else hi = k;
+    }
+    tx = lerp(p.x, tx, lo); ty = lerp(p.y, ty, lo);
+  }
+  G.fx.push({ k: 'tracer', id: p.id, x1: p.x, y1: p.y, x2: tx, y2: ty, t: G.time, hit, head, team: p.team, type });
+}
 function fire(p, t, confirm = false) {
   const w = WEAPONS[p.weapon];
   if (G.time - p.lastShotT >= recoilReset(w)) p.spray = 0; else p.spray++;
@@ -245,7 +259,7 @@ function fire(p, t, confirm = false) {
     const off = rr(0.6, 1.8) * (rng() < 0.5 ? -1 : 1), a = ang(p, t) + Math.PI / 2;
     tx += Math.cos(a) * off; ty += Math.sin(a) * off;
   }
-  G.fx.push({ k: 'tracer', x1: p.x, y1: p.y, x2: tx, y2: ty, t: G.time, hit, head, team: p.team, type: w.type });
+  pushTracer(p, tx, ty, hit, head, w.type);
   if (w.type === 'sniper' && !p.saving && !p.blastEsc) {
     const back = flashCover(p, t, null);
     if (back && clearLine(p.x, p.y, back.x, back.y) && !losGrid(back.x, back.y, t.x, t.y)) {
@@ -289,7 +303,8 @@ function fireBlind(p, c) {
     if (hit) { e.smokeShotT = G.time; p.stats.hits++; damage(e, d > w.eff * 1.2 ? Math.round(w.body * w.falloff) : w.body, p, false, w.name); }
   }
   const off = rr(-1.2, 1.2), a = ang(p, c) + Math.PI / 2;
-  G.fx.push({ k: 'tracer', x1: p.x, y1: p.y, x2: sweep ? at.x : c.x + (hit ? 0 : Math.cos(a) * off), y2: sweep ? at.y : c.y + (hit ? 0 : Math.sin(a) * off), t: G.time, hit, head: false, team: p.team, type: w.type });
+  pushTracer(p, sweep ? at.x : c.x + (hit ? 0 : Math.cos(a) * off),
+    sweep ? at.y : c.y + (hit ? 0 : Math.sin(a) * off), hit, false, w.type);
 }
 function damage(t, dmg, src, head, wname) {
   if (!t.alive) return;
@@ -373,10 +388,11 @@ function kill(t, src, head, wname) {
   t.killedHow = '';
   if (G.feed.length > 6) G.feed.pop();
   G.fx.push({ k: 'death', x: t.x, y: t.y, t: G.time, team: t.team });
-  G.corpses.push({ x: t.x, y: t.y, team: t.team, aim: t.aim });
+  const known = [t.team === 0 || src?.team === 0, t.team === 1 || src?.team === 1];
+  G.corpses.push({ known, x: t.x, y: t.y, team: t.team, aim: t.aim });
   // 掉枪：带着剩下的子弹留在原地（换弹到一半的算换完）
   if (t.reloadUntil) finishReload(t);
-  if (t.mag + t.ammo > 0) G.drops.push({ id: G.dropSeq++, w: t.weapon, mag: t.mag, ammo: t.ammo, x: t.x, y: t.y, from: t.name, claim: -1 });
+  if (t.mag + t.ammo > 0) G.drops.push({ known: known.slice(), id: G.dropSeq++, w: t.weapon, mag: t.mag, ammo: t.ammo, x: t.x, y: t.y, from: t.name, claim: -1 });
   if (src && src.pickedW && src.team !== t.team) G.v9.pickK++;
   if (t.saving && src && src.team !== t.team && G.phase === 'live') {
     G.v11.conf++; G.v11.confW[t.weapon] = (G.v11.confW[t.weapon] || 0) + 1; if (src.hunting) G.v11.huntKill++;
@@ -390,8 +406,9 @@ function kill(t, src, head, wname) {
     const a = side(src), b = side(t); if (a && b && a !== b) G.v9.xsite = (G.v9.xsite || 0) + 1;
   }
   if (G.spike.state === 'carried' && G.spike.carrier === t.id) {
+    G.spike.known = [G.atk === 0, G.atk === 1];
     G.spike.state = 'dropped'; G.spike.carrier = -1; G.spike.x = t.x; G.spike.y = t.y;
-    log(`${t.name} 阵亡，炸弹掉落在 ${zoneName(t.x, t.y)}`, 'spike');
+    log(`${t.name} 阵亡，炸弹掉落在 ${zoneName(t.x, t.y)}`, 'spike', G.atk);
   }
   if (G.spike.defuser === t.id) G.spike.defuser = null;
 }
@@ -510,7 +527,7 @@ function placeWire(p, at) {
   let a = P(at.x, at.y), b = P(at.x, at.y);
   for (let k = 0; k < 6; k += 0.2) { const x = at.x + px * k, y = at.y + py * k; if (!walkP(x, y)) break; a = P(x, y); }
   for (let k = 0; k < 6; k += 0.2) { const x = at.x - px * k, y = at.y - py * k; if (!walkP(x, y)) break; b = P(x, y); }
-  G.wires.push({ team: p.team, owner: p.id, a, b, on: true });
+  G.wires.push({ known: [p.team === 0, p.team === 1], team: p.team, owner: p.id, a, b, on: true });
 }
 function landProj(pr) {
   const o = byId(pr.owner);
@@ -636,7 +653,7 @@ function utilStep() {
     for (const e of G.players) {
       if (!e.alive || e.team === w.team) continue;
       if (segDist(e.x, e.y, w.a.x, w.a.y, w.b.x, w.b.y) < 0.45) {
-        w.on = false; e.slowUntil = G.time + 1.6; e.revealedUntil = G.time + 2;
+        w.known[e.team] = true; w.on = false; e.slowUntil = G.time + 1.6; e.revealedUntil = G.time + 2;
         reportContact(w.team, e, 'wire');
         for (const m of alive(e.team)) if (D(m, e) < 6) reportContact(w.team, m, 'wire');
         log(`绊线在 ${zoneName(e.x, e.y)} 触发：${e.name}`, 'util', w.team);

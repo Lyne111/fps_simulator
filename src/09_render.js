@@ -202,7 +202,7 @@ function pickAt(e) {
   const mx = e.clientX - r.left, my = e.clientY - r.top;
   let best = -1, bd = 30;
   for (const p of G.players) {
-    if (!p.alive) continue;
+    if (!p.alive || (R.view >= 0 && !teamSees(R.view, p))) continue;
     const [sx, sy] = toScreen(p.x, p.y, 0.5);
     const d = Math.hypot(sx - mx, sy - my);
     if (d < bd) { bd = d; best = p.id; }
@@ -222,7 +222,8 @@ function drawPlayer(g, p, now) {
   const axis = Math.atan2((u + v) * TH, (u - v) * TW);
   const dx = Math.cos(axis), dy = Math.sin(axis);
   const jig = p.jiggle && p.jiggle.until > now;
-  const busy = p.planting || p.defusing || now < p.baitEnd;
+  const engaged = p.tgtId >= 0 || now - p.lastShotT < 0.5;
+  const busy = p.planting || p.defusing || (now < p.baitEnd && !engaged);
   const stride = Math.sin(now * (p.silent ? 10 : 17) + p.id) * Math.min(1, p.speed / RULES.runSpeed);
   const punch = clamp((p.punchUntil - now) / 0.24, 0, 1);
   const strafe = now < p.strafeUntil ? p.strafeDir : 0;
@@ -314,14 +315,14 @@ function buildZonePaths() {
 // 镜头至少停留 2 秒，除非出现更重要的画面。关键交火（残局、拆包时的对枪）放慢到 0.35 倍。
 function shotPoints(list) { return list.filter(Boolean).map(p => P(p.x, p.y)); }
 function pickShot() {
-  const now = G.time, alv = G.players.filter(p => p.alive);
+  const now = G.time, V = R.view, alv = G.players.filter(p => p.alive && (V < 0 || teamSees(V, p)));
   if (G.phase !== 'live' || alv.length === 0) return { pri: 0, label: '全景', pts: null };
   const nA = alv.filter(p => p.team === G.atk).length, nD = alv.length - nA;
   const clutch = (nA === 1 || nD === 1) && nA > 0 && nD > 0;
   const near = (c, r) => alv.filter(p => D(p, c) < r);
   const sp = G.spike;
   // 下包 / 拆包
-  const act = alv.find(p => p.planting || p.defusing);
+  const act = alv.find(p => p.planting || p.defusing || now < p.baitEnd);
   if (act) return { pri: 100, key: true, label: act.planting ? `${act.name} 下包` : `${act.name} 拆包`, pts: shotPoints(near(act, 16)) };
   // 交火：最近 1.2 秒开过枪的人，或者正看着一个活着的敌人的人（对枪马上要开始），按距离聚成一团
   const sees = p => { for (const id in p.spot) { const sp = p.spot[id]; if (sp && sp.vis && G.time - sp.last < 0.3 && G.players[id].alive) return true; } return false; };
@@ -338,7 +339,7 @@ function pickShot() {
   }
   if (sp.state === 'planted') return { pri: 45, label: clutch ? `残局 ${nA}v${nD} · 守包` : '下包后', pts: shotPoints(near(sp, 20)).concat([P(sp.x, sp.y)]) };
   const br = G.brains[G.atk];
-  if (br && br.phase === 'exec') {
+  if ((V < 0 || V === G.atk) && br && br.phase === 'exec') {
     const S = SITES[br.site];
     return { pri: 40, label: `进攻 ${br.site} 点`, pts: shotPoints(alv.filter(p => p.team === G.atk || D(p, S.center) < 14)).concat([P(S.center.x, S.center.y)]) };
   }
@@ -437,19 +438,20 @@ function drawTeamLayer(g, view, shown) {
     const c = G.comms[i], age = G.time - c.t;
     if (age > 1.6) break;
     if ((view >= 0 && c.team !== view) || !CALL_LABEL[c.kind]) continue;
-    const pair = ['askFlash', 'contact', 'gamble'].includes(c.kind);
+    const stack = c.kind === 'gamble' && c.from == null;
+    const pair = !stack && ['askFlash', 'contact', 'gamble'].includes(c.kind);
     const life = pair ? 1.4 : 1.6;
     if (age >= life) continue;
     const a = byId(c.from), b = byId(c.to);
     const valid = p => p?.alive && p.team === c.team && shown[p.id];
-    if (pair && (!valid(a) || !valid(b))) continue;
+    if ((stack && !valid(b)) || (pair && (!valid(a) || !valid(b)))) continue;
     const key = c.team + ':' + c.kind + ':' + c.from;
     if (seen.has(key)) continue;
-    const origin = valid(a) ? a : c;
+    const origin = stack ? b : valid(a) ? a : c;
     const [x, y] = toScreen(origin.x, origin.y);
     const [ex, ey] = pair ? toScreen(b.x, b.y) : [x, y];
     const color = TEAMS[c.team].light, alpha = Math.min(1, (life - age) / 0.42);
-    const label = c.kind === 'utilOut' ? (c.text.includes('烟') ? '烟已交' : '火已交') : CALL_LABEL[c.kind];
+    const label = c.kind === 'gamble' && c.text.startsWith('重防') ? '重防' : c.kind === 'utilOut' ? (c.text.includes('烟') ? '烟已交' : '火已交') : CALL_LABEL[c.kind];
     if (!place(label, (x + ex) / 2, pair ? Math.min(y, ey) - 25 * z - 39 : y - 25 * z - 38, color, alpha)) continue;
     seen.add(key);
     if (pair) links.push({ x, y, ex, ey, color, alpha });
@@ -497,10 +499,12 @@ function renderFrame() {
     R.zonePaths = null;
   }
   if (R.diagYaw !== VIEW.yaw) { R.diag = buildDiagonals(); R.diagYaw = VIEW.yaw; }
+  const V = R.view;
+  const shown = G.players.map(p => p.alive && (V < 0 || teamSees(V, p)));
   if (R.dir.on && R.follow < 0) directorTick(rdt);
   if (R.follow >= 0) {
     const p = G.players[R.follow];
-    if (p && p.alive) { const [ix, iy] = iso(p.x, p.y); R.cam.x += (ix - R.cam.x) * 0.12; R.cam.y += (iy - 30 - R.cam.y) * 0.12; }
+    if (p && p.alive && (V < 0 || shown[p.id])) { const [ix, iy] = iso(p.x, p.y); R.cam.x += (ix - R.cam.x) * 0.12; R.cam.y += (iy - 30 - R.cam.y) * 0.12; }
   }
   g.setTransform(1, 0, 0, 1, 0, 0);
   const bg = g.createLinearGradient(0, 0, 0, R.cv.height);
@@ -516,8 +520,6 @@ function renderFrame() {
     g.save(); g.transform((ax - ox) / F.S, (ay - oy) / F.S, (bx - ox) / F.S, (by - oy) / F.S, ox, oy);
     g.drawImage(F.c, 0, 0); g.restore();
   }
-  const V = R.view;
-  const shown = G.players.map(p => p.alive && (V < 0 || teamSees(V, p)));
   // 情报热度：该队估计敌人在哪
   if (V >= 0 && G.heat && G.phase !== 'buy') {
     if (!R.zonePaths) buildZonePaths();
@@ -532,6 +534,7 @@ function renderFrame() {
   const { ghosts, marks } = drawTeamLayer(g, V, shown);
   // 尸体、燃烧、绊线、包、视野锥（地面层）
   for (const c of G.corpses) {
+    if (V >= 0 && c.team !== V && !c.known?.[V]) continue;
     const [x, y] = iso(c.x, c.y);
     g.fillStyle = '#15252bb0'; g.beginPath(); g.ellipse(x, y, 7, 4, 0, 0, Math.PI * 2); g.fill();
     g.strokeStyle = TEAMS[c.team].light; g.globalAlpha = 0.9; g.lineWidth = 1.6;
@@ -541,6 +544,7 @@ function renderFrame() {
   // 地上掉落的枪：小枪形标记，颜色按枪种，长枪画得长一点
   const GUNC = { rifle: '#f0c674', sniper: '#8fd0ff', smg: '#c9a0ff', pistol: '#c8c8c8' };
   for (const d of G.drops) {
+    if (V >= 0 && !d.known?.[V]) continue;
     const W = WEAPONS[d.w], [x, y] = iso(d.x + 0.45, d.y + 0.45), L = W.type === 'sniper' ? 16 : W.type === 'rifle' ? 13 : W.type === 'smg' ? 10 : 4;
     g.lineCap = 'round';
     g.strokeStyle = 'rgba(0,0,0,0.55)'; g.lineWidth = 4.2; g.beginPath(); g.moveTo(x - L / 2, y + 1); g.lineTo(x + L / 2, y - 1); g.stroke();
@@ -589,7 +593,7 @@ function renderFrame() {
     }
   }
   for (const w of G.wires) {
-    if (!w.on) continue;
+    if (!w.on || (V >= 0 && w.team !== V && !w.known?.[V])) continue;
     const [ax, ay] = iso(w.a.x, w.a.y, 0.25), [bx, by] = iso(w.b.x, w.b.y, 0.25);
     g.strokeStyle = TEAMS[w.team].light; g.lineWidth = 1.2; g.setLineDash([3, 2]);
     g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke(); g.setLineDash([]);
@@ -597,7 +601,7 @@ function renderFrame() {
     g.fillRect(ax - 1.5, ay - 3, 3, 4); g.fillRect(bx - 1.5, by - 3, 3, 4);
   }
   const sp = G.spike;
-  if (sp.state === 'planted' || sp.state === 'dropped' || sp.state === 'defused') {
+  if (sp.state === 'planted' || (sp.state === 'dropped' && (V < 0 || V === G.atk || sp.known?.[V])) || sp.state === 'defused') {
     const [x, y] = iso(sp.x, sp.y);
     if (sp.state === 'planted') {
       const left = RULES.spikeTime - (now - sp.plantT);
@@ -670,6 +674,7 @@ function renderFrame() {
       if (k <= s && s > 0) { px = lerp(pr.x0, pr.via.x, k / s); py = lerp(pr.y0, pr.via.y, k / s); }
       else if (s < 1) { px = lerp(pr.via.x, pr.x, (k - s) / (1 - s)); py = lerp(pr.via.y, pr.y, (k - s) / (1 - s)); }
     }
+    if (V >= 0 && pr.team !== V && !shown[pr.owner] && !teamLos(V, px, py)) continue;
     const pz = 0.8 + 4 * k * (1 - k) * 1.6;
     const [x, y] = iso(px, py, pz);
     g.fillStyle = pr.type === 'smoke' ? '#e8eef5' : pr.type === 'flash' ? '#fffbe0' : pr.type === 'molly' ? '#ff7a2e' : '#ffd84a';
@@ -681,11 +686,14 @@ function renderFrame() {
     if (f.k === 'tracer') {
       const [life, width, tint, flare] = TRACERS[f.type];
       if (age > life) continue;
-      const [ax, ay] = iso(f.x1, f.y1, 0.55), [bx, by] = iso(f.x2, f.y2, f.hit ? 0.55 : 0.6);
+      const hidden = V >= 0 && f.team !== V && f.id != null && !shown[f.id];
+      if (hidden && !teamLos(V, f.x2, f.y2) && !alive(V).some(p => D2(p.x, p.y, f.x2, f.y2) < 2.5)) continue;
+      const k = hidden ? Math.min(1, 1.5 / D2(f.x1, f.y1, f.x2, f.y2)) : 1;
+      const [ax, ay] = iso(lerp(f.x2, f.x1, k), lerp(f.y2, f.y1, k), 0.55), [bx, by] = iso(f.x2, f.y2, f.hit ? 0.55 : 0.6);
       g.strokeStyle = 'rgba(' + tint + ',' + (1 - age / life) + ')';
       g.lineWidth = width;
       g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke();
-      if (age < 0.075) {
+      if (!hidden && age < 0.075) {
         const a = Math.atan2(by - ay, bx - ax);
         g.save(); g.translate(ax, ay); g.rotate(a);
         g.fillStyle = '#ffcc63b0'; g.beginPath(); g.ellipse(4 * flare, 0, flare * 1.6, flare * 0.75, 0, 0, Math.PI * 2); g.fill();
@@ -715,7 +723,7 @@ function renderFrame() {
       if (V >= 0 && f.team !== V && !f.heard) continue;
       const [x, y] = iso(f.x, f.y);
       const tap = f.kind === 'heard' && f.r === 32;
-      const fake = tap && byId(f.id).baitEnd > now;
+      const fake = tap && (V < 0 || V === f.team) && byId(f.id).baitEnd > now;
       // 声波保留发声时的半径，避免借声结束后旧波纹变成普通脚步。
       const masked = f.kind === 'heard' && f.r === RULES.stepRadius * 0.8;
       const r = f.r * (0.25 + 0.75 * age / 0.9);
@@ -781,8 +789,8 @@ function renderFrame() {
   // 跟随的选手：画出此刻能看到他的敌方枪线
   { const F = R.follow >= 0 ? G.players[R.follow] : null;
     R.expoN = -1;
-    if (F && F.alive && G.phase === 'live') {
-      const foes = G.players.filter(e => e.alive && e.team !== F.team && los(e, F));
+    if (F && F.alive && (V < 0 || shown[F.id]) && G.phase === 'live') {
+      const foes = G.players.filter(e => e.alive && e.team !== F.team && (V < 0 || shown[e.id]) && los(e, F));
       R.expoN = foes.length;
       const [fx, fy] = toScreen(F.x, F.y, 0.6);
       g.setLineDash([4, 3]); g.lineWidth = 1.4;
@@ -809,9 +817,6 @@ function renderFrame() {
       g.fillStyle = 'rgba(90,50,25,0.55)';
       g.fillText(zn.n, sx, sy + 4);
       if (V >= 0 && G.heat && G.phase === 'live') {
-        // 图权小旗 + 该队估计的敌人数
-        const c = G.ctrl[i], own = c > 0 ? G.atk : 1 - G.atk;
-        if (Math.abs(c) > 0.3) { g.fillStyle = TEAMS[own].color; g.globalAlpha = Math.min(1, Math.abs(c)); g.fillRect(sx - 14, sy + 7, 28, 3); g.globalAlpha = 1; }
         const h = G.heat[V][i];
         if (h >= 0.35) { g.fillStyle = 'rgba(120,30,20,0.8)'; g.fillText('≈' + h.toFixed(1), sx, sy + 20); }
       }
@@ -836,12 +841,15 @@ function renderFrame() {
     const [sx, sy] = toScreen(p.x, p.y);
     const top = sy - 25 * R.cam.z - 14;
     g.fillStyle = 'rgba(20,14,10,0.55)';
-    const badge = p.baitEnd > now ? '假拆' : p.defusing ? '拆包' : p.planting ? '下包' :
+    const foe = V >= 0 && p.team !== V;
+    const engaged = p.tgtId >= 0 || now - p.lastShotT < 0.5;
+    const badge = p.baitEnd > now && !engaged ? (foe ? '拆包' : '假拆') : p.defusing ? '拆包' : p.planting ? '下包' :
       p.dodge ? '背闪' : p.tradeEnd > now ? '补枪' : p.pickupEnd > now ? '拾枪' : p.reloadUntil ? '换弹' : '';
     const label = badge ? p.name + ' · ' + badge : p.name;
     const tw = g.measureText(label).width + 8;
     g.fillRect(sx - tw / 2, top - 10, tw, 13);
     g.fillStyle = badge ? '#fff0b2' : '#fff'; g.fillText(label, sx, top);
+    if (foe) continue;
     if (p.blindUntil > now || p.reloadUntil > now) {
       const blind = p.blindUntil > now;
       const k = blind ? (p.blindUntil - now) / (p.blindDur || 0.4) :
