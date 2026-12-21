@@ -197,6 +197,53 @@ function pickTarget(p) {
   p.tgtId = best ? best.id : -1;
   return best;
 }
+const RB_MAX = 3, RB_DRY = 1.5, RB_LOW = 1, RB_REARM = 0.6;
+function retreatShut(p, q) {
+  return enemySmokeAt(q.x, q.y, p.team) || inEnemyMolly({ x: q.x, y: q.y, team: p.team });
+}
+function pauseRetreat(p, now) {
+  p.reBack = null;
+  p.reBackNext = now + RB_REARM;
+  return null;
+}
+// 跨越视野边缘时继续退往同一处，最多重选两次。
+function lockRetreat(p, tgt, now, kind) {
+  if (now < p.reBackNext) return null;
+  const L = p.reBack;
+  if (L && now < L.until && !retreatShut(p, L.pos) && !losGrid(L.pos.x, L.pos.y, tgt.x, tgt.y)) {
+    L.id = tgt.id;
+    return L.pos;
+  }
+  if (L && L.n >= 2) return pauseRetreat(p, now);
+  const q = retreatPoint(p, tgt);
+  const left = kind === 'reload' ? Math.max(0, p.reloadUntil - now) + 0.6 : kind === 'dry' ? RB_DRY : RB_LOW;
+  p.reBack = q ? { pos: q, id: tgt.id, until: now + Math.min(RB_MAX, left), n: L ? L.n + 1 : 0, kind } : null;
+  return q;
+}
+function reBackOn(p, now) {
+  const L = p.reBack;
+  if (!L) return false;
+  if (now >= L.until || (L.kind !== 'low' && !(p.reloadUntil > now) && !p.dry) ||
+      p.pick || p.planting || p.defusing || p.saving || p.blastEsc || p.task?.interrupt || mollyUrgent(p) ||
+      p.utilReq.some(u => u.at === G.spike && now >= u.time)) {
+    p.reBack = null;
+    return false;
+  }
+  if (p.stuckT > 0.8 && D(p, p.lastPos) < 0.2) {
+    pauseRetreat(p, now);
+    return false;
+  }
+  const c = contactsFor(p, 1).find(e => D(p, e) < 25 && losGrid(L.pos.x, L.pos.y, e.x, e.y));
+  if (c) {
+    const q = L.n < 2 && retreatPoint(p, c);
+    if (!q || retreatShut(p, q) || losGrid(q.x, q.y, c.x, c.y)) {
+      pauseRetreat(p, now);
+      return false;
+    }
+    L.pos = q; L.id = c.id; L.n++;
+  }
+  return true;
+}
 function retreatPoint(p, tgt) {
   // 来路已被敌方烟或火封住的点走不过去，跳过。
   const shut = (x, y) => enemySmokeAt(x, y, p.team) || inEnemyMolly({ x, y, team: p.team });
@@ -767,7 +814,7 @@ function playerUpdate(p) {
       if (pd) {
         moveTo = pd; mode = 'run'; p.intent = p.dry ? `没子弹，去捡${WEAPONS[pd.w].name}` : `打空弹匣，捡${WEAPONS[pd.w].name}顶上`;
       } else if (reloading || (p.hp < 35 && nVis >= 2)) {
-        moveTo = retreatPoint(p, tgt); mode = 'run';
+        moveTo = lockRetreat(p, tgt, now, p.dry ? 'dry' : reloading ? 'reload' : 'low'); mode = 'run';
         p.intent = p.dry ? '没子弹撤退' : reloading ? '换弹撤退' : '残血撤退';
       } else if (p.jig && D(p, tgt) > 5) {
         // 小拉看到人：报点然后收回，不硬对枪
@@ -854,6 +901,12 @@ function playerUpdate(p) {
         }
         // 准星对着闪光来的方向，复明时就是架枪状态
         if (p.blindFrom) wantAim = ang(p, p.blindFrom);
+      } else if (reBackOn(p, now)) {
+        const L = p.reBack, near = matesOf(p).some(m => D(m, L.pos) < 0.6) ? 0.6 : 0.3;
+        moveTo = D(p, L.pos) > near ? L.pos : null; mode = 'run';
+        const e = p.lastEnemy;
+        if (e) wantAim = losGrid(p.x, p.y, e.x, e.y) ? ang(p, e) : edgeOf(p, e).a;
+        p.intent = p.dry ? '没子弹撤退' : L.kind === 'low' ? '残血撤退' : '换弹撤退';
       } else if (p.strafeDir) {
         micro = p.strafeTo; p.intent = '收身重置'; wantAim = ang(p, p.lastEnemy);
       } else if (p.bf && now < p.bf.until) {
@@ -1020,6 +1073,10 @@ function playerUpdate(p) {
           if (t && !p.jig) {
             if (free && !tr) spreadHold(p, t);
             const d = D(p, t.pos);
+            const still = t.kind === 'go' && !t.interrupt && !t.entry && !t.execute && !t.retakeCover && !t.blast && !t.save && !t.hunt;
+            if (d <= 0.35) t.at = P(t.pos.x, t.pos.y);
+            const latched = still && t.at && D(t.at, t.pos) < 0.05;
+            const tol = latched ? (matesOf(p).some(m => D(p, m) < 0.9) ? 0.9 : 0.6) : 0.35;
             const cover = free && !tr && t.kind === 'go' && hiddenHold(p, t, d);
             if (cover) {
               micro = cover; mode = 'run'; wantAim = ang(p, t.aim);
@@ -1039,7 +1096,7 @@ function playerUpdate(p) {
                   wantAim = p.baitClear.angle; p.intent = '假拆后清角';
                 } else startDefuse(p);
               }
-            } else if (d > 0.35 && !holdStill) {
+            } else if (d > tol && !holdStill) {
               moveTo = t.pos;
               mode = moveMode(p, t);
               p.intent = (mode === 'walk' ? '静步 · ' : '') + (t.label || '移动');

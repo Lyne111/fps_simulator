@@ -227,13 +227,27 @@ function yieldTo(s, m) {
   if (dn < 1e-3) return false;
   const hx = (n.x - m.x) / dn, hy = (n.y - m.y) / dn;
   let nx = -hy, ny = hx;
-  if ((s.x - m.x) * nx + (s.y - m.y) * ny < 0) { nx = -nx; ny = -ny; }
+  const L = s.yieldSide, locked = L && L.m === m.id && G.time < L.until;
+  // 路径的法线可能反转，锁住的是场地中的实际方向。
+  const dot = locked ? L.sx * nx + L.sy * ny : (s.x - m.x) * nx + (s.y - m.y) * ny;
+  if (dot < 0) { nx = -nx; ny = -ny; }
   const off = (s.x - m.x) * nx + (s.y - m.y) * ny, need = 0.46 - off;
-  if (need <= 0) return true;
+  if (locked && off < -0.15) { s.yieldSide = null; return false; }
+  if (need <= 0) {
+    s.yieldSide = { m: m.id, sx: nx, sy: ny, until: G.time + 0.6 };
+    return true;
+  }
   const step = Math.min(need, 0.12);
   let tx = s.x + nx * step, ty = s.y + ny * step;
-  if (!walkP(tx + nx * 0.3, ty + ny * 0.3)) { tx = s.x - nx * step; ty = s.y - ny * step; if (!walkP(tx - nx * 0.3, ty - ny * 0.3)) return false; }
+  if (!walkP(tx + nx * 0.3, ty + ny * 0.3)) {
+    if (locked) return false;
+    nx = -nx; ny = -ny;
+    tx = s.x + nx * step; ty = s.y + ny * step;
+    if (!walkP(tx + nx * 0.3, ty + ny * 0.3)) return false;
+  }
   s.x = tx; s.y = ty; pushOutWalls(s);
+  s.yieldSide = { m: m.id, sx: nx, sy: ny, until: G.time + 0.6 };
+  s.yieldUntil = Math.max(s.yieldUntil, G.time + 0.3);
   return true;
 }
 function checkEnd() {

@@ -227,7 +227,7 @@ function drawPlayer(g, p, now) {
   const dx = Math.cos(axis), dy = Math.sin(axis);
   const jig = p.jiggle && p.jiggle.until > now;
   const busy = p.planting || p.defusing || showingBait(p, now);
-  const stride = Math.sin(now * (p.silent ? 10 : 17) + p.id) * Math.min(1, p.speed / RULES.runSpeed);
+  const stride = Math.sin(now * (p.silent ? 10 : 17) + p.id) * Math.min(1, (R.animV?.[p.id] ?? p.speed) / RULES.runSpeed);
   const punch = clamp((p.punchUntil - now) / 0.24, 0, 1);
   const strafe = now < p.strafeUntil ? p.strafeDir : 0;
   const bait = now < p.baitOpUntil;
@@ -383,10 +383,13 @@ const SRC_GLYPH = { seen: '目视', heard: '脚步', shot: '枪声', recon: '侦
 // 模拟每秒 30 步，画面每帧都画：按两步之间的进度插值人物位置和朝向，镜头拉近和慢动作时也顺滑
 function render() {
   const al = clamp(R.alpha ?? 1, 0, 1), saved = [];
+  R.animV = [];
   for (const p of G.players) {
     if (p.px === undefined) continue;
     saved.push([p, p.x, p.y, p.aim]);
-    if (Math.hypot(p.x - p.px, p.y - p.py) < 1.5) { p.x = p.px + (p.x - p.px) * al; p.y = p.py + (p.y - p.py) * al; }
+    const dist = Math.hypot(p.x - p.px, p.y - p.py);
+    R.animV[p.id] = dist > 1.5 ? 0 : Math.min(dist / DT, RULES.runSpeed * 1.2);
+    if (dist < 1.5) { p.x = p.px + (p.x - p.px) * al; p.y = p.py + (p.y - p.py) * al; }
     p.aim = p.pa + adiff(p.pa, p.aim) * al;
   }
   const sp = G.spike, spSaved = [sp.x, sp.y];
