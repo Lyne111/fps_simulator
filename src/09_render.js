@@ -662,7 +662,15 @@ function renderFrame() {
   // 投掷物
   for (const pr of G.projs) {
     const k = clamp((now - pr.t0) / (pr.t1 - pr.t0), 0, 1);
-    const px = lerp(pr.x0, pr.x, k), py = lerp(pr.y0, pr.y, k), pz = 0.8 + 4 * k * (1 - k) * 1.6;
+    // 反弹燃烧弹按真实折线飞：先到撞墙点，再折向落点。
+    let px = lerp(pr.x0, pr.x, k), py = lerp(pr.y0, pr.y, k);
+    if (pr.via) {
+      const d1 = Math.hypot(pr.via.x - pr.x0, pr.via.y - pr.y0), d2 = Math.hypot(pr.x - pr.via.x, pr.y - pr.via.y);
+      const s = d1 + d2 > 0 ? d1 / (d1 + d2) : 0;
+      if (k <= s && s > 0) { px = lerp(pr.x0, pr.via.x, k / s); py = lerp(pr.y0, pr.via.y, k / s); }
+      else if (s < 1) { px = lerp(pr.via.x, pr.x, (k - s) / (1 - s)); py = lerp(pr.via.y, pr.y, (k - s) / (1 - s)); }
+    }
+    const pz = 0.8 + 4 * k * (1 - k) * 1.6;
     const [x, y] = iso(px, py, pz);
     g.fillStyle = pr.type === 'smoke' ? '#e8eef5' : pr.type === 'flash' ? '#fffbe0' : pr.type === 'molly' ? '#ff7a2e' : '#ffd84a';
     g.beginPath(); g.arc(x, y, 2.4, 0, Math.PI * 2); g.fill();

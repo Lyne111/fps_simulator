@@ -80,7 +80,8 @@ function stepMove(p, pos, speed) {
   }
   if (!p.path || !p.path.length) return false;
   // 三人堵在同一个拐角，后排短停让前排先走。补枪和强拆照常通过。
-  if (p.stuckT > 2 && p.excursion < 0.3 && p.task?.kind === 'go' && !p.task.interrupt &&
+  // 捡枪时外层不执行让路，这里也不让，否则每帧重设让路会原地僵住。
+  if (p.stuckT > 2 && p.excursion < 0.3 && p.task?.kind === 'go' && !p.task.interrupt && !p.pick &&
       !(p.trade && G.time < p.trade.until) && matesOf(p).filter(m => D(p, m) < 0.65).length >= 2 && microGate(p, 'yield')) {
     p.yieldUntil = G.time + (tempoFor(p) ? 0.3 : 0.45);
     p.path = null;
@@ -171,10 +172,20 @@ function pickTarget(p) {
   return best;
 }
 function retreatPoint(p, tgt) {
+  // 来路已被敌方烟或火封住的点走不过去，跳过。
+  const shut = (x, y) => enemySmokeAt(x, y, p.team) || inEnemyMolly({ x, y, team: p.team });
   for (let i = p.trail.length - 1; i >= 0; i--) {
     const q = p.trail[i];
-    if (D(q, p) > 0.8 && !losGrid(q.x, q.y, tgt.x, tgt.y)) return q;
+    if (D(q, p) > 0.8 && !shut(q.x, q.y) && !losGrid(q.x, q.y, tgt.x, tgt.y)) return q;
   }
+  // 来路全在对方枪线上时，就近找一格看不到对方的空地，不在原地干站。
+  let best = null, bd = 4;
+  for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+    const x = Math.floor(p.x) + dx + 0.5, y = Math.floor(p.y) + dy + 0.5, d = Math.hypot(x - p.x, y - p.y);
+    if (d < 0.8 || d >= bd || !walkP(x, y) || shut(x, y) || !clearLine(p.x, p.y, x, y) || losGrid(x, y, tgt.x, tgt.y)) continue;
+    bd = d; best = P(x, y);
+  }
+  if (best) return best;
   const a = ang(tgt, p);
   const q = P(p.x + Math.cos(a) * 3, p.y + Math.sin(a) * 3);
   return walkP(q.x, q.y) ? q : null;
@@ -237,6 +248,15 @@ function idleAim(p, moveDir, arrived) {
   }
   return main;
 }
+// 最近一个已通视的新鲜报点（2.5 秒内），只读本队报点。
+function openThreat(p, maxD, calls = contactsFor(p, 2.5)) {
+  let best = null, bd = maxD;
+  for (const c of calls) {
+    const d = D(p, c);
+    if (d < bd && G.time - c.t < 2.5 && losGrid(p.x, p.y, c.x, c.y)) { bd = d; best = c; }
+  }
+  return best;
+}
 function threatAxis(p) {
   const nearest = contactsFor(p, 6).sort((a, b) => D(p, a) - D(p, b))[0];
   if (!nearest) return null;
@@ -245,8 +265,12 @@ function threatAxis(p) {
 function primaryAim(p, moveDir, arrived, calls) {
   if (p.jig && p.jig.aim && (!p.jig.out || D(p, p.jig.to) < 3)) return ang(p, p.jig.aim);
   const now = G.time;
-  // 对方刚躲回去：准星停在他消失的那条墙边
-  if (p.lastEnemy && now - p.lastEnemy.t < 2.2) return losGrid(p.x, p.y, p.lastEnemy.x, p.lastEnemy.y) ? ang(p, p.lastEnemy) : edgeOf(p, p.lastEnemy).a;
+  // 对方刚躲回去：准星停在他消失的那条墙边；但近处已有通视的新报点时先转向明处的人。
+  if (p.lastEnemy && now - p.lastEnemy.t < 2.2) {
+    if (losGrid(p.x, p.y, p.lastEnemy.x, p.lastEnemy.y)) return ang(p, p.lastEnemy);
+    const open = openThreat(p, 20, calls);
+    return open ? ang(p, open) : edgeOf(p, p.lastEnemy).a;
+  }
   if (now - p.lastHitT < 1.3) {
     const hit = calls.find(c => c.id === p.lastHitBy);
     if (hit) return ang(p, hit);
@@ -334,7 +358,9 @@ function pickupTick(p, now) {
   if (p.pick) {
     const d = G.drops.find(q => q.id === p.pick.id);
     const inFight = p.lastEnemy && now - p.lastEnemy.t < 0.3;
-    if (!d || now > p.pick.until || p.planting || p.defusing || p.saving || (inFight && !p.dry && !p.pick.quick)) { if (d && d.claim === p.id) d.claim = -1; p.pick = null; p.pickHold = 0; return; }
+    // 枪落在敌方燃烧里就先放弃，烧完再重新挑，不在火边绕圈。
+    const burning = d && inEnemyMolly({ x: d.x, y: d.y, team: p.team });
+    if (!d || burning || now > p.pick.until || p.planting || p.defusing || p.saving || (inFight && !p.dry && !p.pick.quick)) { if (d && d.claim === p.id) d.claim = -1; p.pick = null; p.pickHold = 0; return; }
     if (D(p, d) < 0.6 && (!inFight || p.pick.quick)) {
       p.pickHold += DT;
       if (p.pickHold >= (p.pick.quick ? 0.25 : 0.4)) {
@@ -379,7 +405,7 @@ function pickupTick(p, now) {
   const known = contactsFor(p, 3).filter(c => D(c, p) < 30);
   let best = null, bs = -9, why = '';
   for (const d of G.drops) {
-    if (d.from === p.name || (d.claim >= 0 && d.claim !== p.id && byId(d.claim).alive)) continue;
+    if (d.from === p.name || (d.claim >= 0 && d.claim !== p.id && byId(d.claim).alive) || inEnemyMolly({ x: d.x, y: d.y, team: p.team })) continue;
     const v = gunValue(p, d.w, d.mag, d.ammo);
     if (v < 0 || v < own + (dry ? 0 : 0.9)) continue;
     const td = travelDist(p, d);
@@ -598,8 +624,12 @@ function flashWorth(p, u) {
   if (why !== 'delay' && calls.length && !exposed.length) return 'threatNoLos';
   const z = zoneOf[(at.y | 0) * MW + (at.x | 0)];
   // 安包后敌人很可能守包，按覆盖的包区和守包通道取热度。
-  const nearSpike = why === 'retake' && G.planted && D(at, G.spike) < 12 && losGrid(at.x, at.y, G.spike.x, G.spike.y);
-  const prior = nearSpike ? 0.3 : (why === 'exec' || why === 'retake') && z >= 0 ? 0.6 * Math.min(1, G.heat[p.team][z]) : 0;
+  // 只用已公开的包点位置：看得到包，或落在包所在包区内都算守包范围。
+  const nearSpike = why === 'retake' && G.planted && D(at, G.spike) < 12 &&
+    (losGrid(at.x, at.y, G.spike.x, G.spike.y) || z === ZK[G.spike.site + 'site']);
+  // 控图推进和防守前顶同样按本队区域热度估计，其他用途仍要求真实报点。
+  const usePrior = why === 'exec' || why === 'retake' || why === 'space' || why === 'fwd';
+  const prior = nearSpike ? 0.3 : usePrior && z >= 0 ? 0.6 * Math.min(1, G.heat[p.team][z]) : 0;
   if (exposed.reduce((sum, c) => sum + (c.conf ?? 1), prior) < FLASH_MIN[why]) return 'empty';
   if (matesOf(p).some(m => D(m, at) < 3 && los(m, at))) return 'mateThere';
   if (G.clearPts[p.team].some((q, i) => D(q, at) < 3 &&
@@ -607,15 +637,20 @@ function flashWorth(p, u) {
   return null;
 }
 
+// 先找能直投或抛过矮掩体的边缘点（不寻路），都没有时只对离投手最近的 6 个点试反弹。
 function mollyEdge(p, at, direct = false) {
+  const bank = [];
   for (const r of [1, 1.75, 2.5]) {
     for (let i = 0; i < 12; i++) {
       const a = ang(at, p) + i * Math.PI / 6;
       const q = P(at.x + r * Math.cos(a), at.y + r * Math.sin(a));
-      if (walkP(q.x, q.y) && losGrid(at.x, at.y, q.x, q.y) && (direct ? D(p, q) <= 19 && losGrid(p.x, p.y, q.x, q.y) : legalMolly(p, q))) return q;
+      if (!walkP(q.x, q.y) || !losGrid(at.x, at.y, q.x, q.y)) continue;
+      const near = D(p, q) <= 19;
+      if (near && (losGrid(p.x, p.y, q.x, q.y) || (!direct && arcClear(p.x, p.y, q.x, q.y)))) return q;
+      if (!direct && near) bank.push(q);
     }
   }
-  return null;
+  return bank.sort((a, b) => D(p, a) - D(p, b)).slice(0, 6).find(q => legalMolly(p, q)) || null;
 }
 function playerUpdate(p) {
   if (!p.alive) return;
@@ -968,7 +1003,7 @@ function playerUpdate(p) {
   // 捡枪：不在交火、没被闪、不在燃烧里时，去锁定的那把枪
   if (p.pick && !tgt && !blind && !p.planting && !p.defusing && !inEnemyMolly(p)) {
     const d = G.drops.find(q => q.id === p.pick.id);
-    if (d) { moveTo = D(p, d) > 0.3 ? d : null; mode = 'run'; wantAim = wantAim === null && p.task && p.task.aim ? ang(p, p.task.aim) : wantAim; p.intent = `去捡${WEAPONS[d.w].name}`; }
+    if (d) { moveTo = D(p, d) > 0.3 ? d : null; mode = 'run'; wantAim = wantAim === null && p.task && p.task.aim && !openThreat(p, 18) ? ang(p, p.task.aim) : wantAim; p.intent = `去捡${WEAPONS[d.w].name}`; }
   }
   if (p.planting && inEnemyMolly(p)) { p.planting = false; p.plantProg = 0; }
   if (p.planting) {
@@ -1010,7 +1045,7 @@ function playerUpdate(p) {
     moveTo = D(p, p.bolt.back) > 0.25 ? p.bolt.back : null;
     mode = 'run'; wantAim = p.bolt.angle; p.intent = '收身拉栓';
   }
-  const alert = !tgt && contactsFor(p, 1).some(c => D(p, c) < 18 &&
+  const alert = !tgt && contactsFor(p, 2.5).some(c => D(p, c) < 18 &&
     losGrid(p.x, p.y, c.x, c.y) && Math.abs(adiff(p.aim, ang(p, c))) > FOV_HALF);
   // 换向时避免沿刚走过的枪线立即折返。先稳住准星，再按最新任务走。
   if (moveTo && !tgt && !alert && free && microGate(p, 'turn') && !(p.trade?.until > now) && !p.jig && !(p.bolt?.until > now) &&
@@ -1061,7 +1096,7 @@ function playerUpdate(p) {
   // ---- 移动 ----
   let moved = false;
   // 闪光刚结束：先在掩体边稳住 0.8 秒，再按原任务走
-  if (moveTo && !tgt && !blind && now < (p.postBlindUntil || 0) && !inEnemyMolly(p) && p.blindCover) { moveTo = null; if (p.task && p.task.aim) wantAim = wantAim === null ? ang(p, p.task.aim) : wantAim; }
+  if (moveTo && !tgt && !blind && now < (p.postBlindUntil || 0) && !inEnemyMolly(p) && p.blindCover) { moveTo = null; if (p.task && p.task.aim && !openThreat(p, 18)) wantAim = wantAim === null ? ang(p, p.task.aim) : wantAim; }
   if (micro && !p.planting && !p.defusing) {
     moveTo = null;
     moved = microMove(p, micro, moveSpeed(p, mode));

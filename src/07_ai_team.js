@@ -925,9 +925,10 @@ function readRush(br, team, ps) {
       // 道具拖延：燃烧封咽喉，烟封入口，谁近谁扔
       const used = [];
       const thrower = (type, maxD, at) => ps.filter(p => p.util[type] && (type !== 'molly' || legalMolly(p, at)) && !used.includes(p) && D(p, at) < maxD && !p.utilReq.some(r => r.type === type)).sort((a, b) => D(a, at) - D(b, at))[0];
+      let edge = null;
       const m = thrower('molly', 20, E.choke) || thrower('molly', 20, E.defSmoke) ||
-        ps.find(q => q.util.molly && !q.utilReq.some(u => u.type === 'molly') && D(q, E.choke) <= 21.5 && mollyEdge(q, E.choke));
-      if (m) { used.push(m); reqUtil(m, 'molly', legalMolly(m, E.choke) ? E.choke : legalMolly(m, E.defSmoke) ? E.defSmoke : mollyEdge(m, E.choke), G.time, null, false, 'readRush'); G.rinfo.delayUtil++; }
+        ps.find(q => q.util.molly && !q.utilReq.some(u => u.type === 'molly') && D(q, E.choke) <= 21.5 && (edge = mollyEdge(q, E.choke)));
+      if (m) { used.push(m); reqUtil(m, 'molly', legalMolly(m, E.choke) ? E.choke : legalMolly(m, E.defSmoke) ? E.defSmoke : edge, G.time, null, false, 'readRush'); G.rinfo.delayUtil++; }
       const sm = thrower('smoke', 44, E.defSmoke);
       if (sm && !br.defUtil[site + ek]) { used.push(sm); reqUtil(sm, 'smoke', E.defSmoke, G.time + 0.2); br.defUtil[site + ek] = true; G.rinfo.delayUtil++; }
       const fl = thrower('flash', 24, E.choke);
@@ -1298,6 +1299,18 @@ function decideSaves(team, ps, spots, why) {
   if (go.length) log(`${why}：${go.map(fmt).join('、')} 下回合买得回来，不保，打到最后`, 'eco', team);
   return { sv, go };
 }
+// 回防闪爆点落在墙里或烟里时，就近改到能看到包或在包区内的空地，只用包点位置。
+function retakePop(fl, at) {
+  const pop = P(lerp(fl.x, at.x, 0.75), lerp(fl.y, at.y, 0.75));
+  const open = q => walkP(q.x, q.y) && !smokeAt(q.x, q.y);
+  if (open(pop)) return pop;
+  const zs = ZK[G.spike.site + 'site'];
+  const good = q => open(q) && (losGrid(q.x, q.y, G.spike.x, G.spike.y) || zoneOf[(q.y | 0) * MW + (q.x | 0)] === zs);
+  const [nx, ny] = nearestWalk(pop.x, pop.y), d = D(pop, fl);
+  const cands = [P(nx + 0.5, ny + 0.5)];
+  for (const k of [1, 1.5, 2, 2.5, 3]) if (d > k + 1) cands.push(P(lerp(pop.x, fl.x, k / d), lerp(pop.y, fl.y, k / d)));
+  return cands.find(good) || cands.find(open) || pop;
+}
 function retakeTick(br, team, site) {
   let ps = alive(team).filter(p => !p.saving);
   if (!ps.length) return;
@@ -1356,11 +1369,13 @@ function retakeTick(br, team, site) {
       const lead = sorted[0], eta = travelDist(lead, G.spike) / RULES.runSpeed;
       const support = sorted.slice(1).concat(lead);
       const sm = atkAlive && support.find(p => p.util.smoke && !p.utilReq.length && (p !== lead || ps.length === 1));
-      const fls = atkAlive ? support.filter(p => p.util.flash && p !== sm && p !== lead).slice(0, 2) : [];
+      // 没有其他未封烟的队友带闪时，拆包手自己闪进点。
+      const fls = atkAlive ? support.filter(p => p.util.flash && p !== sm &&
+        (p !== lead || !support.some(q => q !== lead && q !== sm && q.util.flash))).slice(0, 2) : [];
       let lastPop = G.time;
       fls.forEach((fl, i) => {
         const at = contactsFor(fl, 4).find(q => D(q, G.spike) < 12 && D(q, fl) < 19) || G.spike;
-        const pop = P(lerp(fl.x, at.x, 0.75), lerp(fl.y, at.y, 0.75));
+        const pop = retakePop(fl, at);
         const flight = 0.25 + D(fl, pop) / 16;
         const time = G.time + Math.max(0, eta - 2 - flight) + i * UTIL.flash.blind;
         if (time + flight >= G.time + eta + 0.5) return;

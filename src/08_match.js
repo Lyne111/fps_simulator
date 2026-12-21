@@ -253,11 +253,11 @@ function checkEnd() {
 
 const MULTI = [0, 150, 280, 390, 480, 560];
 function endRound(win, reason) {
+  if (G.phase !== 'live') return;
   if (reason === 'time') {
     const left = alive(G.atk), saving = left.filter(p => p.saving).length;
     G.rinfo[saving === left.length ? 'toSave' : saving ? 'toMix' : 'toTempo']++;
   }
-  if (G.phase !== 'live') return;
   G.phase = 'end'; G.phaseT = RULES.endTime;
   const lose = 1 - win;
   G.score[win]++;

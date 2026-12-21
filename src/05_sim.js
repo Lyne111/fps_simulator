@@ -439,28 +439,29 @@ function mollyRoute(p, at) {
   if (d > 19 || !walkP(at.x, at.y)) return null;
   if (losGrid(p.x, p.y, at.x, at.y)) return { mode: 'direct', len: d };
   if (arcClear(p.x, p.y, at.x, at.y)) return { mode: 'arc', len: d };
-  // 仅缓存昂贵的绕角搜索。坐标不取整，墙两侧的投点不能共用弹道。
-  const key = [p.x, p.y, at.x, at.y].join(',');
-  if (mollyCache.has(key)) return mollyCache.get(key);
-  const path = findPath(p, at);
-  let route = null;
-  if (pathLen(p, path) <= d * 1.6 + 2 && !multiWallThrow(p, at)) {
-    for (const w of path.slice(0, 2)) {
-      const len = D(p, w) + D(w, at);
-      if (len <= 19 && arcClear(p.x, p.y, w.x, w.y) && arcClear(w.x, w.y, at.x, at.y)) {
-        route = { mode: 'bank', via: w, len };
-        break;
-      }
-    }
+  const path = mollyPath(p, at), pLen = pathLen(p, path);
+  if (pLen > d * 1.6 + 2 || multiWallThrow(p, at, pLen)) return null;
+  for (const w of path.slice(0, 2)) {
+    const len = D(p, w) + D(w, at);
+    if (len <= 19 && arcClear(p.x, p.y, w.x, w.y) && arcClear(w.x, w.y, at.x, at.y))
+      return { mode: 'bank', via: w, len };
   }
-  mollyCache.set(key, route);
-  return route;
+  return null;
+}
+// 只缓存昂贵的绕角寻路，按半格量化：半格总在同一格内，不会跨墙共用。
+// 寻路代价随 NAV_TEAM 的烟区变化，一并计入键。弹道和墙数仍按精确坐标逐次核验；缓存随换图、开局和燃烧/烟变化清空。
+function mollyPath(p, at) {
+  const q = v => Math.floor(v * 2);
+  const key = (((q(p.x) * 512 + q(p.y)) * 512 + q(at.x)) * 512 + q(at.y)) * 3 + NAV_TEAM + 1;
+  let path = mollyCache.get(key);
+  if (path === undefined) { path = findPath(p, at); mollyCache.set(key, path); }
+  return path;
 }
 const legalMolly = (p, at) => !!mollyRoute(p, at);
 const canDeploy = (p, type) => G.time >= p.throwUntil ||
   (type === 'smoke' && p.role === 'ctrl' && p.throwType === 'smoke');
 // 独立核验最终落点，避免把相邻的实墙格当作多堵墙。
-function multiWallThrow(p, to) {
+function multiWallThrow(p, to, pLen) {
   const n = Math.ceil(D(p, to) * 5);
   let walls = 0, inside = false;
   for (let i = 1; i < n; i++) {
@@ -469,7 +470,7 @@ function multiWallThrow(p, to) {
     if (solid && !inside) walls++;
     inside = solid;
   }
-  return walls >= 2 && pathLen(p, findPath(p, to)) > D(p, to) * 1.6;
+  return walls >= 2 && (pLen ?? pathLen(p, mollyPath(p, to))) > D(p, to) * 1.6;
 }
 function throwUtil(p, type, target, why = 'other') {
   let route = type === 'molly' && mollyRoute(p, target);
