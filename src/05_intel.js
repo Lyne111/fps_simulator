@@ -69,10 +69,31 @@ function teamLos(T, x, y, eyes = alive(T)) {
   return eyes.some(q => q.blindUntil <= G.time && D2(q.x, q.y, x, y) < 30 &&
     losGrid(q.x, q.y, x, y) && !smokeBlocks(q.x, q.y, x, y));
 }
+const HEAR_UTIL = 15;
+// 烟落地时忽略烟幕本身，仍保留距离、墙体与致盲限制。
+function smokeVisible(eyes, x, y) {
+  return eyes.some(q => q.blindUntil <= G.time && D2(q.x, q.y, x, y) < 30 && losGrid(q.x, q.y, x, y));
+}
+function teamSense(T, x, y, selfSmoke = false) {
+  const team = alive(T);
+  if (selfSmoke ? smokeVisible(team, x, y) : teamLos(T, x, y, team)) return 2;
+  return team.some(q => D2(q.x, q.y, x, y) < HEAR_UTIL) ? 1 : 0;
+}
+function teamSpots(T, e) {
+  return e.team === T || e.revealedUntil > G.time ||
+    G.players.some(q => q.alive && q.team === T && q.spot[e.id]?.vis);
+}
 function objIntelStep() {
   for (const T of [0, 1]) {
     const eyes = alive(T).filter(q => q.blindUntil <= G.time);
     const sees = p => teamLos(T, p.x, p.y, eyes);
+    for (const list of [G.smokes, G.mollies]) for (const obj of list) {
+      if (obj.known[T]) continue;
+      const visible = list === G.smokes ? (x, y) => smokeVisible(eyes, x, y) : (x, y) => teamLos(T, x, y, eyes);
+      const { x, y } = obj, d = obj.r * 0.8;
+      if (visible(x, y) || visible(x + d, y) || visible(x - d, y) || visible(x, y + d) || visible(x, y - d))
+        obj.known[T] = true;
+    }
     for (const list of [G.corpses, G.drops]) for (const obj of list)
       if (!obj.known[T] && sees(obj)) obj.known[T] = true;
     for (const w of G.wires) if (w.on && !w.known[T] &&

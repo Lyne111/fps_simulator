@@ -299,9 +299,7 @@ function drawPlayer(g, p, now) {
 
 // 情报视角：某队此刻是否看得到这个人
 function teamSees(T, e) {
-  if (e.team === T || e.revealedUntil > G.time) return true;
-  for (const q of G.players) if (q.alive && q.team === T && q.spot[e.id] && q.spot[e.id].vis) return true;
-  return false;
+  return teamSpots(T, e);
 }
 function buildZonePaths() {
   R.zonePaths = ZONES.map(() => new Path2D());
@@ -583,6 +581,7 @@ function renderFrame() {
     }
   }
   for (const m of G.mollies) {
+    if (V >= 0 && !m.known?.[V]) continue;
     const [x, y] = iso(m.x, m.y);
     const k = clamp((m.t1 - now) / 1, 0, 1);
     const rx = m.r * TW / 2 * 1.414, ry = m.r * TH / 2 * 1.414;
@@ -708,6 +707,7 @@ function renderFrame() {
         g.fillStyle = '#fffbe6'; g.fillRect(3 * flare, -0.9, flare * 2, 1.8); g.restore();
       }
     } else if (f.k === 'impact' && age < 0.23) {
+      if (V >= 0 && !f.vis?.[V]) continue;
       const [x, y] = iso(f.x, f.y, f.head ? 1 : 0.56);
       g.save(); g.globalAlpha = 1 - age / 0.23;
       g.strokeStyle = f.head ? '#ff5239' : f.armor ? '#8de7ff' : '#ffcf99';
@@ -723,13 +723,25 @@ function renderFrame() {
       g.strokeStyle = TEAMS[f.team].light; g.lineWidth = 1;
       g.beginPath(); g.ellipse(x, y, 7 + age * 22, 4 + age * 11, 0, 0, Math.PI * 2); g.stroke();
     } else if (f.k === 'flash' && age < 0.5) {
+      if (V >= 0 && !f.vis?.[V]) continue;
+      if (V >= 0 && f.vis[V] === 1) {
+        const [x, y] = iso(Math.floor(f.x / 3) * 3 + 1.5, Math.floor(f.y / 3) * 3 + 1.5);
+        g.save(); g.setLineDash([4, 5]); g.lineWidth = 1;
+        g.strokeStyle = 'rgba(255,255,220,' + 0.3 * (1 - age / 0.5) + ')';
+        g.beginPath(); g.ellipse(x, y, 3 * TW * 0.707, 3 * TH * 0.707, 0, 0, Math.PI * 2); g.stroke();
+        g.restore();
+        continue;
+      }
       const [x, y] = iso(f.x, f.y, 1.6);
       g.fillStyle = `rgba(255,255,245,${0.9 * (1 - age / 0.5)})`;
       g.beginPath(); g.arc(x, y, 6 + age * 90, 0, Math.PI * 2); g.fill();
     } else if (f.k === 'sound' && age < 0.9) {
       // 声波：半径 = 能被听到的范围；情报视角只显示本队发出的和本队听到的
-      if (V >= 0 && f.team !== V && !f.heard) continue;
-      const [x, y] = iso(f.x, f.y);
+      const foe = V >= 0 && f.team !== V;
+      if (foe && !f.heard) continue;
+      const at = foe && !shown[f.id] ? (f.ex != null ? P(f.ex, f.ey) : null) : f;
+      if (!at) continue;
+      const [x, y] = iso(at.x, at.y);
       const tap = f.kind === 'heard' && f.r === 32;
       const fake = tap && (V < 0 || V === f.team) && byId(f.id).baitEnd > now;
       // 声波保留发声时的半径，避免借声结束后旧波纹变成普通脚步。
@@ -743,11 +755,13 @@ function renderFrame() {
       g.beginPath(); g.ellipse(x, y, r * TW / 2 * 1.414, r * TH / 2 * 1.414, 0, 0, Math.PI * 2); g.stroke();
       if (fake || masked) { g.setLineDash([]); g.globalAlpha = 1; }
     } else if (f.k === 'pulse' && age < 1) {
+      if (V >= 0 && f.team !== V && !f.vis?.[V]) continue;
       const [x, y] = iso(f.x, f.y);
       const r = age * UTIL.recon.r;
       g.strokeStyle = `rgba(255,224,90,${0.8 * (1 - age)})`; g.lineWidth = 1.5;
       g.beginPath(); g.ellipse(x, y, r * TW / 2 * 1.414, r * TH / 2 * 1.414, 0, 0, Math.PI * 2); g.stroke();
     } else if (f.k === 'death' && age < 0.6) {
+      if (V >= 0 && !f.vis?.[V]) continue;
       const [x, y] = iso(f.x, f.y, 0.6);
       g.strokeStyle = `rgba(255,80,60,${1 - age / 0.6})`; g.lineWidth = 2;
       g.beginPath(); g.arc(x, y, 4 + age * 30, 0, Math.PI * 2); g.stroke();
@@ -774,6 +788,7 @@ function renderFrame() {
   if (G.fx.length > 400) G.fx = G.fx.filter(f => now - f.t < 2.5);
   // 烟雾
   for (const s of G.smokes) {
+    if (V >= 0 && !s.known?.[V]) continue;
     const grow = clamp((now - s.t0) / 0.6, 0, 1), fade = clamp((s.t1 + 1.2 - now) / 1.2, 0, 1);
     const remaining = s.t1 - now;
     const a = 0.86 * Math.min(grow, fade) * (0.38 + 0.62 * clamp(remaining / 2, 0, 1));

@@ -116,7 +116,11 @@ function noise(src, radius, kind, ring = true) {
       e.opPlay.shot = G.time;
     if (d < radius) { heard = true; reportContact(e.team, src, kind, d, e.id); }
   }
-  if (ring) G.fx.push({ k: 'sound', x: src.x, y: src.y, t: G.time, r: kind === 'shot' ? 9 : radius, team: src.team, kind, heard, id: src.id });
+  if (ring) {
+    const c = heard ? G.intel[1 - src.team].c.get(src.id) : null;
+    G.fx.push({ k: 'sound', x: src.x, y: src.y, ex: c?.x, ey: c?.y, t: G.time,
+      r: kind === 'shot' ? 9 : radius, team: src.team, kind, heard, id: src.id });
+  }
   return heard;
 }
 
@@ -327,7 +331,7 @@ function damage(t, dmg, src, head, wname) {
     G.rinfo.tags = (G.rinfo.tags || 0) + 1;
   }
   if (src && wname === WEAPONS[src.weapon].name)
-    G.fx.push({ k: 'impact', t: G.time, x: t.x, y: t.y, armor: t.armor > 0, head });
+    G.fx.push({ k: 'impact', vis: [0, 1].map(T => teamSpots(T, t)), t: G.time, x: t.x, y: t.y, armor: t.armor > 0, head });
   let rem = dmg;
   const real = Math.min(dmg, t.hp + t.armor);
   if (t.armor > 0) { const ab = Math.min(t.armor, rem); t.armor -= ab; rem -= ab; }
@@ -400,8 +404,8 @@ function kill(t, src, head, wname) {
   G.feed.unshift({ k: src ? src.name : wname === '爆炸' ? '炸弹' : '燃烧', kt: src ? src.team : -1, v: t.name, vt: t.team, w: wname || '', head, t: G.time, trade: isTrade, smoke: G.time - (t.smokeShotT ?? -9) < 0.05, blind: !!src && G.time < src.blindUntil, how: t.killedHow || '' });
   t.killedHow = '';
   if (G.feed.length > 6) G.feed.pop();
-  G.fx.push({ k: 'death', x: t.x, y: t.y, t: G.time, team: t.team });
   const known = [t.team === 0 || src?.team === 0, t.team === 1 || src?.team === 1];
+  G.fx.push({ k: 'death', x: t.x, y: t.y, t: G.time, team: t.team, vis: known.slice() });
   G.corpses.push({ known, x: t.x, y: t.y, team: t.team, aim: t.aim });
   // 掉枪：带着剩下的子弹留在原地（换弹到一半的算换完）
   if (t.reloadUntil) finishReload(t);
@@ -546,10 +550,16 @@ function landProj(pr) {
   const o = byId(pr.owner);
   (G.utilLog || (G.utilLog = [])).push({ type: pr.type, x: pr.x, y: pr.y, t: G.time, team: pr.team });
   if (pr.type === 'smoke') maskSound(pr, 12, 1.4);
-  if (pr.type === 'smoke') { G.smokes.push({ x: pr.x, y: pr.y, r: UTIL.smoke.r, t0: G.time, t1: G.time + UTIL.smoke.dur, on: true, team: pr.team }); updatePenalty(); }
-  else if (pr.type === 'molly') { G.mollies.push({ x: pr.x, y: pr.y, r: UTIL.molly.r, t0: G.time, t1: G.time + UTIL.molly.dur, team: pr.team, owner: pr.owner }); updatePenalty(); }
-  else if (pr.type === 'flash') {
-    G.fx.push({ k: 'flash', x: pr.x, y: pr.y, t: G.time });
+  if (pr.type === 'smoke' || pr.type === 'molly') {
+    const smoke = pr.type === 'smoke', u = UTIL[pr.type];
+    const known = [0, 1].map(T => T === pr.team || teamSense(T, pr.x, pr.y, smoke) > 0);
+    const area = { x: pr.x, y: pr.y, r: u.r, t0: G.time, t1: G.time + u.dur, team: pr.team, known };
+    if (smoke) G.smokes.push({ ...area, on: true });
+    else G.mollies.push({ ...area, owner: pr.owner });
+    updatePenalty();
+  } else if (pr.type === 'flash') {
+    const vis = [0, 1].map(T => T === pr.team ? 2 : teamSense(T, pr.x, pr.y));
+    G.fx.push({ k: 'flash', x: pr.x, y: pr.y, t: G.time, vis });
     let hits = 0;
     for (const p of G.players) {
       if (!p.alive) continue;
@@ -651,7 +661,8 @@ function utilStep() {
   for (const r of G.recons) {
     while (r.pulses.length && G.time >= r.pulses[0]) {
       r.pulses.shift();
-      G.fx.push({ k: 'pulse', x: r.x, y: r.y, t: G.time, team: r.team });
+      const vis = [0, 1].map(T => T === r.team || teamSense(T, r.x, r.y) > 0 || alive(T).some(e => D(e, r) < UTIL.recon.r));
+      G.fx.push({ k: 'pulse', x: r.x, y: r.y, t: G.time, team: r.team, vis });
       let n = 0;
       for (const e of G.players) {
         if (!e.alive || e.team === r.team) continue;
@@ -671,7 +682,7 @@ function utilStep() {
         reportContact(w.team, e, 'wire');
         for (const m of alive(e.team)) if (D(m, e) < 6) reportContact(w.team, m, 'wire');
         log(`绊线在 ${zoneName(e.x, e.y)} 触发：${e.name}`, 'util', w.team);
-        G.fx.push({ k: 'pulse', x: e.x, y: e.y, t: G.time, team: w.team });
+        G.fx.push({ k: 'pulse', x: e.x, y: e.y, t: G.time, team: w.team, vis: [true, true] });
         break;
       }
     }

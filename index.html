@@ -1422,10 +1422,31 @@ function teamLos(T, x, y, eyes = alive(T)) {
   return eyes.some(q => q.blindUntil <= G.time && D2(q.x, q.y, x, y) < 30 &&
     losGrid(q.x, q.y, x, y) && !smokeBlocks(q.x, q.y, x, y));
 }
+const HEAR_UTIL = 15;
+// 烟落地时忽略烟幕本身，仍保留距离、墙体与致盲限制。
+function smokeVisible(eyes, x, y) {
+  return eyes.some(q => q.blindUntil <= G.time && D2(q.x, q.y, x, y) < 30 && losGrid(q.x, q.y, x, y));
+}
+function teamSense(T, x, y, selfSmoke = false) {
+  const team = alive(T);
+  if (selfSmoke ? smokeVisible(team, x, y) : teamLos(T, x, y, team)) return 2;
+  return team.some(q => D2(q.x, q.y, x, y) < HEAR_UTIL) ? 1 : 0;
+}
+function teamSpots(T, e) {
+  return e.team === T || e.revealedUntil > G.time ||
+    G.players.some(q => q.alive && q.team === T && q.spot[e.id]?.vis);
+}
 function objIntelStep() {
   for (const T of [0, 1]) {
     const eyes = alive(T).filter(q => q.blindUntil <= G.time);
     const sees = p => teamLos(T, p.x, p.y, eyes);
+    for (const list of [G.smokes, G.mollies]) for (const obj of list) {
+      if (obj.known[T]) continue;
+      const visible = list === G.smokes ? (x, y) => smokeVisible(eyes, x, y) : (x, y) => teamLos(T, x, y, eyes);
+      const { x, y } = obj, d = obj.r * 0.8;
+      if (visible(x, y) || visible(x + d, y) || visible(x - d, y) || visible(x, y + d) || visible(x, y - d))
+        obj.known[T] = true;
+    }
     for (const list of [G.corpses, G.drops]) for (const obj of list)
       if (!obj.known[T] && sees(obj)) obj.known[T] = true;
     for (const w of G.wires) if (w.on && !w.known[T] &&
@@ -1704,7 +1725,11 @@ function noise(src, radius, kind, ring = true) {
       e.opPlay.shot = G.time;
     if (d < radius) { heard = true; reportContact(e.team, src, kind, d, e.id); }
   }
-  if (ring) G.fx.push({ k: 'sound', x: src.x, y: src.y, t: G.time, r: kind === 'shot' ? 9 : radius, team: src.team, kind, heard, id: src.id });
+  if (ring) {
+    const c = heard ? G.intel[1 - src.team].c.get(src.id) : null;
+    G.fx.push({ k: 'sound', x: src.x, y: src.y, ex: c?.x, ey: c?.y, t: G.time,
+      r: kind === 'shot' ? 9 : radius, team: src.team, kind, heard, id: src.id });
+  }
   return heard;
 }
 
@@ -1915,7 +1940,7 @@ function damage(t, dmg, src, head, wname) {
     G.rinfo.tags = (G.rinfo.tags || 0) + 1;
   }
   if (src && wname === WEAPONS[src.weapon].name)
-    G.fx.push({ k: 'impact', t: G.time, x: t.x, y: t.y, armor: t.armor > 0, head });
+    G.fx.push({ k: 'impact', vis: [0, 1].map(T => teamSpots(T, t)), t: G.time, x: t.x, y: t.y, armor: t.armor > 0, head });
   let rem = dmg;
   const real = Math.min(dmg, t.hp + t.armor);
   if (t.armor > 0) { const ab = Math.min(t.armor, rem); t.armor -= ab; rem -= ab; }
@@ -1988,8 +2013,8 @@ function kill(t, src, head, wname) {
   G.feed.unshift({ k: src ? src.name : wname === '爆炸' ? '炸弹' : '燃烧', kt: src ? src.team : -1, v: t.name, vt: t.team, w: wname || '', head, t: G.time, trade: isTrade, smoke: G.time - (t.smokeShotT ?? -9) < 0.05, blind: !!src && G.time < src.blindUntil, how: t.killedHow || '' });
   t.killedHow = '';
   if (G.feed.length > 6) G.feed.pop();
-  G.fx.push({ k: 'death', x: t.x, y: t.y, t: G.time, team: t.team });
   const known = [t.team === 0 || src?.team === 0, t.team === 1 || src?.team === 1];
+  G.fx.push({ k: 'death', x: t.x, y: t.y, t: G.time, team: t.team, vis: known.slice() });
   G.corpses.push({ known, x: t.x, y: t.y, team: t.team, aim: t.aim });
   // 掉枪：带着剩下的子弹留在原地（换弹到一半的算换完）
   if (t.reloadUntil) finishReload(t);
@@ -2134,10 +2159,16 @@ function landProj(pr) {
   const o = byId(pr.owner);
   (G.utilLog || (G.utilLog = [])).push({ type: pr.type, x: pr.x, y: pr.y, t: G.time, team: pr.team });
   if (pr.type === 'smoke') maskSound(pr, 12, 1.4);
-  if (pr.type === 'smoke') { G.smokes.push({ x: pr.x, y: pr.y, r: UTIL.smoke.r, t0: G.time, t1: G.time + UTIL.smoke.dur, on: true, team: pr.team }); updatePenalty(); }
-  else if (pr.type === 'molly') { G.mollies.push({ x: pr.x, y: pr.y, r: UTIL.molly.r, t0: G.time, t1: G.time + UTIL.molly.dur, team: pr.team, owner: pr.owner }); updatePenalty(); }
-  else if (pr.type === 'flash') {
-    G.fx.push({ k: 'flash', x: pr.x, y: pr.y, t: G.time });
+  if (pr.type === 'smoke' || pr.type === 'molly') {
+    const smoke = pr.type === 'smoke', u = UTIL[pr.type];
+    const known = [0, 1].map(T => T === pr.team || teamSense(T, pr.x, pr.y, smoke) > 0);
+    const area = { x: pr.x, y: pr.y, r: u.r, t0: G.time, t1: G.time + u.dur, team: pr.team, known };
+    if (smoke) G.smokes.push({ ...area, on: true });
+    else G.mollies.push({ ...area, owner: pr.owner });
+    updatePenalty();
+  } else if (pr.type === 'flash') {
+    const vis = [0, 1].map(T => T === pr.team ? 2 : teamSense(T, pr.x, pr.y));
+    G.fx.push({ k: 'flash', x: pr.x, y: pr.y, t: G.time, vis });
     let hits = 0;
     for (const p of G.players) {
       if (!p.alive) continue;
@@ -2239,7 +2270,8 @@ function utilStep() {
   for (const r of G.recons) {
     while (r.pulses.length && G.time >= r.pulses[0]) {
       r.pulses.shift();
-      G.fx.push({ k: 'pulse', x: r.x, y: r.y, t: G.time, team: r.team });
+      const vis = [0, 1].map(T => T === r.team || teamSense(T, r.x, r.y) > 0 || alive(T).some(e => D(e, r) < UTIL.recon.r));
+      G.fx.push({ k: 'pulse', x: r.x, y: r.y, t: G.time, team: r.team, vis });
       let n = 0;
       for (const e of G.players) {
         if (!e.alive || e.team === r.team) continue;
@@ -2259,7 +2291,7 @@ function utilStep() {
         reportContact(w.team, e, 'wire');
         for (const m of alive(e.team)) if (D(m, e) < 6) reportContact(w.team, m, 'wire');
         log(`绊线在 ${zoneName(e.x, e.y)} 触发：${e.name}`, 'util', w.team);
-        G.fx.push({ k: 'pulse', x: e.x, y: e.y, t: G.time, team: w.team });
+        G.fx.push({ k: 'pulse', x: e.x, y: e.y, t: G.time, team: w.team, vis: [true, true] });
         break;
       }
     }
@@ -5646,7 +5678,9 @@ function startRound() {
   for (const team of [0, 1]) buy(team);
   G.phase = 'buy'; G.phaseT = RULES.buyTime; G.t = 0;
   G.banner = { text: G.round === 13 ? '换边 · 下半场' : G.round > 24 ? `加时赛 · 第 ${G.round} 回合` : `第 ${G.round} 回合`, sub: `${TEAMS[G.atk].name} 进攻`, team: G.atk, t: G.time };
-  log(`第 ${G.round} 回合 · ${TEAMS[G.atk].name} 进攻（${ECON_NAMES[G.brains[G.atk].econ]}） vs ${TEAMS[1 - G.atk].name} 防守（${ECON_NAMES[G.brains[1 - G.atk].econ]}）`, 'big');
+  log(`第 ${G.round} 回合 · ${TEAMS[G.atk].name} 进攻 vs ${TEAMS[1 - G.atk].name} 防守`, 'big');
+  for (const T of [G.atk, 1 - G.atk])
+    log(`${TEAMS[T].name} · ${ECON_NAMES[G.brains[T].econ]}`, 'econ', T);
 }
 
 function buy(team) {
@@ -6231,9 +6265,7 @@ function drawPlayer(g, p, now) {
 
 // 情报视角：某队此刻是否看得到这个人
 function teamSees(T, e) {
-  if (e.team === T || e.revealedUntil > G.time) return true;
-  for (const q of G.players) if (q.alive && q.team === T && q.spot[e.id] && q.spot[e.id].vis) return true;
-  return false;
+  return teamSpots(T, e);
 }
 function buildZonePaths() {
   R.zonePaths = ZONES.map(() => new Path2D());
@@ -6515,6 +6547,7 @@ function renderFrame() {
     }
   }
   for (const m of G.mollies) {
+    if (V >= 0 && !m.known?.[V]) continue;
     const [x, y] = iso(m.x, m.y);
     const k = clamp((m.t1 - now) / 1, 0, 1);
     const rx = m.r * TW / 2 * 1.414, ry = m.r * TH / 2 * 1.414;
@@ -6640,6 +6673,7 @@ function renderFrame() {
         g.fillStyle = '#fffbe6'; g.fillRect(3 * flare, -0.9, flare * 2, 1.8); g.restore();
       }
     } else if (f.k === 'impact' && age < 0.23) {
+      if (V >= 0 && !f.vis?.[V]) continue;
       const [x, y] = iso(f.x, f.y, f.head ? 1 : 0.56);
       g.save(); g.globalAlpha = 1 - age / 0.23;
       g.strokeStyle = f.head ? '#ff5239' : f.armor ? '#8de7ff' : '#ffcf99';
@@ -6655,13 +6689,25 @@ function renderFrame() {
       g.strokeStyle = TEAMS[f.team].light; g.lineWidth = 1;
       g.beginPath(); g.ellipse(x, y, 7 + age * 22, 4 + age * 11, 0, 0, Math.PI * 2); g.stroke();
     } else if (f.k === 'flash' && age < 0.5) {
+      if (V >= 0 && !f.vis?.[V]) continue;
+      if (V >= 0 && f.vis[V] === 1) {
+        const [x, y] = iso(Math.floor(f.x / 3) * 3 + 1.5, Math.floor(f.y / 3) * 3 + 1.5);
+        g.save(); g.setLineDash([4, 5]); g.lineWidth = 1;
+        g.strokeStyle = 'rgba(255,255,220,' + 0.3 * (1 - age / 0.5) + ')';
+        g.beginPath(); g.ellipse(x, y, 3 * TW * 0.707, 3 * TH * 0.707, 0, 0, Math.PI * 2); g.stroke();
+        g.restore();
+        continue;
+      }
       const [x, y] = iso(f.x, f.y, 1.6);
       g.fillStyle = `rgba(255,255,245,${0.9 * (1 - age / 0.5)})`;
       g.beginPath(); g.arc(x, y, 6 + age * 90, 0, Math.PI * 2); g.fill();
     } else if (f.k === 'sound' && age < 0.9) {
       // 声波：半径 = 能被听到的范围；情报视角只显示本队发出的和本队听到的
-      if (V >= 0 && f.team !== V && !f.heard) continue;
-      const [x, y] = iso(f.x, f.y);
+      const foe = V >= 0 && f.team !== V;
+      if (foe && !f.heard) continue;
+      const at = foe && !shown[f.id] ? (f.ex != null ? P(f.ex, f.ey) : null) : f;
+      if (!at) continue;
+      const [x, y] = iso(at.x, at.y);
       const tap = f.kind === 'heard' && f.r === 32;
       const fake = tap && (V < 0 || V === f.team) && byId(f.id).baitEnd > now;
       // 声波保留发声时的半径，避免借声结束后旧波纹变成普通脚步。
@@ -6675,11 +6721,13 @@ function renderFrame() {
       g.beginPath(); g.ellipse(x, y, r * TW / 2 * 1.414, r * TH / 2 * 1.414, 0, 0, Math.PI * 2); g.stroke();
       if (fake || masked) { g.setLineDash([]); g.globalAlpha = 1; }
     } else if (f.k === 'pulse' && age < 1) {
+      if (V >= 0 && f.team !== V && !f.vis?.[V]) continue;
       const [x, y] = iso(f.x, f.y);
       const r = age * UTIL.recon.r;
       g.strokeStyle = `rgba(255,224,90,${0.8 * (1 - age)})`; g.lineWidth = 1.5;
       g.beginPath(); g.ellipse(x, y, r * TW / 2 * 1.414, r * TH / 2 * 1.414, 0, 0, Math.PI * 2); g.stroke();
     } else if (f.k === 'death' && age < 0.6) {
+      if (V >= 0 && !f.vis?.[V]) continue;
       const [x, y] = iso(f.x, f.y, 0.6);
       g.strokeStyle = `rgba(255,80,60,${1 - age / 0.6})`; g.lineWidth = 2;
       g.beginPath(); g.arc(x, y, 4 + age * 30, 0, Math.PI * 2); g.stroke();
@@ -6706,6 +6754,7 @@ function renderFrame() {
   if (G.fx.length > 400) G.fx = G.fx.filter(f => now - f.t < 2.5);
   // 烟雾
   for (const s of G.smokes) {
+    if (V >= 0 && !s.known?.[V]) continue;
     const grow = clamp((now - s.t0) / 0.6, 0, 1), fade = clamp((s.t1 + 1.2 - now) / 1.2, 0, 1);
     const remaining = s.t1 - now;
     const a = 0.86 * Math.min(grow, fade) * (0.38 + 0.62 * clamp(remaining / 2, 0, 1));

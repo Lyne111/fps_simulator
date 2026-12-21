@@ -59,7 +59,9 @@ function startRound() {
   for (const team of [0, 1]) buy(team);
   G.phase = 'buy'; G.phaseT = RULES.buyTime; G.t = 0;
   G.banner = { text: G.round === 13 ? '换边 · 下半场' : G.round > 24 ? `加时赛 · 第 ${G.round} 回合` : `第 ${G.round} 回合`, sub: `${TEAMS[G.atk].name} 进攻`, team: G.atk, t: G.time };
-  log(`第 ${G.round} 回合 · ${TEAMS[G.atk].name} 进攻（${ECON_NAMES[G.brains[G.atk].econ]}） vs ${TEAMS[1 - G.atk].name} 防守（${ECON_NAMES[G.brains[1 - G.atk].econ]}）`, 'big');
+  log(`第 ${G.round} 回合 · ${TEAMS[G.atk].name} 进攻 vs ${TEAMS[1 - G.atk].name} 防守`, 'big');
+  for (const T of [G.atk, 1 - G.atk])
+    log(`${TEAMS[T].name} · ${ECON_NAMES[G.brains[T].econ]}`, 'econ', T);
 }
 
 function buy(team) {
