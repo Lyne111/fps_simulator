@@ -368,7 +368,7 @@ function attackTick(br, team) {
         setTask(p, { kind: 'plant', pos: P(sp.x, sp.y), aim: null, mode: 'run', label: '去下包' });
         continue;
       }
-      setTask(p, goTask(e.spot, pick(S.retake), p.role === 'entry' ? '突破进点' : '跟进', 'run', { entry: p.role === 'entry' }));
+      setTask(p, goTask(e.spot, pick(S.retake), p.role === 'entry' ? '突破进点' : e.pair ? '和突破手一起进点' : '跟进', 'run', { entry: p.role === 'entry' }));
       if (p.role === 'entry') reqUtil(p, 'dash', null, G.time);
     }
     // 坚决突烟：进点路线被防守方的烟封住 → 闪光过烟，突破手冲烟，其余人间隔跟进
@@ -497,7 +497,10 @@ function startExecute(br, team) {
   const isC = p => G.spike.state === 'carried' && G.spike.carrier === p.id;
   const sortG = g => [...g].sort((a, b) => (isC(a) - isC(b)) || ((b.role === 'entry') - (a.role === 'entry')) || (b.st.aggr - a.st.aggr));
   // 补枪间距：后一个人在前一人身后约 2.5–4 格（约 0.8–1.2s），能补上又不会被一梭子带走两个
-  const pushG = g => { let at = goAt; sortG(g).forEach((p, i) => { if (i) at += rush ? rr(0.6, 0.9) : rr(0.8, 1.2); order.push({ id: p.id, at, spot: spots[order.length % spots.length] }); }); };
+  // v12.4 双人进点：第二个人紧跟突破手（错开约 0.55–0.7s，约 2 格），突破手被打时他就在旁边当场能补；
+  // 后面的人再按约 1s 的间距跟进
+  const pushG = g => { let at = goAt; sortG(g).forEach((p, i) => { if (i === 1) at += rr(0.55, 0.7); else if (i) at += rush ? rr(0.6, 0.9) : rr(0.8, 1.2);
+    order.push({ id: p.id, at, spot: spots[order.length % spots.length], pair: i === 1 }); }); };
   pushG(mainGroup); pushG(linkGroup);
   br.exec = { order, goAt };
   G.clearPts[team] = CLEAR_PTS[br.site].slice();
@@ -877,6 +880,45 @@ function siteThreat(team, site) {
   return { seen, heard, v: seen + heard * 0.7 };
 }
 
+function fwdLaunch(fw, p, pos, F, nm, team) {
+  setTask(p, goTask(pos, F.aim, `前顶 ${nm} 拿信息`, 'run', { fwdUntil: G.t + rr(3, 5), back: { x: p.task.pos.x, y: p.task.pos.y, aim: p.task.aim }, t0: G.time }));
+  const eta = travelDist(p, F.pos) / RULES.runSpeed;
+  const ahead = P(lerp(F.pos.x, F.aim.x, 0.3), lerp(F.pos.y, F.aim.y, 0.3));
+  if (p.util.flash) reqUtil(p, 'flash', ahead, G.time + Math.max(0, eta - 0.6));
+  else if (p.util.recon) reqUtil(p, 'recon', F.aim, G.time + Math.max(0, eta - 1));
+  fw.state = 'go'; fw.t0 = G.time; fw.k0 = p.stats.k; G.rinfo.fwd++;
+  log(`${p.name} 前顶 ${nm} 拿信息${p.util.flash ? '（自闪）' : p.util.recon ? '（带侦察）' : ''}`, 'call', team);
+}
+// v12.4 前顶的补枪位：从某个没在交火的队友出发走 8 格以内能到、能看到前顶位置的地方，挑走得最少的
+function fwdBuddySpot(ps, p, pos) {
+  let best = null;
+  for (const q of ps) {
+    if (q === p || D(q, pos) > 24 || canSeeAnyEnemy(q) || !q.task || q.task.kind !== 'go' || q.saving || q.task.save || q.task.hunt) continue;
+    const sx = Math.floor(q.x), sy = Math.floor(q.y), seen = new Map([[sx + ',' + sy, 0]]), qu = [[sx, sy]];
+    while (qu.length) {
+      const [x, y] = qu.shift(), d = seen.get(x + ',' + y);
+      const c = P(x + 0.5, y + 0.5);
+      if (D(c, pos) <= 18 && losGrid(c.x, c.y, pos.x, pos.y)) {
+        const sc = d + coverScore(x, y) * 0.15;
+        if (!best || sc < best.sc) best = { q, spot: c, sc };
+        continue;
+      }
+      if (d >= 8) continue;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, ny = y + dy, k = nx + ',' + ny;
+        if (seen.has(k) || !walk(nx, ny)) continue;
+        seen.set(k, d + 1); qu.push([nx, ny]);
+      }
+    }
+  }
+  return best;
+}
+function fwdBuddyBack(fw) {
+  if (fw.buddy == null) return;
+  const q = byId(fw.buddy); fw.buddy = null;
+  if (q.alive && q.task && q.task.fwdBuddy && q.task.back) setTask(q, goTask(q.task.back, q.task.back.aim, '回到架点', 'auto'));
+}
+
 function defenseTick(br, team) {
   const ps = alive(team);
   if (!ps.length) return;
@@ -896,25 +938,36 @@ function defenseTick(br, team) {
       const pos = walkP(fp.x, fp.y) && losGrid(fp.x, fp.y, F.aim.x, F.aim.y) ? fp : F.pos;
       // v12.3 有队友能补才顶：看的是角度（队友看得到前顶位置，或两步内能拉出看到它的角度），不是距离
       const cover = ps.some(q => q !== p && D(q, pos) < 18 && tradeAngle(q, pos) <= 2.5);
-      if (!cover || !(p.util.flash || p.util.recon)) { fw.state = 'done'; G.rinfo.fwdSkip = (G.rinfo.fwdSkip || 0) + 1; } // 没人能补 / 没道具不干顶
+      if (!(p.util.flash || p.util.recon)) { fw.state = 'done'; G.rinfo.fwdSkip = (G.rinfo.fwdSkip || 0) + 1; } // 没道具不干顶
+      else if (cover) fwdLaunch(fw, p, pos, F, nm, team);
       else {
-      setTask(p, goTask(pos, F.aim, `前顶 ${nm} 拿信息`, 'run', { fwdUntil: G.t + rr(3, 5), back: { x: p.task.pos.x, y: p.task.pos.y, aim: p.task.aim }, t0: G.time }));
-      const eta = travelDist(p, F.pos) / RULES.runSpeed;
-      const ahead = P(lerp(F.pos.x, F.aim.x, 0.3), lerp(F.pos.y, F.aim.y, 0.3));
-      if (p.util.flash) reqUtil(p, 'flash', ahead, G.time + Math.max(0, eta - 0.6));
-      else if (p.util.recon) reqUtil(p, 'recon', F.aim, G.time + Math.max(0, eta - 1));
-      fw.state = 'go'; fw.t0 = G.time; fw.k0 = p.stats.k; G.rinfo.fwd++;
-      log(`${p.name} 前顶 ${nm} 拿信息${p.util.flash ? '（自闪）' : p.util.recon ? '（带侦察）' : ''}`, 'call', team);
+        // v12.4 没人能补：让离得最近的队友先挪到能看到前顶位置的地方（给出补枪角度），到位了再顶
+        const bd = fwdBuddySpot(ps, p, pos);
+        if (!bd) { fw.state = 'done'; G.rinfo.fwdSkip = (G.rinfo.fwdSkip || 0) + 1; }
+        else {
+          const q = bd.q;
+          setTask(q, goTask(bd.spot, pos, `给 ${p.name} 前顶补枪角度`, 'auto', { noCover: true, fwdBuddy: true, back: { x: q.task.pos.x, y: q.task.pos.y, aim: q.task.aim } }));
+          fw.state = 'setup'; fw.buddy = q.id; fw.spot = bd.spot; fw.setupT = G.time; fw.pos = pos;
+          G.v12.fwdSetup = (G.v12.fwdSetup || 0) + 1;
+          log(`${q.name} 挪到能看到 ${nm} 前顶位置的角度，给 ${p.name} 补枪`, 'call', team);
+        }
       }
     }
   }
+  if (fw && fw.state === 'setup') {
+    const p = byId(fw.id), q = byId(fw.buddy);
+    const F = fw.lane === 'mid' ? MID.forward : SITES[fw.lane].forward;
+    const nm = fw.lane === 'mid' ? '中路' : SITES[fw.lane].entries.main.name;
+    if (!p.alive || !q.alive || G.spike.state === 'planted' || G.time - fw.setupT > 8 || !q.task || !q.task.fwdBuddy) { fw.state = 'done'; fwdBuddyBack(fw); }
+    else if (D(q, fw.spot) < 0.8 && !canSeeAnyEnemy(p)) { G.v12.fwdSetupGo = (G.v12.fwdSetupGo || 0) + 1; fwdLaunch(fw, p, fw.pos, F, nm, team); }
+  }
   if (fw && fw.state === 'go') {
     const p = byId(fw.id);
-    if (!p.alive) { fw.state = 'done'; G.rinfo.fwdRes = 'death'; }
+    if (!p.alive) { fw.state = 'done'; G.rinfo.fwdRes = 'death'; fwdBuddyBack(fw); }
     else {
       if (p.stats.k > fw.k0) G.rinfo.fwdRes = 'kill';
       else if (!G.rinfo.fwdRes && p.lastEnemy && p.lastEnemy.t > fw.t0) G.rinfo.fwdRes = 'info';
-      if (!p.task || !p.task.fwdUntil) { fw.state = 'done'; if (!G.rinfo.fwdRes) G.rinfo.fwdRes = 'none'; }
+      if (!p.task || !p.task.fwdUntil) { fw.state = 'done'; if (!G.rinfo.fwdRes) G.rinfo.fwdRes = 'none'; fwdBuddyBack(fw); }
     }
   }
   // 前顶结束回撤：时间到 / 拿到信息 / 受伤 / 对面人多

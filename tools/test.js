@@ -120,7 +120,7 @@ console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回�
   { const v = res.v11; console.log(`v11.4 爆炸 撤离 攻${v.blastEsc[0]} 守${v.blastEsc[1]}  撤成 攻${v.blastOK[0]} 守${v.blastOK[1]}  被炸死 攻${v.blastD[0]} 守${v.blastD[1]}  对面位置清楚→全员补防 ${v.allKnownRot || 0}`); }
   { const v = res.v12, pc = (a, b) => b ? (a / b * 100).toFixed(0) + '%' : '-';
     console.log(`v12 架枪任务 预瞄位 ${v.hold.pre} 非预瞄位 ${v.hold.off}（${pc(v.hold.off, v.hold.pre + v.hold.off)}）  架枪位击杀/阵亡 预瞄 ${v.hk.pre}/${v.hd.pre}（${pc(v.hk.pre, v.hk.pre + v.hd.pre)}） 非预瞄 ${v.hk.off}/${v.hd.off}（${pc(v.hk.off, v.hk.off + v.hd.off)}）  击杀后2秒内被补 预瞄 ${pc(v.tr.pre, v.hk.pre)} 非预瞄 ${pc(v.tr.off, v.hk.off)}`);
-    console.log(`v12.1 保活等队友 ${v.wait || 0} 次  打烟 ${v.bfN || 0} 次`);
+    console.log(`v12.1 保活等队友 ${v.wait || 0} 次  打烟 ${v.bfN || 0} 次  前顶先给补枪角度 ${v.fwdSetup || 0} 次（到位顶出 ${v.fwdSetupGo || 0}）`);
     console.log(`v12 周旋 暴露后断开视线 ${v.burnLost} 次  换枪位 ${v.zx}（找不到位置 ${v.zxFail}）  原地再拉被打死 ${v.repeekD}  两人守点 交叉 ${v.pair.cross}（守方胜 ${pc(v.pairR.cross[1], v.pairR.cross[0])}） 各守 ${v.pair.split}（${pc(v.pairR.split[1], v.pairR.split[0])}） 推一边 ${v.pair.push}（${pc(v.pairR.push[1], v.pairR.push[0])}） 退后点 ${v.pair.fall}（${pc(v.pairR.fall[1], v.pairR.fall[0])}）`); }
 { const v = res.v10, M = res.matches.length, ex = v.expo, en = ex.reduce((a, b) => a + b, 0);
   console.log(`v10 首次看到敌人准星在位 移动方 ${pct(v.movOn, v.movN)}（${v.movN}） 站定方 ${pct(v.holdOn, v.holdN)}（${v.holdN}）  阵亡时枪线 0:${pct(ex[0], en)} 1:${pct(ex[1], en)} 2:${pct(ex[2], en)} 3+:${pct(ex[3], en)}  一打多 击杀 ${v.multiK} 阵亡 ${v.multiD}`);
