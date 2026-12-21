@@ -86,7 +86,8 @@ function clearOrder(p) {
 // 短横步必须能直达，且不穿敌烟或挤进队友身位。
 function sideStep(p, a, sign, r) {
   const q = P(p.x - Math.sin(a) * sign * r, p.y + Math.cos(a) * sign * r);
-  if (!clearLine(p.x, p.y, q.x, q.y) || enemySmokeAt(q.x, q.y, p.team) ||
+  pushOutWalls(q);
+  if (!walkP(q.x, q.y) || D(p, q) <= 0.2 || !clearLine(p.x, p.y, q.x, q.y) || enemySmokeAt(q.x, q.y, p.team) ||
       G.players.some(m => m !== p && m.alive && m.team === p.team && D(q, m) < 0.6)) return null;
   return q;
 }

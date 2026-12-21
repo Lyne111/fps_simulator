@@ -215,6 +215,10 @@ function pickAt(e) {
 function teamCol(t) { return TEAMS[t].color; }
 
 // 只读比赛状态。所有动作相位来自比赛时钟，暂停时保持当前姿势。
+// 假拆后重新交火时，人物、导播和卡片同步恢复持枪状态。
+function showingBait(p, now) {
+  return now < p.baitEnd && !(p.tgtId >= 0 || now - p.lastShotT < 0.5);
+}
 function drawPlayer(g, p, now) {
   const [x, y] = iso(p.x, p.y);
   const { color, dark, light } = TEAMS[p.team];
@@ -222,8 +226,7 @@ function drawPlayer(g, p, now) {
   const axis = Math.atan2((u + v) * TH, (u - v) * TW);
   const dx = Math.cos(axis), dy = Math.sin(axis);
   const jig = p.jiggle && p.jiggle.until > now;
-  const engaged = p.tgtId >= 0 || now - p.lastShotT < 0.5;
-  const busy = p.planting || p.defusing || (now < p.baitEnd && !engaged);
+  const busy = p.planting || p.defusing || showingBait(p, now);
   const stride = Math.sin(now * (p.silent ? 10 : 17) + p.id) * Math.min(1, p.speed / RULES.runSpeed);
   const punch = clamp((p.punchUntil - now) / 0.24, 0, 1);
   const strafe = now < p.strafeUntil ? p.strafeDir : 0;
@@ -315,14 +318,16 @@ function buildZonePaths() {
 // 镜头至少停留 2 秒，除非出现更重要的画面。关键交火（残局、拆包时的对枪）放慢到 0.35 倍。
 function shotPoints(list) { return list.filter(Boolean).map(p => P(p.x, p.y)); }
 function pickShot() {
-  const now = G.time, V = R.view, alv = G.players.filter(p => p.alive && (V < 0 || teamSees(V, p)));
+  const now = G.time, V = R.view;
+  const real = G.players.filter(p => p.alive);
+  const alv = V < 0 ? real : real.filter(p => teamSees(V, p));
   if (G.phase !== 'live' || alv.length === 0) return { pri: 0, label: '全景', pts: null };
-  const nA = alv.filter(p => p.team === G.atk).length, nD = alv.length - nA;
+  const nA = real.filter(p => p.team === G.atk).length, nD = real.length - nA;
   const clutch = (nA === 1 || nD === 1) && nA > 0 && nD > 0;
   const near = (c, r) => alv.filter(p => D(p, c) < r);
   const sp = G.spike;
   // 下包 / 拆包
-  const act = alv.find(p => p.planting || p.defusing || now < p.baitEnd);
+  const act = alv.find(p => p.planting || p.defusing || showingBait(p, now));
   if (act) return { pri: 100, key: true, label: act.planting ? `${act.name} 下包` : `${act.name} 拆包`, pts: shotPoints(near(act, 16)) };
   // 交火：最近 1.2 秒开过枪的人，或者正看着一个活着的敌人的人（对枪马上要开始），按距离聚成一团
   const sees = p => { for (const id in p.spot) { const sp = p.spot[id]; if (sp && sp.vis && G.time - sp.last < 0.3 && G.players[id].alive) return true; } return false; };
@@ -445,7 +450,7 @@ function drawTeamLayer(g, view, shown) {
     const a = byId(c.from), b = byId(c.to);
     const valid = p => p?.alive && p.team === c.team && shown[p.id];
     if ((stack && !valid(b)) || (pair && (!valid(a) || !valid(b)))) continue;
-    const key = c.team + ':' + c.kind + ':' + c.from;
+    const key = c.team + ':' + c.kind + ':' + (stack ? c.to : c.from);
     if (seen.has(key)) continue;
     const origin = stack ? b : valid(a) ? a : c;
     const [x, y] = toScreen(origin.x, origin.y);
@@ -842,9 +847,8 @@ function renderFrame() {
     const top = sy - 25 * R.cam.z - 14;
     g.fillStyle = 'rgba(20,14,10,0.55)';
     const foe = V >= 0 && p.team !== V;
-    const engaged = p.tgtId >= 0 || now - p.lastShotT < 0.5;
-    const badge = p.baitEnd > now && !engaged ? (foe ? '拆包' : '假拆') : p.defusing ? '拆包' : p.planting ? '下包' :
-      p.dodge ? '背闪' : p.tradeEnd > now ? '补枪' : p.pickupEnd > now ? '拾枪' : p.reloadUntil ? '换弹' : '';
+    const badge = showingBait(p, now) ? (foe ? '拆包' : '假拆') : p.defusing ? '拆包' : p.planting ? '下包' :
+      !foe && p.dodge ? '背闪' : !foe && p.tradeEnd > now ? '补枪' : p.pickupEnd > now ? '拾枪' : p.reloadUntil ? '换弹' : '';
     const label = badge ? p.name + ' · ' + badge : p.name;
     const tw = g.measureText(label).width + 8;
     g.fillRect(sx - tw / 2, top - 10, tw, 13);

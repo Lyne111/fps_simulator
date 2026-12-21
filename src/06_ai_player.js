@@ -67,18 +67,18 @@ function escapeFire(p, fire) {
   if (best) p.escape = { fire, goal: best };
   return best;
 }
-function spliceDetour(p, q) {
+function spliceDetour(p, q, allowBack = false) {
   const [n0, n1] = p.path, prevNav = NAV_TEAM;
   try {
     NAV_TEAM = smokeOK(p) ? -1 : p.team;
     // 两段方向点积为负时，绕回旧拐点会掉头。
     if (n1 && (D(p, n0) < 0.75 || (n0.x - q.x) * (n1.x - n0.x) + (n0.y - q.y) * (n1.y - n0.y) < 0)) {
-      if (!clearLine(q.x, q.y, n1.x, n1.y)) return false;
-      p.path[0] = q;
-    } else {
-      if (!clearLine(q.x, q.y, n0.x, n0.y)) return false;
-      p.path.unshift(q);
+      if (clearLine(q.x, q.y, n1.x, n1.y)) { p.path[0] = q; return true; }
+      // 只有卡住脱困允许绕回旧拐点。
+      if (!allowBack) return false;
     }
+    if (!clearLine(q.x, q.y, n0.x, n0.y)) return false;
+    p.path.unshift(q);
     return true;
   } finally {
     NAV_TEAM = prevNav;
@@ -117,10 +117,18 @@ function stepMove(p, pos, speed) {
       // 两人挤在燃烧区边缘时，允许离开脚下的惩罚格。墙体、前方火区和烟仍照常检查。
       clearLine(p.x, p.y, p.path[1].x, p.path[1].y,
         p.stuckT > 1 && p.excursion < 0.75 && !inEnemyMolly(p) ? (p.y | 0) * MW + (p.x | 0) : -1)) p.path.shift();
-  if (!inEnemyMolly(p) && !mollyUrgent(p)) {
-    const n = p.path[0], dn = Math.max(0.01, D(p, n));
-    const ahead = P(p.x + (n.x - p.x) * Math.min(1, 0.7 / dn), p.y + (n.y - p.y) * Math.min(1, 0.7 / dn));
-    if (inEnemyMolly({ x: ahead.x, y: ahead.y, team: p.team })) { p.waitSmokeT = G.time; p.intent = '等燃烧烧完'; return true; }
+  if (G.mollies.length && !inEnemyMolly(p) && !mollyUrgent(p)) {
+    // 首个拐点已在身位内时也看下一段，避免在火边争抢格心或一步跨进火区。
+    const [n, next] = p.path;
+    // 队友在火边挤住时检查完整一格，避免反复抢占同一个转角。
+    const look = p.stuckT > 1 && p.excursion < 0.75 && matesOf(p).some(m => D(p, m) < 0.65) ? 1 : 0.7;
+    const burningAhead = (from, to) => {
+      const k = Math.min(1, look / Math.max(0.01, D(from, to)));
+      return inEnemyMolly({ x: lerp(from.x, to.x, k), y: lerp(from.y, to.y, k), team: p.team });
+    };
+    if (burningAhead(p, n) || (next && D(p, n) < 0.42 && burningAhead(n, next))) {
+      p.waitSmokeT = G.time; p.intent = '等燃烧烧完'; return true;
+    }
   }
   // 尊重烟：路线要进敌方烟、又没理由穿烟 → 在烟边停下等
   if (!smokeOK(p) && !enemySmokeAt(p.x, p.y, p.team)) {
@@ -145,7 +153,7 @@ function stepMove(p, pos, speed) {
     p.spaceNext = G.time + 1.8;
     for (const sign of [1, -1]) {
       const q = sideStep(p, ang(p, n), sign, 0.78);
-      if (q && spliceDetour(p, q)) break;
+      if (q && spliceDetour(p, q, true)) break;
     }
   }
   let rem = speed * DT;
@@ -281,11 +289,10 @@ function threatAxis(p) {
   return losGrid(p.x, p.y, nearest.x, nearest.y) ? ang(p, nearest) : edgeOf(p, nearest).a;
 }
 function holdAngle(p, pt) {
+  const key = `${p.x * 2 | 0},${p.y * 2 | 0},${pt.x * 2 | 0},${pt.y * 2 | 0}`;
+  if (p.aimFix?.key === key) return p.aimFix.a;
   const a = ang(p, pt);
   if (rayHit(p.x, p.y, a, 1.6) >= 1.2) return a;
-  // 地图高 54，半格坐标超过 6 位。
-  const key = ((p.y | 0) * MW + (p.x | 0)) * 65536 + ((pt.x * 2) | 0) * 256 + ((pt.y * 2) | 0);
-  if (p.aimFix && p.aimFix.key === key) return p.aimFix.a;
   let out = a;
   const e = edgeOf(p, pt);
   if (e.dq < 99 && rayHit(p.x, p.y, e.a, 1.6) >= 1.2) out = e.a;
@@ -362,9 +369,10 @@ function primaryAim(p, moveDir, arrived, calls) {
     }
     if (bp) return ang(p, bp);
   }
-  if (p.task && p.task.aim && (arrived || D(p, p.task.pos) < 5)) return arrived ? holdAngle(p, p.task.aim) : ang(p, p.task.aim);
+  if (p.task && p.task.aim && (arrived || D(p, p.task.pos) < 5)) return arrived || moveDir === null ? holdAngle(p, p.task.aim) : ang(p, p.task.aim);
   if (moveDir !== null) return moveDir;
-  if (p.task && p.task.aim) return ang(p, p.task.aim);
+  if (p.task && p.task.aim) return holdAngle(p, p.task.aim);
+  if (p.path?.[0]) return holdAngle(p, p.path[0]);
   return p.aim;
 }
 
@@ -869,7 +877,8 @@ function playerUpdate(p) {
         for (let i = 0; i < p.utilReq.length; i++) {
           const u = p.utilReq[i];
           if (now < u.time || p.tapBurst === now) continue;
-          const reason = now > u.time + (u.type === 'flash' ? 3.5 : 8) ? 'expired' :
+          const turning = p.throwPrep?.u === u && now < p.throwPrep.until;
+          const reason = !turning && now > u.time + (u.type === 'flash' ? 3.5 : 8) ? 'expired' :
             !p.util[u.type] ? 'spent' : u.type === 'flash' ? flashWorth(p, u) : null;
           if (reason === 'noSwing' && now < u.time + 3 && !u.through) continue;
           if (reason) {
@@ -900,10 +909,7 @@ function playerUpdate(p) {
           }
           if (u.type === 'dash' || (u.type === 'wire' && !u.at) || D(p, u.at) < 34) {
             if (!canDeploy(p, u.type)) continue;
-            if (p.reloadUntil > now) {
-              if (u.at !== G.spike && !(['flash', 'smoke'].includes(u.type) && mollyUrgent(p))) continue;
-              p.reloadUntil = 0;
-            }
+            if (p.reloadUntil > now && u.at !== G.spike && !(['flash', 'smoke'].includes(u.type) && mollyUrgent(p))) continue;
             if (u.type !== 'dash' && u.at && D(p, u.at) > 0.8) {
               const ta = ang(p, u.at), off = Math.abs(adiff(p.aim, ta));
               if (off > 0.45) {
@@ -913,9 +919,10 @@ function playerUpdate(p) {
               }
             }
             p.throwPrep = null;
-            if (throwUtil(p, u.type, u.at || p, u.why)) {
+            if (p.reloadUntil > now) p.reloadUntil = 0;
+            if (throwUtil(p, u.type, u.at || p, u.why) && u.type !== 'dash' && u.type !== 'wire') {
               p.throwHoldUntil = now + 0.12;
-              if (u.type !== 'dash' && u.type !== 'wire') log(`${p.name} 投掷${UTIL[u.type].name} → ${zoneName(u.at.x, u.at.y)}`, 'util', p.team);
+              log(`${p.name} 投掷${UTIL[u.type].name} → ${zoneName(u.at.x, u.at.y)}`, 'util', p.team);
             }
             p.utilReq.splice(i--, 1);
             break;
@@ -955,7 +962,7 @@ function playerUpdate(p) {
         } else {
           if (tr && tr.act !== 'swing') {
             // 架住击杀者的出口：能看到就原地站定（成为架枪方），否则边走边瞄
-            wantAim = ang(p, tr);
+            wantAim = holdAngle(p, tr);
             holdStill = losGrid(p.x, p.y, tr.x, tr.y);
             p.intent = `架住 ${byId(tr.id).name} 的出口`;
           } else p.trade = null;
@@ -1198,7 +1205,9 @@ function playerUpdate(p) {
     p.throwPrep = null;
     if (!tgt && !alert && !p.dodge && !blind && now < p.throwHoldUntil) wantAim = p.aim;
   }
-  if (wantAim === null) wantAim = idleAim(p, moved ? moveDir : null, !moveTo);
+  const moving = moved && dist > 1e-4;
+  const waitStop = G.time - (p.waitSmokeT || -9) < DT * 2;
+  if (wantAim === null) wantAim = idleAim(p, moving ? moveDir : null, !moveTo || waitStop);
   p.aim += clamp(adiff(p.aim, wantAim), -rate * DT, rate * DT);
 }
 

@@ -149,7 +149,7 @@ function updateUI() {
     c.el.classList.toggle('paired', own && p.alive && G.phase === 'live' && G.comms.some(call =>
       call.team === p.team && now - call.t < 1.4 && call.to != null && call.from != null &&
       (call.from === p.id || call.to === p.id) && byId(call.from).alive && byId(call.to).alive));
-    const state = p.blindUntil > now ? '致盲' : p.dodge ? '背闪' : p.baitEnd > now ? '假拆' :
+    const state = p.blindUntil > now ? '致盲' : p.dodge ? '背闪' : showingBait(p, now) ? '假拆' :
       p.soundMask ? '借声' : p.antiFlash ? '防闪' : now < p.baitOpUntil ? '骗狙' : p.reloadUntil ? '换弹' : p.switchUntil > now ? '转火' : p.tagUntil > now ? '受击' : '';
     c.intent.textContent = !p.alive ? '阵亡' : !own ? '对手' : G.phase === 'buy' ? '购买中' :
       (state && !p.intent.includes(state) ? state + ' · ' : '') + p.intent;
