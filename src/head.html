@@ -92,6 +92,8 @@ main{display:grid;grid-template-columns:236px minmax(0,1fr) 236px;min-height:0}
 #feed{max-width:calc(100% - 20px);pointer-events:none}
 .card{min-width:0;flex-shrink:0}
 .status{display:flex;align-items:center;gap:4px}
+.card.paired .intent{color:#ffe599}
+.card.paired .intent::before{content:'◇ ';color:var(--tc)}
 .form{margin-left:auto;font-size:11px;color:#99cfff;flex:none}
 .form.hot{color:#ffb55f}
 .kda,.money{flex:none;white-space:nowrap}

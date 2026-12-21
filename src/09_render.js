@@ -225,8 +225,10 @@ function drawPlayer(g, p, now) {
   const busy = p.planting || p.defusing || now < p.baitEnd;
   const stride = Math.sin(now * (p.silent ? 10 : 17) + p.id) * Math.min(1, p.speed / RULES.runSpeed);
   const punch = clamp((p.punchUntil - now) / 0.24, 0, 1);
-  const lean = (jig ? 3 : 0) - punch * 2;
-  const lift = busy ? 4 : p.silent ? 1.5 : -Math.abs(stride);
+  const strafe = now < p.strafeUntil ? p.strafeDir : 0;
+  const bait = now < p.baitOpUntil;
+  const lean = (bait ? 4.5 : jig ? 3 : 0) - punch * 2;
+  const lift = busy ? 4 : p.antiFlash ? 2.8 : p.silent ? 1.5 : -Math.abs(stride);
   g.save(); g.translate(x, y); g.lineCap = 'round';
   const line = (x0, y0, x1, y1, w, col) => {
     g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
@@ -240,9 +242,15 @@ function drawPlayer(g, p, now) {
     g.lineWidth = R.follow === p.id ? 1.6 : 1;
     g.beginPath(); g.ellipse(0, 0, 9, 4.5, 0, 0, Math.PI * 2); g.stroke();
   }
-  if (jig) oval(-dx * 4, -10 - dy * 4, 5, 8, color + '66');
+  if (strafe) {
+    const offset = strafe * clamp((p.strafeUntil - now) / 0.28, 0, 1);
+    line(dy * offset * 4, -2, dy * offset * 11, -2 - dx * offset * 4, 1.5, light + 'ab');
+    oval(dy * offset * 6, -9 - dx * offset * 3, 3.5, 5, color + '4d');
+  } else if (bait) {
+    oval(-dx * 7, -11 - dy * 5, 4, 4, light + '91');
+  } else if (jig) oval(-dx * 4, -10 - dy * 4, 5, 8, color + '66');
   for (const side of [-1, 1]) {
-    const foot = side * (2.4 + stride * 2);
+    const foot = side * (2.4 + stride * 2 + (strafe ? 1.7 : 0));
     line(side * 1.6, -7 + lift, foot, side * stride * 2, 3.2, dark);
     line(foot, side * stride * 2, foot + dx * 1.6, side * stride * 2 + dy, 2, '#172329');
   }
@@ -387,6 +395,87 @@ const TRACERS = {
   sniper: [0.42, 1.85, '204,240,255', 5], rifle: [0.15, 1.2, '255,219,143', 3.6],
   smg: [0.09, 0.85, '255,179,94', 2.6], pistol: [0.12, 0.95, '255,245,196', 2]
 };
+// 先按视角筛选，再限流。用屏幕像素给选手和已有短标留出空间。
+const CALL_LABEL = {
+  askFlash: '给闪', contact: '齐拉', gamble: '反清', lowHp: '残血',
+  opWhiff: '狙空', utilOut: '已交', cancel: '转点', retake: '等齐'
+};
+function drawTeamLayer(g, view, shown) {
+  if (G.phase !== 'live') return [];
+  const marks = [], links = [], rings = [], ghosts = [];
+  const z = R.cam.z, occupied = [];
+  for (const p of G.players) if (shown[p.id]) {
+    const [x, y] = toScreen(p.x, p.y);
+    occupied.push({ x, y: y - 13 * z - 10, w: 42, h: 16 + 13 * z });
+  }
+  if (view >= 0) for (const c of contactsOf(view, 14)) {
+    if (shown[c.id]) continue;
+    const [x, y] = toScreen(c.x, c.y);
+    occupied.push({ x, y: y - 13 * z - 10, w: 52, h: 16 + 13 * z });
+    ghosts.push({ c, e: byId(c.id), age: G.time - c.t });
+    // 不改写 AI 的快照，在两次团队思考之间也平滑扩散。
+    const info = { ...c };
+    ageContact(info);
+    if (info.conf > 0 && info.radius > 0.2)
+      rings.push({ x, y, rx: info.radius * TW * z / Math.SQRT2, conf: info.conf, low: info.hpEst != null && info.hpEst <= 45 });
+  }
+  function place(label, x, y, color, alpha) {
+    const w = label.length * 6 + 5, h = 9;
+    for (const offset of [0, -21, 21]) {
+      const cy = y + offset;
+      if (x < w || x > R.w - w || cy < h || cy > R.h - h) continue;
+      if (occupied.some(o => Math.abs(o.x - x) < o.w + w + 3 && Math.abs(o.y - cy) < o.h + h + 3)) continue;
+      occupied.push({ x, y: cy, w, h });
+      marks.push({ label, x, y: cy, color, alpha, w });
+      return true;
+    }
+    return false;
+  }
+  const seen = new Set();
+  for (let i = G.comms.length - 1; i >= 0 && seen.size < 3; i--) {
+    const c = G.comms[i], age = G.time - c.t;
+    if (age > 1.6) break;
+    if ((view >= 0 && c.team !== view) || !CALL_LABEL[c.kind]) continue;
+    const pair = ['askFlash', 'contact', 'gamble'].includes(c.kind);
+    const life = pair ? 1.4 : 1.6;
+    if (age >= life) continue;
+    const a = byId(c.from), b = byId(c.to);
+    const valid = p => p?.alive && p.team === c.team && shown[p.id];
+    if (pair && (!valid(a) || !valid(b))) continue;
+    const key = c.team + ':' + c.kind + ':' + c.from;
+    if (seen.has(key)) continue;
+    const origin = valid(a) ? a : c;
+    const [x, y] = toScreen(origin.x, origin.y);
+    const [ex, ey] = pair ? toScreen(b.x, b.y) : [x, y];
+    const color = TEAMS[c.team].light, alpha = Math.min(1, (life - age) / 0.42);
+    const label = c.kind === 'utilOut' ? (c.text.includes('烟') ? '烟已交' : '火已交') : CALL_LABEL[c.kind];
+    if (!place(label, (x + ex) / 2, pair ? Math.min(y, ey) - 25 * z - 39 : y - 25 * z - 38, color, alpha)) continue;
+    seen.add(key);
+    if (pair) links.push({ x, y, ex, ey, color, alpha });
+  }
+  // 低优先级地面层，随后再画墙体、人物和弹道。
+  g.save();
+  g.setTransform(R.dpr, 0, 0, R.dpr, 0, 0);
+  g.lineWidth = 1; g.setLineDash([4, 6]);
+  for (const r of rings) {
+    g.strokeStyle = TEAMS[1 - view].light; g.globalAlpha = 0.42 * r.conf;
+    g.beginPath(); g.ellipse(r.x, r.y, r.rx, r.rx * TH / TW, 0, 0, 2 * Math.PI); g.stroke();
+    if (r.low && marks.length < 3) place('残', r.x + r.rx, r.y, '#ffd3ae', r.conf);
+  }
+  for (const l of links) {
+    g.strokeStyle = l.color; g.globalAlpha = 0.68 * l.alpha;
+    g.beginPath(); g.moveTo(l.x, l.y); g.lineTo(l.ex, l.ey); g.stroke();
+  }
+  g.setLineDash([]); g.textAlign = 'center'; g.font = '600 10px system-ui';
+  for (const m of marks) {
+    g.globalAlpha = 0.9 * m.alpha; g.fillStyle = '#0a222b';
+    g.beginPath(); g.roundRect(m.x - m.w, m.y - 8, 2 * m.w, 16, 4); g.fill();
+    g.fillStyle = m.color; g.fillText(m.label, m.x, m.y + 3);
+  }
+  g.restore();
+  return ghosts;
+}
+
 function renderFrame() {
   const g = R.ctx, now = G.time;
   const rdt = R.frameDelta ?? DT;
@@ -431,6 +520,7 @@ function renderFrame() {
     }
     g.globalAlpha = 1;
   }
+  const ghosts = drawTeamLayer(g, V, shown);
   // 尸体、燃烧、绊线、包、视野锥（地面层）
   for (const c of G.corpses) {
     const [x, y] = iso(c.x, c.y);
@@ -546,13 +636,9 @@ function renderFrame() {
   }
   g.globalAlpha = 1;
   // 虚影：该队记得/猜测的敌人位置
-  const ghosts = [];
+  // 虚影与推断圈共用已经传达给本队的快照。
   if (V >= 0 && G.phase === 'live') {
-    for (const c of G.intel[V].c.values()) {
-      const e = G.players[c.id];
-      if (!e.alive || shown[e.id]) continue;
-      const age = now - c.t;
-      if (age > 14) continue;
+    for (const { c, e, age } of ghosts) {
       const [x, y] = iso(c.x, c.y);
       g.globalAlpha = 0.85 * (1 - age / 14);
       g.strokeStyle = TEAMS[e.team].light; g.lineWidth = 1.3; g.setLineDash([2.5, 2]);
@@ -560,7 +646,7 @@ function renderFrame() {
       g.beginPath(); g.arc(x, y - 18.5, 3.8, 0, Math.PI * 2); g.stroke();
       g.setLineDash([]);
       g.beginPath(); g.ellipse(x, y, 7, 3.5, 0, 0, Math.PI * 2); g.stroke();
-      ghosts.push({ c, e, age });
+
     }
     g.globalAlpha = 1;
   }
@@ -613,13 +699,16 @@ function renderFrame() {
       const [x, y] = iso(f.x, f.y);
       const tap = f.kind === 'heard' && f.r === 32;
       const fake = tap && byId(f.id).baitEnd > now;
+      // 声波保留发声时的半径，避免借声结束后旧波纹变成普通脚步。
+      const masked = f.kind === 'heard' && f.r === RULES.stepRadius * 0.8;
       const r = f.r * (0.25 + 0.75 * age / 0.9);
       const col = f.kind === 'shot' ? '255,224,130' : f.kind === 'heard' && f.r > 20 ? '255,150,70' : (f.team === 0 ? '143,186,242' : '244,162,143');
       g.strokeStyle = `rgba(${col},${(f.kind === 'shot' ? 0.5 : 0.32) * (1 - age / 0.9)})`; g.lineWidth = 1.2;
       if (tap) g.strokeStyle = 'rgba(' + (fake ? '211,155,255' : '103,251,193') + ',' + 0.58 * (1 - age / 0.9) + ')';
+      if (masked) { g.setLineDash([2, 6]); g.globalAlpha = 0.58; }
       if (fake) g.setLineDash([5, 6]);
       g.beginPath(); g.ellipse(x, y, r * TW / 2 * 1.414, r * TH / 2 * 1.414, 0, 0, Math.PI * 2); g.stroke();
-      if (fake) g.setLineDash([]);
+      if (fake || masked) { g.setLineDash([]); g.globalAlpha = 1; }
     } else if (f.k === 'pulse' && age < 1) {
       const [x, y] = iso(f.x, f.y);
       const r = age * UTIL.recon.r;

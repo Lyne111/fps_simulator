@@ -108,6 +108,11 @@ function updateUI() {
       else if (ab.why) ih += ` ｜ ${ab.why}`;
     }
   }
+  if (R.view >= 0) {
+    if (R.view !== G.atk) ah = '对手战术未知';
+    else { dh = '对手战术未知'; ch = ''; }
+    ih = G.phase === 'live' ? '本队报点 · 虚线圈为位置估计，圈越淡可信度越低' : '';
+  }
   $('board').innerHTML = `<div><b style="background:${TEAMS[G.atk].color}">进攻</b><span>${esc(TEAMS[G.atk].name)}：${esc(ah)}</span></div>
     <div><b style="background:${TEAMS[1 - G.atk].color}">防守</b><span>${esc(TEAMS[1 - G.atk].name)}：${esc(dh)}</span></div>` +
     (ch ? `<div><b style="background:#5a4a2e">覆盖</b><span class="info">${esc(ch)}</span></div>` : '') +
@@ -132,10 +137,14 @@ function updateUI() {
     c.form.title = '手感与信心对瞄准的修正 ' + (form > 0 ? '+' : '') + form.toFixed(1);
     c.form.classList.toggle('hot', form >= 2);
     c.el.classList.toggle('tagged', p.alive && now < p.tagUntil);
-    c.el.title = p.name + ' · ' + p.hp + ' HP · ' + p.armor + ' 甲 · ' + p.intent;
+    const own = R.view < 0 || R.view === p.team;
+    c.el.title = p.name + ' · ' + p.hp + ' HP · ' + p.armor + ' 甲' + (own ? ' · ' + p.intent : '');
+    c.el.classList.toggle('paired', own && p.alive && G.phase === 'live' && G.comms.some(call =>
+      call.team === p.team && now - call.t < 1.4 && call.to != null && call.from != null &&
+      (call.from === p.id || call.to === p.id) && byId(call.from).alive && byId(call.to).alive));
     const state = p.blindUntil > now ? '致盲' : p.dodge ? '背闪' : p.baitEnd > now ? '假拆' :
-      p.reloadUntil ? '换弹' : p.switchUntil > now ? '转火' : p.tagUntil > now ? '受击' : '';
-    c.intent.textContent = !p.alive ? '阵亡' : G.phase === 'buy' ? '购买中' :
+      p.soundMask ? '借声' : p.antiFlash ? '防闪' : now < p.baitOpUntil ? '骗狙' : p.reloadUntil ? '换弹' : p.switchUntil > now ? '转火' : p.tagUntil > now ? '受击' : '';
+    c.intent.textContent = !p.alive ? '阵亡' : !own ? '对手' : G.phase === 'buy' ? '购买中' :
       (state && !p.intent.includes(state) ? state + ' · ' : '') + p.intent;
     const uk = Object.entries(ROLES[p.role].util).map(([k, max]) => k + (p.util[k] || 0)).join();
     if (uk !== c.utKey) {
@@ -177,10 +186,12 @@ function updateUI() {
   }
   // 日志
   const logEl = $('log');
+  if (UI.logView !== R.view) { logEl.innerHTML = ''; UI.lastLog = 0; UI.logView = R.view; }
   const fresh = G.log.filter(l => l.id > UI.lastLog);
   if (fresh.length) {
     const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 30;
     for (const l of fresh) {
+      if (R.view >= 0 && l.team >= 0 && l.team !== R.view) continue;
       const p = document.createElement('p');
       p.className = l.kind;
       if (l.team >= 0 && l.kind === 'call') p.style.color = TEAMS[l.team].light;
@@ -276,7 +287,7 @@ function boot(saved) {
   window.onDirector = on => { $('dirb').classList.toggle('on', on); $('dirb').setAttribute('aria-pressed', on); $('dirb').textContent = on ? '导播：开' : '导播：关'; };
   if (saved.director === false) setDirector(false); else onDirector(true);
   $('vw0').textContent = TEAMS[0].name; $('vw1').textContent = TEAMS[1].name;
-  const setView = v => { R.view = v; document.querySelectorAll('.vw').forEach(b => { const on = +b.dataset.v === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); };
+  const setView = v => { R.view = v; updateUI(); document.querySelectorAll('.vw').forEach(b => { const on = +b.dataset.v === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); };
   document.querySelectorAll('.vw').forEach(b => b.addEventListener('click', () => setView(+b.dataset.v)));
   if (saved.view === 0 || saved.view === 1) setView(saved.view);
   addEventListener('keydown', e => {

@@ -127,3 +127,6 @@ console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回�
   console.log(`v10 预瞄 平滑 ${v.smooth} 分段 ${v.seg}（停顿 ${v.segStop}） 大拉补枪 ${v.swing}  拆枪线 ${v.split}（拆开 ${v.splitOK}）`); }
 
 for (const k of ['gifts', 'tags', 'fakeDefuse', 'transfers', 'bolt', 'dodged', 'formSwing', 'returns']) console.log(k, I.reduce((s, i) => s + (i[k] || 0), 0));
+const mechanics = ['strafeBursts', 'slicePeeks', 'soundMasks', 'antiFlashPlays', 'opBaits',
+  'commCalls', 'askFlashes', 'contactSyncs', 'cancelRotates', 'gamblePlays', 'syncRetakes', 'adaptCounters'];
+for (const key of mechanics) console.log(key, I.reduce((sum, info) => sum + info[key], 0));
