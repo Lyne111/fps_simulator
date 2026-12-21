@@ -379,7 +379,7 @@ function attackTick(br, team) {
       if (!e.sent && e.flash != null && !e.synced) {
         const pr = G.projs.find(q => q.owner === e.flash && q.type === 'flash' && q.t0 >= e.request);
         if (pr) {
-          e.at = Math.max(e.waitUntil || 0, pr.t1 + 0.22);
+          e.at = Math.max(e.waitUntil || 0, pr.t1 + 0.30);
           e.synced = true;
         }
       }
@@ -678,7 +678,6 @@ function postPlantTick(br, team) {
     br.ppN = [nA, nD];
     if (m !== br.ppMode && ps.every(p => !canSeeAnyEnemy(p))) setupPostPlant(br, team, '人数变化：');
   }
-  const defuser = G.spike.defuser != null ? byId(G.spike.defuser) : null;
   const delay = commBase(team);
   const report = Math.max(-99, ...ps.filter(q => G.time - q.defuseHeard >= delay).map(q => q.defuseHeard));
   for (const p of ps) {
@@ -687,22 +686,26 @@ function postPlantTick(br, team) {
     // 起拆声只传递时间，假拆也会触发同一响应。
     p.tapReport = Math.max(p.tapReport, p.defuseHeard, report);
     const age = G.time - p.tapReport;
-    const alerted = age < 1.5 || (defuser && (p.spot[defuser.id]?.vis || age < RULES.defuseTime));
-    if (alerted && (G.spike.defProg >= RULES.defuseHalf || RULES.defuseTime - G.spike.defProg < left - 0.5)) {
+    // 能看到拆包动作才确认真拆。被烟墙隔开时，只能按起拆声估计进度，假拆同样会骗出道具和拉枪。
+    const seen = Object.keys(p.spot).some(id => p.spot[id].vis && byId(+id).alive && byId(+id).defusing);
+    const watching = G.time >= p.blindUntil && Math.abs(adiff(p.aim, ang(p, G.spike))) < FOV_HALF && los(p, G.spike);
+    const alerted = seen || (age < RULES.defuseTime && (age < 1.5 || !watching));
+    const half = age >= RULES.defuseHalf && age < RULES.defuseTime;
+    if (alerted && (seen || half || RULES.defuseTime - age < left - 0.5)) {
       if (p.util.molly && legalMolly(p, G.spike) && !p.utilReq.length && !br.ppMolly) { reqUtil(p, 'molly', G.spike, G.time, null, false, 'interrupt'); br.ppMolly = true; log(`${p.name} 听到拆包，燃烧封拆`, 'call', team); }
-      else if (!canSeeAnyEnemy(p) && (!p.task || p.task.label !== '打断拆包') && (G.spike.defProg >= RULES.defuseHalf || smokeAt(G.spike.x, G.spike.y) || !losGrid(p.x, p.y, G.spike.x, G.spike.y))) {
+      else if (!canSeeAnyEnemy(p) && (!p.task || p.task.label !== '打断拆包') && (half || smokeAt(G.spike.x, G.spike.y) || !losGrid(p.x, p.y, G.spike.x, G.spike.y))) {
         setTask(p, goTask(G.spike, G.spike, '打断拆包', 'run', { noCover: true, interrupt: true }));
-        if (G.spike.defProg >= RULES.defuseHalf && !br.ppMust) { br.ppMust = true; log(`拆包过半，${p.name} 必须拉出去打断`, 'call', team); }
+        if (half && !br.ppMust) { br.ppMust = true; log(`可能已拆过半，${p.name} 必须拉出去打断`, 'call', team); }
       }
       continue;
     }
     // 回防的人已经到附近了还在路上走：就地站住架枪（能看到包就行），别边走边被拉
-    if (!defuser && p.task && p.task.kind === 'go' && D(p, p.task.pos) > 1.5 && !p.task.hold && !canSeeAnyEnemy(p) && losGrid(p.x, p.y, G.spike.x, G.spike.y)) {
+    if (!alerted && p.task && p.task.kind === 'go' && D(p, p.task.pos) > 1.5 && !p.task.hold && !canSeeAnyEnemy(p) && losGrid(p.x, p.y, G.spike.x, G.spike.y)) {
       const near = contactsFor(p, 2).filter(c => D(c, p) < 12).sort((a, b) => D(a, p) - D(b, p));
       if (near.length) { setTask(p, goTask(p, near[0], '回防来了，就地架住', 'walk', { hold: true, noCover: true })); G.rinfo.ppHold = (G.rinfo.ppHold || 0) + 1; continue; }
     }
     // 拖时间：没人拆包时，交火后撤到看不到敌人、但还能看包的位置
-    if (!defuser && left > RULES.defuseTime + 2 && G.time - (p.ppRetT || -99) > 4 && !canSeeAnyEnemy(p) && (G.time - p.lastShotT < 1.2 || G.time - p.lastHitT < 1.2)) {
+    if (!alerted && left > RULES.defuseTime + 2 && G.time - (p.ppRetT || -99) > 4 && !canSeeAnyEnemy(p) && (G.time - p.lastShotT < 1.2 || G.time - p.lastHitT < 1.2)) {
       const known = contactsFor(p, 3).filter(c => D(c, p) < 25);
       if (!known.length || !br.post) continue;
       const c = br.post.filter(q => D(q, p) > 2 && D(q, p) < 9 && known.every(k => !losGrid(q.x, q.y, k.x, k.y)) && ps.every(o => o === p || !o.task || D(o.task.pos, q) > 2.5)).sort((a, b) => D(a, p) - D(b, p))[0];
@@ -741,7 +744,7 @@ function initDefense(br, team) {
     G.rinfo.adaptCounters++;
   }
   while (f[0] + f[1] + f[2] > ps.length) { if (f[1] > 0) f[1]--; else if (f[0] >= f[2]) f[0]--; else f[2]--; }
-  br.form = f; br.shiftInfo = null; br.rush = null; br.rot = {}; br.rotLevel = {}; br.push = null; br.antiPlant = false; br.retake = null; br.saving = false; br.defUtil = {};
+  br.form = f; br.shiftInfo = null; br.rush = null; br.contactMolly = false; br.rot = {}; br.rotLevel = {}; br.push = null; br.antiPlant = false; br.retake = null; br.saving = false; br.defUtil = {};
   // 分配：狙击优先中路，哨卫守人多的点
   const pool = [...ps];
   const take = pr => { const i = pool.findIndex(pr); return i >= 0 ? pool.splice(i, 1)[0] : null; };
@@ -780,7 +783,7 @@ function initDefense(br, team) {
         const first = slot.endsWith('X') ? mates.slice(0, k).map(q => q.task && entOf(q.task, a) === ent ? q.task.pos : null).find(Boolean) : null;
         // 哨卫优先选择能合法封住本人负责入口的架点。
         const holds = HOLDS[a][ent], entry = S.entries[ent];
-        const throws = p.util.molly ? holds.filter(h => legalMolly(h, entry.choke) || legalMolly(h, entry.defSmoke)) : [];
+        const throws = p.util.molly ? holds.filter(h => mollyRoute(h, entry.choke)?.mode === 'direct' || mollyRoute(h, entry.defSmoke)?.mode === 'direct') : [];
         const h = first ? pickCross(holds, first, entry.choke, usedHolds) : pickHold(throws.length ? throws : holds, usedHolds);
         setTask(p, goTask(h, h.aim, `${first ? '交叉位' : '架枪'} ${S.entries[ent].name}`, 'run', { ent }));
         if (first) G.rinfo.cross++;
@@ -801,7 +804,7 @@ function initDefense(br, team) {
     }
     const fav = bias > 0.15 ? 'A' : bias < -0.15 ? 'B' : rng() < 0.5 ? 'A' : 'B';
     const mo = ps.find(p => area[p.id] === fav && p.util.molly);
-    if (!br.reserve && budget > 0 && mo && rng() < (1 - mem.slow) * 0.7) {
+    if (!br.reserve && budget > 0 && mo && rng() < (1 - mem.slow) * 0.7 && legalMolly(mo.task.pos, SITES[fav].entries.main.choke)) {
       reqUtil(mo, 'molly', SITES[fav].entries.main.choke, G.time + rr(8.5, 10.5), null, false, 'default');
       budget--; G.rinfo.defDef++;
       log(`防守默认：${mo.name} 在 ${SITES[fav].entries.main.name} 预埋燃烧拖快攻`, 'call', team);
@@ -915,8 +918,9 @@ function readRush(br, team, ps) {
       // 道具拖延：燃烧封咽喉，烟封入口，谁近谁扔
       const used = [];
       const thrower = (type, maxD, at) => ps.filter(p => p.util[type] && (type !== 'molly' || legalMolly(p, at)) && !used.includes(p) && D(p, at) < maxD && !p.utilReq.some(r => r.type === type)).sort((a, b) => D(a, at) - D(b, at))[0];
-      const m = thrower('molly', 20, E.choke) || thrower('molly', 20, E.defSmoke);
-      if (m) { used.push(m); reqUtil(m, 'molly', legalMolly(m, E.choke) ? E.choke : E.defSmoke, G.time, null, false, 'readRush'); G.rinfo.delayUtil++; }
+      const m = thrower('molly', 20, E.choke) || thrower('molly', 20, E.defSmoke) ||
+        ps.find(q => q.util.molly && !q.utilReq.some(u => u.type === 'molly') && D(q, E.choke) <= 21.5 && mollyEdge(q, E.choke));
+      if (m) { used.push(m); reqUtil(m, 'molly', legalMolly(m, E.choke) ? E.choke : legalMolly(m, E.defSmoke) ? E.defSmoke : mollyEdge(m, E.choke), G.time, null, false, 'readRush'); G.rinfo.delayUtil++; }
       const sm = thrower('smoke', 44, E.defSmoke);
       if (sm && !br.defUtil[site + ek]) { used.push(sm); reqUtil(sm, 'smoke', E.defSmoke, G.time + 0.2); br.defUtil[site + ek] = true; G.rinfo.delayUtil++; }
       const fl = thrower('flash', 24, E.choke);
@@ -1073,6 +1077,7 @@ function defenseTick(br, team) {
     setTask(p, goTask(h, near[0], '换位架枪', 'run'));
   }
 
+  readRush(br, team, ps);
   // 防守道具：烟/火拖延
   for (const site of ['A', 'B']) {
     const S = SITES[site];
@@ -1094,13 +1099,20 @@ function defenseTick(br, team) {
     }
   }
 
-  // 原定咽喉被墙挡住时，等同区脚步进入合法投掷范围，再封推进路线。
-  for (const p of ps) {
-    if (!p.util.molly || p.utilReq.length || canSeeAnyEnemy(p)) continue;
+  // 封口火优先留给快攻。两个不同报点必须同时在本人负责的同一入口。
+  if (G.t > 30 && !br.rush && !br.contactMolly) for (const p of ps) {
+    const site = SITES[br.area[p.id]];
+    if (!site || !p.util.molly || p.utilReq.length || canSeeAnyEnemy(p)) continue;
     const calls = contactsFor(p, 2);
-    const at = calls.find(c => D(p, c) > 5 && legalMolly(p, c) &&
-      calls.some(q => q.id !== c.id && D(c, q) < 6) && !ps.some(m => D(m, c) < 4));
-    if (at) reqUtil(p, 'molly', P(at.x, at.y), G.time, null, false, 'contact');
+    if (calls.length < 2) continue;
+    const at = calls.find(c => D(p, c) > 5 && !ps.some(m => D(m, c) < 4) &&
+      Object.values(site.entries).some(e => D(c, e.choke) < 9 &&
+        calls.some(q => q.id !== c.id && D(q, c) < 6 && D(q, e.choke) < 9)) && mollyRoute(p, c)?.mode === 'direct');
+    if (at) {
+      reqUtil(p, 'molly', P(at.x, at.y), G.time, null, false, 'contact');
+      br.contactMolly = true;
+      break;
+    }
   }
   // 反下包：知道有人在下包 → 燃烧弹烧下包点
   if (G.spike.state === 'carried') {
@@ -1118,11 +1130,22 @@ function defenseTick(br, team) {
     const enemyUtil = G.smokes.some(s => s.team !== team && G.time - s.t0 < 2 && inRect(s, S.rect)) || G.fx.some(f => f.k === 'flash' && G.time - f.t < 1 && inRect(f, S.rect));
     if (!enemyUtil) continue;
     br.defUtil[site + 'exec'] = true;
+    // 听到爆弹后每点只补一次封口火。优先封有报点的入口，避开友军。
+    const entries = Object.values(S.entries);
+    const calls = contactsOf(team, 3);
+    const pressure = e => calls.filter(q => D(q, e.choke) < 10).length;
+    for (const e of entries.sort((a, b) => pressure(b) - pressure(a))) {
+      if (ps.some(q => D(q, e.choke) < 4)) continue;
+      const mo = ps.find(p => p.util.molly && !p.utilReq.length && mollyRoute(p, e.choke));
+      if (mo) {
+        reqUtil(mo, 'molly', e.choke, G.time, null, false, 'seal');
+        break;
+      }
+    }
     const c = ps.find(p => p.util.smoke && D(p, S.entries.main.choke) < 32 && !p.utilReq.length);
     if (c && !br.defUtil[site + 'main']) { reqUtil(c, 'smoke', S.entries.main.choke, G.time + 0.3); br.defUtil[site + 'main'] = true; }
   }
 
-  readRush(br, team, ps);
   gambleTick(br, team, ps);
   laneTick(br, team, ps);
 
@@ -1322,19 +1345,30 @@ function retakeTick(br, team, site) {
       const rc = ps.find(p => p.util.recon);
       if (rc && atkAlive) reqUtil(rc, 'recon', G.spike, G.time);
       const sorted = [...ps].sort((a, b) => travelDist(a, G.spike) - travelDist(b, G.spike));
-      const fls = ps.filter(p => p.util.flash).slice(0, 2);
+      // 拆包手先持枪进点，支援先闪后封烟。只有来得及覆盖拆包窗口才封包。
+      const lead = sorted[0], eta = travelDist(lead, G.spike) / RULES.runSpeed;
+      const support = sorted.slice(1).concat(lead);
+      const sm = atkAlive && support.find(p => p.util.smoke && !p.utilReq.length && (p !== lead || ps.length === 1));
+      const fls = atkAlive ? support.filter(p => p.util.flash && p !== sm && p !== lead).slice(0, 2) : [];
+      let lastPop = G.time;
       fls.forEach((fl, i) => {
-        if (!atkAlive) return;
         const at = contactsFor(fl, 4).find(q => D(q, G.spike) < 12 && D(q, fl) < 19) || G.spike;
-        reqUtil(fl, 'flash', P(lerp(fl.x, at.x, 0.75), lerp(fl.y, at.y, 0.75)), G.time + 0.6 + i * 1.2, sorted[0].id, false, 'retake');
+        const pop = P(lerp(fl.x, at.x, 0.75), lerp(fl.y, at.y, 0.75));
+        const flight = 0.25 + D(fl, pop) / 16;
+        const time = G.time + Math.max(0, eta - 2 - flight) + i * UTIL.flash.blind;
+        if (time + flight >= G.time + eta + 0.5) return;
+        reqUtil(fl, 'flash', pop, time, lead.id, false, 'retake');
+        lastPop = time + flight;
       });
-      const known = contactsOf(team, 6).sort((a, b) => D(a, G.spike) - D(b, G.spike));
-      const sm = ps.find(p => p.util.smoke);
-      if (sm && known.length) reqUtil(sm, 'smoke', known[0], G.time + 0.2);
-      const mo = ps.find(p => p.util.molly);
+      if (sm && !smokeAt(G.spike.x, G.spike.y)) {
+        const land = Math.max(lastPop + 0.2, G.time + eta - 1);
+        reqUtil(sm, 'smoke', G.spike, Math.max(G.time, land - 0.25 - D(sm, G.spike) / 16));
+      }
+      const mo = support.find(p => p !== lead && p.util.molly && !p.utilReq.length);
       if (mo) {
-        const at = known.find(c => legalMolly(mo, c)) || known.find(c => D(mo, c) <= 19);
-        if (at) reqUtil(mo, 'molly', at, G.time + 0.3, null, false, 'retake');
+        const at = contactsFor(mo, 6).find(c => D(c, G.spike) > UTIL.molly.r + 2 &&
+          !ps.some(q => D(q, c) < 4) && legalMolly(mo, c));
+        if (at) reqUtil(mo, 'molly', at, G.time, null, false, 'retake');
       }
       // 最近的人拆包，其他人清点包围
       sorted.forEach((p, i) => {

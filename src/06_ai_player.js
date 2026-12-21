@@ -584,6 +584,16 @@ function flashWorth(p, u) {
   return null;
 }
 
+function mollyEdge(p, at, direct = false) {
+  for (const r of [1, 1.75, 2.5]) {
+    for (let i = 0; i < 12; i++) {
+      const a = ang(at, p) + i * Math.PI / 6;
+      const q = P(at.x + r * Math.cos(a), at.y + r * Math.sin(a));
+      if (walkP(q.x, q.y) && losGrid(at.x, at.y, q.x, q.y) && (direct ? D(p, q) <= 19 && losGrid(p.x, p.y, q.x, q.y) : legalMolly(p, q))) return q;
+    }
+  }
+  return null;
+}
 function playerUpdate(p) {
   if (!p.alive) return;
   const now = G.time;
@@ -657,7 +667,7 @@ function playerUpdate(p) {
       } else if (p.jig && D(p, tgt) > 5) {
         // 小拉看到人：报点然后收回，不硬对枪
         if (!p.jig.seen) { p.jig.seen = true; if (!p.jig.info) { p.jig.info = true; G.rinfo.jigInfo++; } p.jig.peekUntil = 0; log(`${p.name} 小拉看到 ${tgt.name}（${zoneName(tgt.x, tgt.y)}）`, 'call', p.team); }
-        p.jig.out = false; moveTo = p.jig.pre || p.jig.back; mode = 'run';
+        p.jig.out = false; moveTo = p.jig.home ? p.jig.back : p.jig.pre || p.jig.back; mode = 'run';
         if (p.jig.pre && D(p, p.jig.pre) < 0.3) p.jig.home = true;
         p.intent = '小拉看到人，收回';
       } else if (now < p.dashUntil && p.task && p.task.entry) {
@@ -774,11 +784,22 @@ function playerUpdate(p) {
             p.utilReq.splice(i--, 1);
             continue;
           }
+          // 同一封锁范围内能直投就不冒险反弹。
+          if (u.type === 'molly' && p.team !== G.atk && !losGrid(p.x, p.y, u.at.x, u.at.y)) {
+            const edge = mollyEdge(p, u.at, true);
+            if (edge) u.at = edge;
+          }
           if (u.type === 'molly' && !legalMolly(p, u.at)) {
             // 赶往投点途中只短暂保留同区请求；目标过远或已经过时就撤单。
             if (now < u.time + 2 && D(p, u.at) <= 19 && p.speed > 0.5) continue;
-            p.utilReq.splice(i--, 1);
-            continue;
+            const edge = p.team !== G.atk && p.speed <= 0.5 && mollyEdge(p, u.at);
+            if (!edge) {
+              const key = u.why + (D(p, u.at) > 19 ? ':range' : ':blocked'), drops = G.rinfo.mollyDrop;
+              drops[key] = (drops[key] || 0) + 1;
+              p.utilReq.splice(i--, 1);
+              continue;
+            }
+            u.at = edge;
           }
           if (u.type === 'dash' || D(p, u.at) < 34) {
             if (!canDeploy(p, u.type)) continue;
@@ -830,11 +851,17 @@ function playerUpdate(p) {
             holdStill = losGrid(p.x, p.y, tr.x, tr.y);
             p.intent = `架住 ${byId(tr.id).name} 的出口`;
           } else p.trade = null;
-          if (!p.task?.interrupt && p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && !p.blastEsc && p.st.aggr > 62 && p.hp > 60 && (p.team === G.atk || G.spike.state === 'planted') &&
+          if (!p.jig && !p.task?.interrupt && p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && !p.blastEsc && p.st.aggr > 62 && p.hp > 60 && (p.team === G.atk || G.spike.state === 'planted') &&
             alive(p.team).length >= alive(1 - p.team).length && rng() < 0.03 + p.st.aggr / 2500) {
             p.chase = { x: p.lastEnemy.x, y: p.lastEnemy.y, until: now + 2.5 };
           }
           const t = p.task;
+          // 试探不是强攻。入口被封、身边已有队友时放弃这次小拉，就地架住烟边。
+          if (p.jig?.out && !p.jig.atPre && now - (p.waitSmokeT ?? -9) < DT * 2 &&
+              matesOf(p).some(m => D(p, m) < 1.2)) {
+            p.jig = null; p.jiggle = null;
+            if (t?.kind === 'go') t.pos = P(p.x, p.y);
+          }
           if (p.jig) {
             // 前探小拉：静步摸到咽喉边，探出看一眼（或骗一枪），再跑回控图位
             const J = p.jig;

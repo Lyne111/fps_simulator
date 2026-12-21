@@ -129,6 +129,7 @@ function pathLen(from, path) {
   for (const p of path) { l += D(c, p); c = p; }
   return l;
 }
+const mollyCache = new Map();
 const pathCache = new Map();
 function travelDist(a, b) { // 粗略路径距离（带缓存，按格子）
   const k = ((a.x | 0) * 100 + (a.y | 0)) * 10000 + (b.x | 0) * 100 + (b.y | 0);
@@ -139,7 +140,7 @@ function travelDist(a, b) { // 粗略路径距离（带缓存，按格子）
 
 // ---- 视线 ----
 const blocksLOS = t => t === T_WALL || t === T_CRATE;
-function losGrid(x0, y0, x1, y1) {
+function losGrid(x0, y0, x1, y1, blocks = blocksLOS) {
   let x = Math.floor(x0), y = Math.floor(y0);
   const ex = Math.floor(x1), ey = Math.floor(y1);
   const dx = x1 - x0, dy = y1 - y0;
@@ -150,10 +151,10 @@ function losGrid(x0, y0, x1, y1) {
   const n = Math.abs(ex - x) + Math.abs(ey - y) + 2;
   for (let i = 0; i < n; i++) {
     if (x < 0 || y < 0 || x >= MW || y >= MH) return false;
-    if (blocksLOS(grid[y * MW + x])) return false;
+    if (blocks(grid[y * MW + x])) return false;
     if (x === ex && y === ey) return true;
     if (Math.abs(tmx - tmy) < 1e-9) { // 穿过角点：两侧都挡则不可见
-      if (blocksLOS(grid[y * MW + x + sx]) && blocksLOS(grid[(y + sy) * MW + x])) return false;
+      if (blocks(grid[y * MW + x + sx]) && blocks(grid[(y + sy) * MW + x])) return false;
     }
     if (tmx < tmy) { tmx += tdx; x += sx; } else { tmy += tdy; y += sy; }
   }
@@ -438,6 +439,7 @@ function coverSpot(pos, watch, team) {
 
 // 换图后重新生成所有由地形推出来的点位
 function buildNav() {
+  mollyCache.clear();
   coverCache.clear();
   const N = MAP.nav, H = N.holds, pt = a => P(a[0], a[1]);
   if (typeof pathCache !== 'undefined') pathCache.clear();

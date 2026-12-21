@@ -31,6 +31,7 @@ function newMatch(seed) {
 function attackerOf(r) { return r <= 12 ? 0 : r <= 24 ? 1 : ((r - 25) % 2 === 0 ? 0 : 1); }
 
 function startRound() {
+  mollyCache.clear();
   G.round++;
   G.atk = attackerOf(G.round);
   if (G.round === 13) {

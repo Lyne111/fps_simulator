@@ -431,7 +431,32 @@ function tradeDecision(m, k, victim) {
 }
 
 // ---------- 道具 ----------
-const legalMolly = (p, at) => D(p, at) <= 19 && losGrid(p.x, p.y, at.x, at.y);
+// 箱子和低墙可以越过，实墙必须绕行。复用视线逐格遍历，避免漏掉墙角。
+const solidWall = t => t === T_WALL;
+const arcClear = (ax, ay, bx, by) => losGrid(ax, ay, bx, by, solidWall);
+function mollyRoute(p, at) {
+  const d = D(p, at);
+  if (d > 19 || !walkP(at.x, at.y)) return null;
+  if (losGrid(p.x, p.y, at.x, at.y)) return { mode: 'direct', len: d };
+  if (arcClear(p.x, p.y, at.x, at.y)) return { mode: 'arc', len: d };
+  // 仅缓存昂贵的绕角搜索。坐标不取整，墙两侧的投点不能共用弹道。
+  const key = [p.x, p.y, at.x, at.y].join(',');
+  if (mollyCache.has(key)) return mollyCache.get(key);
+  const path = findPath(p, at);
+  let route = null;
+  if (pathLen(p, path) <= d * 1.6 + 2 && !multiWallThrow(p, at)) {
+    for (const w of path.slice(0, 2)) {
+      const len = D(p, w) + D(w, at);
+      if (len <= 19 && arcClear(p.x, p.y, w.x, w.y) && arcClear(w.x, w.y, at.x, at.y)) {
+        route = { mode: 'bank', via: w, len };
+        break;
+      }
+    }
+  }
+  mollyCache.set(key, route);
+  return route;
+}
+const legalMolly = (p, at) => !!mollyRoute(p, at);
 const canDeploy = (p, type) => G.time >= p.throwUntil ||
   (type === 'smoke' && p.role === 'ctrl' && p.throwType === 'smoke');
 // 独立核验最终落点，避免把相邻的实墙格当作多堵墙。
@@ -447,28 +472,34 @@ function multiWallThrow(p, to) {
   return walls >= 2 && pathLen(p, findPath(p, to)) > D(p, to) * 1.6;
 }
 function throwUtil(p, type, target, why = 'other') {
+  let route = type === 'molly' && mollyRoute(p, target);
   if (!p.util[type] || p.reloadUntil > G.time || !canDeploy(p, type) ||
-      (type === 'molly' && !legalMolly(p, target))) return false;
+      (type === 'molly' && !route)) return false;
   const info = G.rinfo;
   info.util[type] = (info.util[type] || 0) + 1;
   if (p.reloadUntil > G.time) info.reloadThrow++;
   p.util[type]--;
   if (type === 'dash') { p.dashUntil = G.time + UTIL.dash.dur; return true; }
-  const err = (1 - p.st.util / 100) * 2 + 0.25;
+  const err = (1 - p.st.util / 100) * 2 + 0.25 + (route?.mode === 'bank' ? 0.35 : route?.mode === 'arc' ? 0.15 : 0);
   const a = rng() * Math.PI * 2, e = rng() * err;
   let to = P(target.x + Math.cos(a) * e, target.y + Math.sin(a) * e);
   if (!walkP(to.x, to.y)) { const [nx, ny] = nearestWalk(to.x, to.y); to = P(nx + 0.5, ny + 0.5); }
-  if (type === 'molly' && !legalMolly(p, to)) to = P(target.x, target.y);
+  if (route) {
+    const adjusted = mollyRoute(p, to);
+    if (adjusted) route = adjusted;
+    else to = P(target.x, target.y);
+  }
   p.throwType = type;
   p.throwUntil = G.time + 0.45;
   if (type === 'wire') { placeWire(p, to); return true; }
-  const d = D(p, to);
-  if (type === 'molly') {
-    info.mollyMode.direct++;
+  const d = route ? route.len : D(p, to);
+  const extra = route?.mode === 'bank' ? 0.25 : route?.mode === 'arc' ? 0.1 : 0;
+  if (route) {
+    info.mollyMode[route.mode]++;
     info.mollyBy[why] = (info.mollyBy[why] || 0) + 1;
     if (multiWallThrow(p, to)) info.mollyMultiWall++;
   }
-  G.projs.push({ type, why, team: p.team, owner: p.id, x0: p.x, y0: p.y, x: to.x, y: to.y, t0: G.time, t1: G.time + 0.25 + d / 16 });
+  G.projs.push({ type, why, team: p.team, owner: p.id, x0: p.x, y0: p.y, x: to.x, y: to.y, t0: G.time, t1: G.time + 0.25 + d / 16 + extra, via: route?.via });
   return true;
 }
 function placeWire(p, at) {
@@ -527,6 +558,7 @@ function landProj(pr) {
   }
 }
 function updatePenalty() {
+  mollyCache.clear();
   penalty.fill(0);
   for (const m of G.mollies) {
     const r = m.r + 0.5;
