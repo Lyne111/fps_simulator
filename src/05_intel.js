@@ -69,6 +69,7 @@ function intelStep() {
   const n = ZONES.length;
   for (const team of [0, 1]) {
     const W = G.watched[team], H = G.heat[team];
+    shareCalls(team);
     computeWatched(team, W);
     H.fill(0);
     const enemyIsAtk = team !== G.atk;
@@ -84,7 +85,7 @@ function intelStep() {
       let w = 0;
       if (c && age < 14) {
         const z = zoneOf[(c.y | 0) * MW + (c.x | 0)];
-        w = clamp(1 - age / 14, 0, 1) * (c.src === 'heard' ? 0.75 : 1);
+        w = c.conf;
         if (z >= 0) {
           // 这个位置正被看着却没看到人 → 他已经离开了
           if (W[z] && age > 1) w *= 0.25;
@@ -120,4 +121,82 @@ function hotZones(team, n = 3) {
 function contactsIn(team, keys, maxAge) {
   const zs = keys.map(k => ZK[k]);
   return contactsOf(team, maxAge).filter(c => zs.includes(zoneOf[(c.y | 0) * MW + (c.x | 0)])).length;
+}
+
+// t 为比赛时钟，from/to 为玩家 id，null 表示指挥/全队。只保存坐标快照。
+function comm(team, kind, text, at, from = null, to = null) {
+  G.comms.push({ t: G.time, team, from, to, kind, text, x: at.x, y: at.y });
+  if (G.comms.length > 64) G.comms.shift();
+  G.rinfo.commCalls++;
+}
+function ageContact(c) {
+  const age = G.time - c.t;
+  c.radius = (c.src === 'heard' ? 2 : c.src === 'shot' ? 1 : 0) + age * RULES.walkSpeed;
+  c.conf = Math.max(0, 1 - age / 14) * (c.src === 'heard' ? 0.65 : 1);
+}
+// reportContact 每帧可能覆盖条目，在观察发生时取快照，不能用当前血量回填旧情报。
+function observeCalls() {
+  for (const team of [0, 1]) {
+    const I = G.intel[team];
+    for (const c of I.c.values()) {
+      if (c.t !== G.time) continue;
+      const e = byId(c.id);
+      ageContact(c);
+      c.weaponKnown = ['seen', 'shot'].includes(c.src) ? e.weapon : c.prev?.weaponKnown || null;
+      c.hpEst = c.prev?.hpEst ?? null;
+      if (c.src === 'seen' && e.alive && e.damagedBy[c.by] === G.time) {
+        c.hpEst = Math.ceil(e.hp / 5) * 5;
+        if (e.hp <= 45) (I.low ||= {})[e.id] ||= { ...c, prev: null };
+      }
+      if (c.weaponKnown !== 'longbow' || c.by < 0) continue;
+      if (!(I.ops ||= {})[e.id]) {
+        I.ops[e.id] = true;
+        comm(team, 'op', '发现大狙', c, c.by);
+      }
+      if (e.lastShotT !== G.time) continue;
+      for (let i = G.fx.length - 1; i >= 0 && G.fx[i].t === G.time; i--) {
+        const f = G.fx[i];
+        if (f.k !== 'tracer' || f.type !== 'sniper' || f.team === team || D2(f.x1, f.y1, e.x, e.y) > 1) continue;
+        if (!f.hit) {
+          I.whiff = { ...c, prev: null, until: G.time + 1 / WEAPONS.longbow.rate };
+          comm(team, 'opWhiff', '大狙空枪，拉！', c, c.by);
+        }
+        break;
+      }
+    }
+  }
+}
+function shareCalls(team) {
+  const I = G.intel[team];
+  for (const c of I.c.values()) {
+    ageContact(c);
+    if (c.prev) ageContact(c.prev);
+    const low = I.low?.[c.id];
+    if (low && G.time >= low.t + low.dl) {
+      c.hpEst = low.hpEst;
+      if (c.prev && c.prev.t >= low.t) c.prev.hpEst = low.hpEst;
+      if (!low.sent) {
+        low.sent = true;
+        if (byId(c.id).alive) {
+          comm(team, 'lowHp', '残血 ≤' + low.hpEst, low, low.by);
+          followUp(team, low);
+        }
+      }
+    }
+  }
+  if (I.whiff && G.time >= I.whiff.t + I.whiff.dl) {
+    if (G.time < I.whiff.until && byId(I.whiff.id).alive) followUp(team, I.whiff);
+    I.whiff = null;
+  }
+  // 哨卫每轮只有一颗火，只推断已听见/看到的落点，不读取敌方库存。
+  for (let i = I.utilIndex || 0; i < G.utilLog.length; i++) {
+    const u = G.utilLog[i];
+    if (u.team === team || u.type !== 'molly') continue;
+    const witness = alive(team).find(p => D(p, u) < 18);
+    const site = ['A', 'B'].find(k => D(SITES[k].center, u) < 15);
+    if (!site || !witness) continue;
+    (I.utilOut ||= {})[site] = u.t + UTIL.molly.dur;
+    comm(team, 'utilOut', site + ' 点火已交', u, witness.id);
+  }
+  I.utilIndex = G.utilLog.length;
 }

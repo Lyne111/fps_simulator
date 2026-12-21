@@ -12,7 +12,7 @@ function newMatch(seed) {
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
     log: [], feed: [], history: [], rs: [], stuck: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0, dlSum: 0, dlN: 0 })), thinkT: 0, firstBlood: false, planted: false,
-    lossStreak: [0, 0],
+    adapt: [], lossStreak: [0, 0],
     mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0 })),
   };
   TEAMS.forEach((t, ti) => t.players.forEach((d, i) => G.players.push(makePlayer(d, ti, i))));
@@ -22,6 +22,9 @@ function newMatch(seed) {
     p.form = (formRoll() + formRoll() - 1) * 3;
     p.confidence = 0;
   }
+  // hideSpots 通过 rayDist 采样，首次保枪时的烟不能影响后续比赛。
+  // loadMap 负责清空这份静态地形缓存，连续开赛无需重复扫描整张地图。
+  hideSpots();
   startRound();
 }
 
@@ -38,6 +41,8 @@ function startRound() {
   if (G.round > 24) for (const p of G.players) { p.money = RULES.otMoney; p.weapon = 'pistol'; p.armor = 0; }
   Object.assign(G, { drops: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [], intel: [mkIntel(), mkIntel()], clearPts: [[], []], claim: [new Map(), new Map()], kills: [], heat: null, hunt: [0, 1].map(() => ({ sus: new Map(), decided: false, inferred: false, nextT: 0, checked: [] })), seenW: [{}, {}], rinfo: { fwd: 0, fwdRes: '', jig: 0, jigInfo: 0, shift: 0, space: 0, locExec: -1, heardAtk: 0, heardDef: 0, covN: 0, covT: 0, cross: 0, why: '', execT: null, execSet: 0, execUtil: 0, gather: null, lurkCall: 0, fakeBite: 0, rushRead: null, delayUtil: 0 }, firstBlood: false, fkAtk: null, planted: false, feed: [] });
   penalty.fill(0); smokePen[0].fill(0); smokePen[1].fill(0);
+  G.comms = [];
+  Object.assign(G.rinfo, { commCalls: 0, askFlashes: 0, contactSyncs: 0, cancelRotates: 0, gamblePlays: 0, syncRetakes: 0, adaptCounters: 0 });
   G.lastExit = [-9, -9]; G.utilLog = [];
   for (const p of G.players) { p.pushFrom = 0; p.pushUntil = 0; p.pushGo = false; p.diveUntil = 0; }
   G.spike = { state: 'none' };
@@ -164,6 +169,16 @@ function step() {
   G.thinkT -= DT;
   if (G.thinkT <= 0) {
     G.thinkT = 0.25;
+    // 进点后经烟口反复掉头，保持短时间冲烟承诺，避免两种路线来回切换。
+    for (const p of G.players) {
+      if (p.alive && p.team === G.atk && G.brains[G.atk].phase === 'exec' &&
+          p.stuckT > 1.5 && p.excursion > 1.5 && D(p, p.lastPos) < 0.8 &&
+          G.smokes.some(s => s.on && s.team !== p.team && D(p, s) < s.r + 3) &&
+          !canSeeAnyEnemy(p) && G.time > p.diveUntil) {
+        p.diveUntil = G.time + 3;
+        p.pathT = -9;
+      }
+    }
     intelStep();
     attackTick(G.brains[G.atk], G.atk);
     if (G.phase !== 'live') return;
@@ -193,6 +208,7 @@ function step() {
       if (!fixB) { b.x += ux * k; b.y += uy * k; pushOutWalls(b); }
     }
   }
+  observeCalls();
   utilStep();
   if (G.spike.state === 'carried') { const c = byId(G.spike.carrier); G.spike.x = c.x; G.spike.y = c.y; }
   checkEnd();
@@ -261,6 +277,9 @@ function endRound(win, reason) {
   const executed = G.planted || br.phase === 'exec';
   G.history.push({ r: G.round, win, atk: G.atk, reason, plan: br.plan, site: executed ? site : null, econ: [G.brains[0].econ, G.brains[1].econ] });
   G.rs.push({ info: { ...G.rinfo }, atkWin: win === G.atk, reason, dur: G.t, planted: G.planted, plan: br.plan, fkAtk: G.fkAtk, econ: br.econ, defEcon: G.brains[1 - G.atk].econ, atkW: G.players.filter(p => p.team === G.atk).map(p => p.weapon).join(','), defW: G.players.filter(p => p.team !== G.atk).map(p => p.weapon).join(',') });
+  G.adapt.push({ atk: G.atk, site: executed ? site : null, fast: G.rinfo.execT != null && G.rinfo.execT < 21,
+    push: G.rinfo.fwd > 0 ? G.brains[1 - G.atk].fwd.lane : null });
+  if (G.adapt.length > 4) G.adapt.shift();
   // 双方复盘记忆
   const am = G.mem[G.atk], dm = G.mem[1 - G.atk];
   for (const k of ['A', 'B']) { am.siteLoss[k] *= 0.8; dm.atkSite[k] *= 0.8; }
