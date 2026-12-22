@@ -101,7 +101,7 @@ function voiceDeath(t, z, n) {
   // 连着倒人：后面的只报位置
   const where = z >= 0 && n ? `${sayZone(z)}${cnN(n)}个` : '', quick = G.time - V.downT < 2;
   V.downT = G.time;
-  if (!quick || where) say(t.team, t, quick ? where : `我倒了${where && `，${where}`}`, 'rep');
+  say(t.team, t, quick && where ? where : `我倒了${where && `，${where}`}`, 'rep');
   voiceAck(t.team, t);
 }
 

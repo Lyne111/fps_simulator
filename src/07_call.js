@@ -83,7 +83,7 @@ function commandTick(team) {
   if (!fresh && !cmd) return;
   if (fresh) {
     br.con = { ...k, key };
-    const ok = alive(1 - team).every(e => k.pts.some(q => D(q, e) < 9)); // 仅统计
+    const ok = alive(1 - team).every(e => k.pts.some(q => D(q, e) < 9)); // 仅统计 sureOK/guessOK
     S13[k.sure ? 'sure' : 'guess']++; if (ok) S13[k.sure ? 'sureOK' : 'guessOK']++;
     for (const [z, n] of perZone(k.pts)) { G.vs[team].known.set(z, { n, exact: false, t: G.time }); for (const m of G.vs[team].pend.values()) m.delete(z); } // 结论里已经说了，队友攒着的同样报点不用再说
   }
@@ -102,7 +102,7 @@ function decideCmd(br, team, ps, k) {
 }
 // 进攻方下包后：够打就一起架，人少或者拖得死就别对
 function cmdPost(br, team, ps, k, zn) {
-  if (br.phase !== 'post' || G.spike.defuser != null || !br.post) return null;
+  if (br.phase !== 'post' || tapReport(team) || !br.post) return null;
   const left = spikeLeft(), need = Math.min(...k.pts.map(q => runT(q, G.spike))) + RULES.defuseTime;
   if (left < 3) return null;
   if (ps.length < k.N || left < need + 8) {
@@ -338,7 +338,7 @@ function endCmd(br, team, ps) {
   const N = alive(1 - team).length;
   if (G.time >= c.until || !N) { br.cmd = null; return; }
   if (c.k !== 'stall') return;
-  if (team === G.atk) { if (G.spike.defuser != null || (ps.length > N && ps.length > 1 && spikeLeft() > 20)) br.cmd = null; }
+  if (team === G.atk) { if (tapReport(team) || (ps.length > N && ps.length > 1 && spikeLeft() > 20)) br.cmd = null; }
   else if (G.spike.state === 'planted') br.cmd = null;
   else {
     const here = ps.filter(p => D(p, SITES[c.site].center) < 14).length;

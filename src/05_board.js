@@ -30,13 +30,24 @@ function boardPush(team, z, n, exact, ids, src, by) {
 function trackMove(team, by, id, z, seen) {
   const B = G.board[team];
   let T = B.trk.get(by); if (!T) B.trk.set(by, T = new Map());
-  const o = T.get(id), oz = o && G.time - o.t < TRACK_AGE ? o.z : -1;
-  T.set(id, { z, t: G.time, seen });
+  for (const [key, v] of T) if (G.time - v.t >= TRACK_AGE) T.delete(key);
+  // 匿名声源只按相邻区域、时间与距离合并，不取真实玩家键。
+  const pos = seen ? byId(by).spot[id] : id;
+  let key = seen ? id : null, best = 2.5;
+  for (const [k, v] of T) {
+    if (v.seen || G.time - v.t > 1.5) continue;
+    const d = D(v, pos);
+    if (d >= best || (v.z !== z && !losGrid(pos.x,pos.y,v.x,v.y))) continue;
+    best = d; key = k;
+  }
+  const oz = T.get(key)?.z ?? -1;
+  if (seen && key !== id) T.delete(key);
+  T.set(seen ? id : key ?? Symbol(), { x: pos.x, y: pos.y, z, t: G.time, seen });
   if (oz >= 0 && oz !== z) { const c = trackCount(team, by, oz); boardPush(team, oz, c.n, false, c.ids, c.src, by); }
 }
 function trackCount(team, by, z) {
   const ids = []; let n = 0;
-  for (const [id, k] of G.board[team].trk.get(by) || []) if (k.z === z && G.time - k.t < TRACK_AGE && byId(id).alive) { n++; if (k.seen) ids.push(id); }
+  for (const [id, k] of G.board[team].trk.get(by) || []) if (k.z === z && G.time - k.t < TRACK_AGE && (!k.seen || byId(id).alive)) { n++; if (k.seen) ids.push(id); }
   return { n, ids, src: ids.length ? 'seen' : 'heard' };
 }
 // p 已经收到的报点：每个报点的人对每个区域只留最新一条
@@ -120,21 +131,28 @@ function boardStep() {
   iglStep();
 }
 // 听到脚步：认不出是谁，只知道那个区域有人；听得出是几串不同的脚步
-function boardHeard(team, src, x, y, by) {
+function boardHeard(team, x, y, by) {
   if (!G.board || by < 0) return;
   const z = zIdx(P(x, y));
   if (z < 0) return;
-  const T = G.board[team].trk.get(by), o = T && T.get(src.id);
-  trackMove(team, by, src.id, z, !!(o && o.seen && G.time - o.t < 1.5)); // 刚刚还看着他，转头听到脚步，还知道是他
+  trackMove(team, by, P(x, y), z, false);
   const c = trackCount(team, by, z);
   boardPush(team, z, c.n, false, c.ids, c.src, by);
 }
 // 击杀提示：不用报点也知道是谁打死了队友、队友死在哪（击杀者在能看到阵亡者的地方）
 function boardKill(t, src) {
   if (!G.board || !src || src.team === t.team) return;
-  const z = zIdx(src);
+  const spot = t.spot[src.id], shot = G.intel[t.team].shots.get(src.id);
+  const pos = spot?.vis ? spot : shot && G.time - shot.t <= 0.5 ? shot : null;
+  const z = pos ? zIdx(pos) ?? -1 : -1;
   let n = 0;
-  if (z >= 0) { trackMove(t.team, t.id, src.id, z, true); const c = trackCount(t.team, t.id, z); n = c.n; boardPush(t.team, z, c.n, false, c.ids, 'kill', t.id); }
+  if (z >= 0) {
+    const seen = !!spot?.vis;
+    trackMove(t.team, t.id, seen ? src.id : pos, z, seen);
+    const c = trackCount(t.team, t.id, z);
+    n = c.n;
+    boardPush(t.team, z, n, false, seen ? c.ids : [], seen ? 'kill' : 'heard', t.id);
+  }
   voiceDeath(t, z, n);
   G.board[t.team].fx.push({ k: 'died', by: t.id, x: t.x, y: t.y, t: G.time });
   callSoon(t.team); callSoon(src.team);

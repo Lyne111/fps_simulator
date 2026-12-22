@@ -3,7 +3,7 @@
 // 优势枪位（离拐角比对方远）平滑预瞄，劣势枪位（贴拐角、对面纵深大）分段清点（一步只开一个点）；补枪大拉；一打多拆枪线
 
 // ---- 每个点的可见格子（懒加载缓存，换图清空） ----
-let VIS_CACHE = new Map();
+let VIS_CACHE = new Map(), staticVisibility = null;
 function visOf(q) {
   const k = (q.x * 10 | 0) * 10000 + (q.y * 10 | 0);
   let v = VIS_CACHE.get(k);
@@ -24,6 +24,12 @@ function resetAimCache() {
   // 静态点位载入地图时先算好，免得开局第一次用时卡一下
   for (const k of ['A', 'B']) for (const q of [...CLEAR_PTS[k], ...HOLDS[k].main, ...HOLDS[k].link, ...SITES[k].retake]) visOf(q);
   for (const q of HOLDS.mid) visOf(q);
+  staticVisibility = new Map(VIS_CACHE);
+}
+// 地图的只读可见格可复用，临时目标的缓存只在本场有效。
+function beginAimMatch() {
+  if (!staticVisibility) resetAimCache();
+  else VIS_CACHE = new Map(staticVisibility);
 }
 
 // 沿某个方向走多远会撞到挡视线的格子

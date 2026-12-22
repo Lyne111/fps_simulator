@@ -111,7 +111,7 @@ function noteSaver(team, e, src) {
   if (cur) { cur.x = e.x; cur.y = e.y; cur.t = G.time; return; }
   const obj = saverObjective(e);
   if (!obj) return;
-  const prev = e.trail.length ? e.trail[e.trail.length - 1] : null;
+  const prev = e.h.findLast(q => q.src === 'seen' && G.time - q.t < 1.5);
   const away = prev && D(e, obj) > D(prev, obj) + 0.05;
   const hiding = e.speed < 0.3 && D(e, obj) > 16;
   if (!away && !hiding) return;
@@ -130,7 +130,7 @@ function inferSavers(team) {
   let cond = false, why = '';
   const recent = contactsOf(team, 8);
   if (team === G.atk && G.spike.state === 'planted') {
-    cond = spikeLeft() < RULES.defuseTime + 6 && !recent.some(c => D(c, G.spike) < 15) && G.spike.defuser == null;
+    cond = spikeLeft() < RULES.defuseTime + 6 && !recent.some(c => D(c, G.spike) < 15) && !tapReport(team);
     why = `包只剩 ${Math.ceil(spikeLeft())} 秒还没人来拆`;
   } else if (team !== G.atk && G.spike.state !== 'planted') {
     cond = timeLeft() < 12 && !recent.some(c => D(c, SITES.A.center) < 15 || D(c, SITES.B.center) < 15);

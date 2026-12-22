@@ -13,7 +13,7 @@ const siteBusy = (br, site) => (br.push && !br.push.done && br.push.site === sit
 
 // ---- 加一人 / 调回来 ----
 function reinforceTick(br, team, ps) {
-  if (G.spike.state !== 'carried' || G.t < 8) return;
+  if (G.spike.state === 'planted' || (G.intel[team].drop && G.time - G.intel[team].drop.t < 3) || G.t < 8) return;
   const name = byId(G.igl[team]).name;
   const n = t => t.seen + t.heard;
   const ad = br.adj;

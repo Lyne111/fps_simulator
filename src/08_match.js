@@ -5,22 +5,33 @@ const RIFLES = ['falcon', 'longbow'];
 
 function newMatch(seed) {
   rng = mulberry32(seed);
-  pathCache.clear();
+  // 掩体和预瞄缓存含取整后的动态目标，不得串到下一场。
+  pathCache.clear(); coverCache.clear(); beginAimMatch();
   G = {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
     log: [], voice: [[], []], feed: [], history: [], rs: [], stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
-    lossStreak: [0, 0],
+    adapt: [], lossStreak: [0, 0],
     mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0 })),
   };
   TEAMS.forEach((t, ti) => t.players.forEach((d, i) => G.players.push(makePlayer(d, ti, i))));
+  // 独立随机流，避免手感抽样改变出生点和开局战术。
+  const formRoll = mulberry32(seed ^ 0x54321);
+  for (const p of G.players) {
+    p.form = (formRoll() + formRoll() - 1) * 3;
+    p.confidence = 0;
+  }
+  // hideSpots 通过 rayDist 采样，首次保枪时的烟不能影响后续比赛。
+  // loadMap 负责清空这份静态地形缓存，连续开赛无需重复扫描整张地图。
+  hideSpots();
   startRound();
 }
 
 function attackerOf(r) { return r <= 12 ? 0 : r <= 24 ? 1 : ((r - 25) % 2 === 0 ? 0 : 1); }
 
 function startRound() {
+  mollyCache.clear();
   G.round++;
   G.atk = attackerOf(G.round);
   if (G.round === 13) {
@@ -29,8 +40,15 @@ function startRound() {
     G.lossStreak = [0, 0];
   }
   if (G.round > 24) for (const p of G.players) { p.money = RULES.otMoney; p.weapon = 'pistol'; p.armor = 0; }
-  Object.assign(G, { drops: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [], intel: [mkIntel(), mkIntel()], clearPts: [[], []], claim: [new Map(), new Map()], kills: [], heat: null, hunt: [0, 1].map(() => ({ sus: new Map(), decided: false, inferred: false, nextT: 0, checked: [] })), seenW: [{}, {}], burned: [[], []], holdT: [-9, -9], rinfo: { fwd: 0, fwdRes: '', jig: 0, jigInfo: 0, shift: 0, space: 0, locExec: -1, heardAtk: 0, heardDef: 0, covN: 0, covT: 0, cross: 0, why: '', execT: null, execSet: 0, execUtil: 0, gather: null, lurkCall: 0, fakeBite: 0, rushRead: null, delayUtil: 0 }, firstBlood: false, fkAtk: null, planted: false, feed: [] });
+  Object.assign(G, { burned: [[], []], holdT: [-9, -9], aimClaim: [new Map(), new Map()], drops: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [], intel: [mkIntel(), mkIntel()], clearPts: [[], []], claim: [new Map(), new Map()], kills: [], heat: null, hunt: [0, 1].map(() => ({ sus: new Map(), decided: false, inferred: false, nextT: 0, checked: [] })), seenW: [{}, {}], rinfo: { fwd: 0, fwdRes: '', jig: 0, jigInfo: 0, shift: 0, space: 0, locExec: -1, heardAtk: 0, heardDef: 0, covN: 0, covT: 0, cross: 0, why: '', execT: null, execSet: 0, execUtil: 0, gather: null, lurkCall: 0, fakeBite: 0, rushRead: null, delayUtil: 0 }, firstBlood: false, fkAtk: null, planted: false, feed: [] });
   penalty.fill(0); smokePen[0].fill(0); smokePen[1].fill(0);
+  G.comms = [];
+  Object.assign(G.rinfo, {
+    util: {}, flashBy: {}, flashDrop: {}, mollyMode: { direct: 0, arc: 0, bank: 0 },
+    mollyBy: {}, mollyDrop: {}, mollyMultiWall: 0, reloadThrow: 0, toSave: 0, toMix: 0, toTempo: 0
+  });
+  Object.assign(G.rinfo, { commCalls: 0, askFlashes: 0, contactSyncs: 0, cancelRotates: 0, gamblePlays: 0, syncRetakes: 0, adaptCounters: 0 });
+  Object.assign(G.rinfo, { strafeBursts: 0, slicePeeks: 0, soundMasks: 0, antiFlashPlays: 0, opBaits: 0 });
   G.lastExit = [-9, -9]; G.utilLog = [];
   G.board = [mkBoard(), mkBoard()]; G.call = [null, null]; G.callUrgent = [[], []]; pickIgl(); voiceRound();
   for (const p of G.players) { p.pushFrom = 0; p.pushUntil = 0; p.pushGo = false; p.diveUntil = 0; }
@@ -43,7 +61,9 @@ function startRound() {
   for (const team of [0, 1]) buy(team);
   G.phase = 'buy'; G.phaseT = RULES.buyTime; G.t = 0;
   G.banner = { text: G.round === 13 ? '换边 · 下半场' : G.round > 24 ? `加时赛 · 第 ${G.round} 回合` : `第 ${G.round} 回合`, sub: `${TEAMS[G.atk].name} 进攻`, team: G.atk, t: G.time };
-  log(`第 ${G.round} 回合 · ${TEAMS[G.atk].name} 进攻（${ECON_NAMES[G.brains[G.atk].econ]}） vs ${TEAMS[1 - G.atk].name} 防守（${ECON_NAMES[G.brains[1 - G.atk].econ]}）`, 'big');
+  log(`第 ${G.round} 回合 · ${TEAMS[G.atk].name} 进攻 vs ${TEAMS[1 - G.atk].name} 防守`, 'big');
+  for (const T of [G.atk, 1 - G.atk])
+    log(`${TEAMS[T].name} · ${ECON_NAMES[G.brains[T].econ]}`, 'econ', T);
 }
 
 function buy(team) {
@@ -129,8 +149,6 @@ function step() {
       G.phase = 'live'; G.t = 0;
       initAttack(G.brains[G.atk], G.atk);
       initDefense(G.brains[1 - G.atk], 1 - G.atk);
-      G.mem[G.atk].defStack.A = G.mem[G.atk].defStack.A * 0.6 + (G.brains[1 - G.atk].form[0] - 2) * 0.4;
-      G.mem[G.atk].defStack.B = G.mem[G.atk].defStack.B * 0.6 + (G.brains[1 - G.atk].form[2] - 2) * 0.4;
     }
     return;
   }
@@ -146,7 +164,18 @@ function step() {
   if (G.thinkT <= 0) {
     G.thinkT = 0.25;
     intelStep();
+    objIntelStep();
+    if (G.t < 35) for (const site of ['A', 'B']) {
+      const I = G.intel[G.atk];
+      const n = contactsOf(G.atk, 4).filter(c => !c.anon && inSiteArea(c, site)).length;
+      I.stack[site] = Math.max(I.stack[site], n);
+    }
     boardStep();
+    const obs = G.intel[1 - G.atk];
+    for (const site of ['A', 'B']) {
+      if (contactsOf(1 - G.atk, 4).filter(c => !c.anon && inSiteArea(c, site)).length < 2) continue;
+      obs.firstSite ??= site; obs.firstT ??= G.t; obs.lastSite = site;
+    }
     commandTick(0); commandTick(1);
     attackTick(G.brains[G.atk], G.atk);
     if (G.phase !== 'live') return;
@@ -178,6 +207,7 @@ function step() {
       if (!fixB) { b.x += ux * k; b.y += uy * k; pushOutWalls(b); }
     }
   }
+  observeCalls();
   utilStep();
   if (G.spike.state === 'carried') { const c = byId(G.spike.carrier); G.spike.x = c.x; G.spike.y = c.y; }
   checkEnd();
@@ -217,6 +247,10 @@ function checkEnd() {
 
 const MULTI = [0, 150, 280, 390, 480, 560];
 function endRound(win, reason) {
+  for (const site of ['A','B']) {
+    const n = G.intel[G.atk].stack[site], mem = G.mem[G.atk].defStack;
+    if (n) mem[site] = mem[site] * 0.6 + (n - 2) * 0.4;
+  }
   if (G.phase !== 'live') return;
   G.phase = 'end'; G.phaseT = RULES.endTime;
   const lose = 1 - win;
@@ -253,15 +287,16 @@ function endRound(win, reason) {
     ti.fwd += ri.fwd; ti.shift += ri.shift; if (ri.fwdRes === 'kill') ti.fwdKill++; else if (ri.fwdRes === 'death') ti.fwdDeath++; else if (ri.fwdRes === 'info') ti.fwdInfo++;
     ta.space += ri.space; ta.jigInfo += ri.jigInfo; }
   // 防守方记住对手是否喜欢慢默认（决定要不要前顶拿信息），以及前顶是否吃亏
-  dm.slow = dm.slow * 0.7 + (br.plan === 'default' ? 0.3 : 0);
+  const obs = G.intel[1 - G.atk], reportedSite = G.planted ? G.spike.site : obs.lastSite;
+  dm.slow = dm.slow * 0.7 + ((obs.firstT ?? G.t) >= 35 ? 0.3 : 0);
   dm.fwdLast = G.rinfo.fwdRes === 'death';
   if (G.rinfo.fwdRes === 'death') dm.fwdLoss += 1; else if (G.rinfo.fwdRes) dm.fwdLoss = Math.max(0, dm.fwdLoss - 0.6);
   dm.fwdLoss *= 0.85;
   // 防守方被假打骗动补位而输：之后几回合补位更谨慎（记忆逐回合淡化）
   dm.fakeBit *= 0.7;
-  if (br.plan === 'fake' && G.rinfo.shift > 0 && win === G.atk) dm.fakeBit += 1;
+  if (obs.firstSite && reportedSite && obs.firstSite !== reportedSite && G.rinfo.shift > 0 && win === G.atk) dm.fakeBit += 1;
+  if (reportedSite) dm.atkSite[reportedSite] += 1;
   if (executed) {
-    dm.atkSite[site] += 1;
     if (win !== G.atk) am.siteLoss[site] += 1; else am.siteLoss[site] = Math.max(0, am.siteLoss[site] - 0.5);
   }
   log(`${TEAMS[win].name} 赢下第 ${G.round} 回合（${REASON[reason]}）  比分 ${G.score[0]} : ${G.score[1]}`, 'big', win);

@@ -3,7 +3,7 @@
 // 非预瞄位：身边没掩体，对方准星一般不在那里，第一枪更容易赢；但马枪了没处躲，也容易被瞬间补枪。
 // 周旋：架枪暴露了位置、双方失去视线后，不再原地拉出去（对方已经架住那里），换到对方准星以外的下一个枪位。
 // 两人守点：只从一个入口来 → 交叉枪线；夹击 → 推人少的一边 / 两边都打不过就退后点保活 / 各架一个入口且不漏给另一边。
-let OFF_ON = true, ZX_ON = true, PAIR_ON = true; // 测试时可以单独关掉对比
+const OFF_ON = true, ZX_ON = true, PAIR_ON = true; // 测试时可以单独关掉对比
 
 // ---- 什么时候站非预瞄位（看局面 + 性格） ----
 function entryCount(team, site, ent) {
@@ -16,7 +16,7 @@ function offChance(p, site, ent, lastLine) {
   if (br.rush && br.rush.site === site) return 0;
   const n = ent === 'both' ? entryCount(p.team, site, 'main') + entryCount(p.team, site, 'link') : entryCount(p.team, site, ent);
   if (n >= 3) return 0;
-  if (G.fx.some(f => f.k === 'flash' && G.time - f.t < 2 && inRect(f, SITES[site].rect))) return 0;
+  if (G.fx.some(f => f.k === 'flash' && f.vis[p.team] && G.time - f.t < 2 && inRect(f, SITES[site].rect))) return 0;
   let pr = p.st.aggr / 100 * 0.45;
   if (lastLine || (n >= 1 && n <= 2)) pr *= 1.6;
   return pr;
@@ -32,27 +32,18 @@ function chooseHold(p, site, ent, used, first, lastLine) {
   const h = first ? pickCross(list, first, SITES[site].entries[ent].choke, used) : pickHold(list, used);
   return { h, kind: useOff ? 'off' : 'pre' };
 }
-// 进攻方守包的非预瞄位：从回防入口看过去，和防守方会预瞄的点都差一个明显角度，身边没掩体
-function offPP(q, site) {
-  if (q.off !== undefined) return q.off;
-  if (q.cs > 1.5) return (q.off = false);
-  const S = SITES[site]; let sep = 9, seen = 0;
-  for (const rp of S.retake) {
-    if (!losGrid(q.x, q.y, rp.x, rp.y)) continue;
-    seen++;
-    const a = ang(rp, q);
-    for (const c of CLEAR_PTS[site]) if (D(c, rp) < 22 && losGrid(rp.x, rp.y, c.x, c.y)) sep = Math.min(sep, Math.abs(adiff(a, ang(rp, c))));
-  }
-  return (q.off = seen > 0 && sep >= 0.42);
-}
-
 // ---- 周旋 ----
 function holderOf(p) { return p.alive && p.task && p.task.hold && D(p, p.task.pos) < 1.5; }
 function burnTrack(p) {
   if (!holderOf(p) && !p.burn) return;
   let seenBy = null;
-  for (const e of G.players) if (e.alive && e.team !== p.team && e.spot[p.id] && e.spot[p.id].vis) { seenBy = e; break; }
-  if (!seenBy && p.lastHitBy != null && G.time - p.lastHitT < 0.3) { const e = byId(p.lastHitBy); if (e.alive && e.team !== p.team) seenBy = e; }
+  for (const [id, sp] of Object.entries(p.spot)) if (sp.vis && byId(+id).alive) {
+    seenBy = { id: +id, x: sp.x, y: sp.y }; break;
+  }
+  if (!seenBy && G.time - p.lastHitT < 0.3 && p.lastHitBy != null)
+    seenBy = knownBy(G.intel[p.team].c.get(p.lastHitBy), p);
+  if (!seenBy && G.time - p.lastShotT < 0.3)
+    seenBy = contactsFor(p, 0.5).find(c => c.by === p.id && c.id === p.tgtId);
   if (seenBy && holderOf(p)) {
     if (!p.burn || p.burn.by !== seenBy.id || D(p.burn.at, p) > 2) p.burn = { at: P(p.x, p.y), by: seenBy.id, ex: P(seenBy.x, seenBy.y), t: G.time, clear: 0, lost: false };
     else { p.burn.ex = P(seenBy.x, seenBy.y); p.burn.clear = 0; }
@@ -62,8 +53,8 @@ function burnTrack(p) {
 function zxMustStay(p, b) {
   const team = p.team;
   if (G.players.some(m => m.alive && m.team === team && m !== p && m.trade && G.time < m.trade.until && m.trade.id === b.by)) return '队友在补';
-  if (team === G.atk) return G.spike.state === 'planted' && G.spike.defuser != null ? '有人在拆' : '';
-  if (G.spike.state === 'carried') { const c = byId(G.spike.carrier); if (c.planting) return '对方在下包'; }
+  if (team === G.atk) return G.spike.state === 'planted' && tapReport(team, p) ? '有人在拆' : '';
+  if (plantReport(team, p)) return '对方在下包';
   return '';
 }
 function nextHoldSpot(p, b) {
@@ -71,7 +62,7 @@ function nextHoldSpot(p, b) {
   let site, obj, cands;
   if (team === G.atk) {
     if (G.spike.state !== 'planted') return null;
-    site = G.spike.site; obj = G.spike; cands = (br.post || []).map(q => ({ x: q.x, y: q.y, kind: offPP(q, site) ? 'off' : 'pre' }));
+    site = G.spike.site; obj = G.spike; cands = (br.post || []).filter(q => coverScore(q.x | 0, q.y | 0) >= 1).map(q => ({ x: q.x, y: q.y, kind: 'pre' }));
   } else {
     site = br.area[p.id];
     if (site === 'mid') { obj = MID.choke; cands = HOLDS.mid; }
@@ -102,7 +93,7 @@ function holdTick(team) {
   for (const p of G.players) {
     if (!p.alive || p.team !== team || !p.burn || p.saving || p.hunting || p.blastEsc || p.planting || p.defusing) continue;
     const b = p.burn;
-    const seen = canSeeAnyEnemy(p) || G.players.some(e => e.alive && e.team !== team && e.spot[p.id] && e.spot[p.id].vis);
+    const seen = canSeeAnyEnemy(p);
     if (seen) { b.clear = 0; continue; }
     b.clear += 0.25;
     if (b.clear < 0.4) continue;
