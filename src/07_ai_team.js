@@ -1249,7 +1249,7 @@ function shouldSave(p) {
 // 局面没救时逐人决定：买不回的人去保枪，买得回的人继续打
 function decideSaves(team, ps, spots, why) {
   const sv = ps.filter(shouldSave), go = ps.filter(p => !shouldSave(p));
-  sv.forEach(p => { p.saving = true; p.hunting = null; setSaveTask(p, 'init'); });
+  sv.forEach(p => { p.saving = true; p.hunting = null; p.unsaveAt = 0; setSaveTask(p, 'init'); });
   G.v11.saveN[team === G.atk ? 0 : 1] += sv.length;
   G.rinfo.saveN = (G.rinfo.saveN || 0) + sv.length; G.rinfo.saveSkip = (G.rinfo.saveSkip || 0) + go.length;
   const fmt = p => `${p.name}（${WEAPONS[p.weapon].name}，死了下回合 ¤${moneyIfDie(p)} ${moneyIfDie(p) >= loadoutCost(p) ? '≥' : '<'} 配置 ¤${loadoutCost(p)}）`;
@@ -1258,6 +1258,14 @@ function decideSaves(team, ps, spots, why) {
   if (sv.length) log(`${why}：${sv.map(fmt).join('、')} 买不回来，保枪`, 'eco', team);
   if (go.length) log(`${why}：${go.map(fmt).join('、')} 下回合买得回来，不保，打到最后`, 'eco', team);
   return { sv, go };
+}
+// 围着包站开，站到格子中间；那个方向是墙就换个方向，不能退到包上去（会一直顶着拆包的人）
+function ringSpot(p, a) {
+  for (const da of [0, 0.5, -0.5, 1, -1, 1.6, -1.6, 2.3, -2.3, Math.PI]) {
+    const x = G.spike.x + Math.cos(a + da) * 3, y = G.spike.y + Math.sin(a + da) * 3;
+    if (walkP(x, y)) return P(Math.floor(x) + 0.5, Math.floor(y) + 0.5);
+  }
+  return P(p.x, p.y);
 }
 function retakeTick(br, team, site) {
   let ps = alive(team).filter(p => !p.saving);
@@ -1272,7 +1280,10 @@ function retakeTick(br, team, site) {
     const minTravel = Math.min(...travel);
     const late = minTravel + RULES.defuseTime + 1 > spikeLeft;
     // 手上是手枪这种不值钱的枪就没什么好保的：人数劣势也去回防碰运气（来不及拆才保）
-    if (atkAlive - ps.length >= 2 || late) {
+    // v14.1 对方刚被闪到两个以上、我们又有人就在点边：先打这一波，2.5 秒后再看还有没有希望
+    const wave = !late && atkAlive - ps.length >= 2 && minTravel < 5 && alive(1 - team).filter(e => e.blindUntil > G.time + 0.3).length >= 2;
+    if (wave) { br.retake.recheck = G.time + 2.5; G.v14.wave++; log(`人数 ${ps.length}v${atkAlive}，但对方刚被闪到，先打这一波再决定保不保枪`, 'call', team); }
+    if (!wave && (atkAlive - ps.length >= 2 || late)) {
       const r = decideSaves(team, ps, SAVE_SPOTS.def, `回防没希望（${ps.length}v${atkAlive}${late ? '，来不及拆' : ''}）`);
       if (!r.go.length) { br.saving = true; br.retake.phase = 'save'; return; }
       ps = r.go;
@@ -1287,6 +1298,15 @@ function retakeTick(br, team, site) {
   }
   const R = br.retake;
   if (R.phase === 'save') return;
+  if (R.recheck && G.time > R.recheck) {
+    R.recheck = 0;
+    const free = ps.filter(p => !canSeeAnyEnemy(p) && !p.defusing);
+    if (atkAlive - ps.length >= 2 && free.length) {
+      decideSaves(team, free, SAVE_SPOTS.def, `这一波没打开（${ps.length}v${atkAlive}）`);
+      ps = ps.filter(p => !p.saving);
+      if (!ps.length) { br.saving = true; R.phase = 'save'; return; }
+    }
+  }
   if (R.phase === 'gather') {
     const travel = Math.max(...ps.map(p => travelDist(p, G.spike) / RULES.runSpeed));
     const critical = spikeLeft - travel - RULES.defuseTime - 4 < 0;
@@ -1309,15 +1329,7 @@ function retakeTick(br, team, site) {
       sorted.forEach((p, i) => {
         if (i === 0) setTask(p, { kind: 'defuse', pos: P(G.spike.x, G.spike.y), aim: G.spike, mode: 'run', label: '去拆包' });
         else {
-          // 围着包站开，站到格子中间；那个方向是墙就换个方向，不能退到包上去（会一直顶着拆包的人）
-          const a = (i / sorted.length) * Math.PI * 2;
-          let q = null;
-          for (const da of [0, 0.5, -0.5, 1, -1, 1.6, -1.6, 2.3, -2.3, Math.PI]) {
-            const x = G.spike.x + Math.cos(a + da) * 3, y = G.spike.y + Math.sin(a + da) * 3;
-            if (walkP(x, y)) { q = P(Math.floor(x) + 0.5, Math.floor(y) + 0.5); break; }
-          }
-          if (!q) q = P(p.x, p.y);
-          setTask(p, goTask(q, null, '清点掩护', 'run'));
+          setTask(p, goTask(ringSpot(p, (i / sorted.length) * Math.PI * 2), null, '清点掩护', 'run'));
         }
       });
       voiceCall(team, '走，进点');

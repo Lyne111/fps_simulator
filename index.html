@@ -4578,7 +4578,7 @@ function shouldSave(p) {
 // 局面没救时逐人决定：买不回的人去保枪，买得回的人继续打
 function decideSaves(team, ps, spots, why) {
   const sv = ps.filter(shouldSave), go = ps.filter(p => !shouldSave(p));
-  sv.forEach(p => { p.saving = true; p.hunting = null; setSaveTask(p, 'init'); });
+  sv.forEach(p => { p.saving = true; p.hunting = null; p.unsaveAt = 0; setSaveTask(p, 'init'); });
   G.v11.saveN[team === G.atk ? 0 : 1] += sv.length;
   G.rinfo.saveN = (G.rinfo.saveN || 0) + sv.length; G.rinfo.saveSkip = (G.rinfo.saveSkip || 0) + go.length;
   const fmt = p => `${p.name}（${WEAPONS[p.weapon].name}，死了下回合 ¤${moneyIfDie(p)} ${moneyIfDie(p) >= loadoutCost(p) ? '≥' : '<'} 配置 ¤${loadoutCost(p)}）`;
@@ -4587,6 +4587,14 @@ function decideSaves(team, ps, spots, why) {
   if (sv.length) log(`${why}：${sv.map(fmt).join('、')} 买不回来，保枪`, 'eco', team);
   if (go.length) log(`${why}：${go.map(fmt).join('、')} 下回合买得回来，不保，打到最后`, 'eco', team);
   return { sv, go };
+}
+// 围着包站开，站到格子中间；那个方向是墙就换个方向，不能退到包上去（会一直顶着拆包的人）
+function ringSpot(p, a) {
+  for (const da of [0, 0.5, -0.5, 1, -1, 1.6, -1.6, 2.3, -2.3, Math.PI]) {
+    const x = G.spike.x + Math.cos(a + da) * 3, y = G.spike.y + Math.sin(a + da) * 3;
+    if (walkP(x, y)) return P(Math.floor(x) + 0.5, Math.floor(y) + 0.5);
+  }
+  return P(p.x, p.y);
 }
 function retakeTick(br, team, site) {
   let ps = alive(team).filter(p => !p.saving);
@@ -4601,7 +4609,10 @@ function retakeTick(br, team, site) {
     const minTravel = Math.min(...travel);
     const late = minTravel + RULES.defuseTime + 1 > spikeLeft;
     // 手上是手枪这种不值钱的枪就没什么好保的：人数劣势也去回防碰运气（来不及拆才保）
-    if (atkAlive - ps.length >= 2 || late) {
+    // v14.1 对方刚被闪到两个以上、我们又有人就在点边：先打这一波，2.5 秒后再看还有没有希望
+    const wave = !late && atkAlive - ps.length >= 2 && minTravel < 5 && alive(1 - team).filter(e => e.blindUntil > G.time + 0.3).length >= 2;
+    if (wave) { br.retake.recheck = G.time + 2.5; G.v14.wave++; log(`人数 ${ps.length}v${atkAlive}，但对方刚被闪到，先打这一波再决定保不保枪`, 'call', team); }
+    if (!wave && (atkAlive - ps.length >= 2 || late)) {
       const r = decideSaves(team, ps, SAVE_SPOTS.def, `回防没希望（${ps.length}v${atkAlive}${late ? '，来不及拆' : ''}）`);
       if (!r.go.length) { br.saving = true; br.retake.phase = 'save'; return; }
       ps = r.go;
@@ -4616,6 +4627,15 @@ function retakeTick(br, team, site) {
   }
   const R = br.retake;
   if (R.phase === 'save') return;
+  if (R.recheck && G.time > R.recheck) {
+    R.recheck = 0;
+    const free = ps.filter(p => !canSeeAnyEnemy(p) && !p.defusing);
+    if (atkAlive - ps.length >= 2 && free.length) {
+      decideSaves(team, free, SAVE_SPOTS.def, `这一波没打开（${ps.length}v${atkAlive}）`);
+      ps = ps.filter(p => !p.saving);
+      if (!ps.length) { br.saving = true; R.phase = 'save'; return; }
+    }
+  }
   if (R.phase === 'gather') {
     const travel = Math.max(...ps.map(p => travelDist(p, G.spike) / RULES.runSpeed));
     const critical = spikeLeft - travel - RULES.defuseTime - 4 < 0;
@@ -4638,15 +4658,7 @@ function retakeTick(br, team, site) {
       sorted.forEach((p, i) => {
         if (i === 0) setTask(p, { kind: 'defuse', pos: P(G.spike.x, G.spike.y), aim: G.spike, mode: 'run', label: '去拆包' });
         else {
-          // 围着包站开，站到格子中间；那个方向是墙就换个方向，不能退到包上去（会一直顶着拆包的人）
-          const a = (i / sorted.length) * Math.PI * 2;
-          let q = null;
-          for (const da of [0, 0.5, -0.5, 1, -1, 1.6, -1.6, 2.3, -2.3, Math.PI]) {
-            const x = G.spike.x + Math.cos(a + da) * 3, y = G.spike.y + Math.sin(a + da) * 3;
-            if (walkP(x, y)) { q = P(Math.floor(x) + 0.5, Math.floor(y) + 0.5); break; }
-          }
-          if (!q) q = P(p.x, p.y);
-          setTask(p, goTask(q, null, '清点掩护', 'run'));
+          setTask(p, goTask(ringSpot(p, (i / sorted.length) * Math.PI * 2), null, '清点掩护', 'run'));
         }
       });
       voiceCall(team, '走，进点');
@@ -6262,8 +6274,29 @@ function setSaveTask(p, reason) {
   p.sv = { spot: P(spot.x, spot.y), t: G.time, quiet: reason === 'move' && !near, lastD: 99, moveT: reason === 'move' ? G.time : (p.sv ? p.sv.moveT : -9) };
   setTask(p, goTask(spot, aim, p.sv.quiet ? '保枪 · 静步躲好' : `保枪 · 远离${foe}`, p.sv.quiet ? 'walk' : 'run', { save: true, noCover: true }));
 }
+// v14.1 保枪可以反悔：击杀提示知道人数追平或反超了，赶回去还来得及拆，就回头帮队友（处理完消息才动）
+function unsaveTick(team) {
+  const br = G.brains[team];
+  if (team === G.atk || G.spike.state !== 'planted' || !br || !br.retake) return;
+  const nA = alive(1 - team).length, ps = alive(team);
+  for (const p of ps) {
+    if (!p.saving) continue;
+    const ok = nA > 0 && (ps.length > nA || ps.length === nA && !isHurt(p)) && travelDist(p, G.spike) / RULES.runSpeed + RULES.defuseTime + 4 < spikeLeft();
+    if (!ok) { p.unsaveAt = 0; continue; }
+    if (!p.unsaveAt) { p.unsaveAt = G.time + procDelay(p) + 0.5; continue; }
+    if (G.time < p.unsaveAt) continue;
+    p.unsaveAt = 0; p.saving = false; p.sv = null; br.saving = false;
+    if (br.retake.phase === 'save') br.retake.phase = 'go';
+    G.v14.unsave++;
+    // 队友已经进点了就直接去包边掩护，还在集合就去集合点
+    setTask(p, goTask(br.retake.phase === 'go' ? ringSpot(p, ang(G.spike, p)) : nearestRetake(p, G.spike.site), br.retake.phase === 'go' ? null : G.spike, '不保了，回去回防', 'run'));
+    say(team, p, '能打，我不保了，回来', 'save');
+    log(`${p.name} 发现人数变成 ${ps.length}v${nA}，时间也够 → 不保枪了，回去回防`, 'call', team);
+  }
+}
 // 每 0.25 秒：保枪的人离对方够远就改静步；有人朝自己来就换地方
 function saveTick(team) {
+  unsaveTick(team);
   for (const p of alive(team)) {
     if (!p.saving) continue;
     if (!p.sv) { setSaveTask(p, 'init'); continue; }
@@ -6353,6 +6386,19 @@ function huntTick(team) {
   if (G.phase !== 'live') return;
   for (const [id] of S.sus) if (!byId(id).alive) S.sus.delete(id);
   const win = huntWindow(team);
+  // v14.1 包还来得及被拆、又没有别人看包：放弃搜人，回去守包（派人时人多，后来队友阵亡了也要重新算）
+  if (team === G.atk && win > RULES.defuseTime + 1) {
+    const hs = alive(team).filter(p => p.hunting);
+    const nA = alive(team).length, few = nA <= 2 && ![...S.sus.values()].some(s => G.seenW[team][s.id] && WEAPONS[G.seenW[team][s.id]].price >= 4000);
+    if (hs.length && (few || hs.length === nA) && G.brains[team].post && hs.every(p => !canSeeAnyEnemy(p))) {
+      const back = few ? hs : [hs.sort((a, b) => D(a, G.spike) - D(b, G.spike))[0]];
+      for (const p of back) p.hunting = null;
+      G.v14.unhunt++;
+      say(team, back[0], '包要有人看，我不搜了', 'hunt');
+      log(`${back.map(p => p.name).join('、')} 不搜了，回去守包（${hs.length === nA ? '包没人看' : '人手不够'}，对方还来得及拆）`, 'call', team);
+      setupPostPlant(G.brains[team], team, '放弃搜人：');
+    }
+  }
   // 维持正在搜的人
   for (const p of alive(team)) {
     if (!p.hunting) continue;
@@ -6536,7 +6582,7 @@ function newMatch(seed) {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
-    log: [], voice: [[], []], feed: [], history: [], rs: [], stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0, ready: 0, turn: 0, stop: 0, tap: 0, out: 0, greed: 0, cut: 0, chase: 0, hunt: 0, map: 0, hug: 0, peekA: 0, peekD: 0, peekSee: 0, pkBurn: 0, pkMove: 0, guard: 0, fireWait: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
+    log: [], voice: [[], []], feed: [], history: [], rs: [], stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0, ready: 0, turn: 0, stop: 0, tap: 0, out: 0, greed: 0, cut: 0, chase: 0, hunt: 0, map: 0, hug: 0, peekA: 0, peekD: 0, peekSee: 0, pkBurn: 0, pkMove: 0, guard: 0, fireWait: 0, wave: 0, unsave: 0, unhunt: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
     lossStreak: [0, 0],
     mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0 })),
   };
