@@ -567,6 +567,7 @@ function primaryAim(p, moveDir, arrived, calls) {
     if (kb) return point('pre', 3, kb, edgeOf(p, kb).a); // 已知位置在墙后：准星放在他会出现的墙边
   }
   if (p.preAimT === now && p.preAimA !== null) return base('preaim', p.preAimA);
+  if (!arrived && p.task?.keepAim && p.task.aim && losGrid(p.x, p.y, p.task.aim.x, p.task.aim.y)) return base('hold', ang(p, p.task.aim));
   // 轮看：定时在两个入口间切换准星（看错方向时被拉就不是架枪状态）
   if (arrived && p.task && p.task.watch) return base('watch', holdAngle(p, p.task.watch[Math.floor(G.time / p.task.per) % 2]));
   // 架烟：架点方向上有敌方的烟 → 准星放在烟靠自己这边的边缘（出烟就是脸）
