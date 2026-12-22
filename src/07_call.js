@@ -308,7 +308,7 @@ const stalled = p => { const s = p.stall, c = s && cmdOf(G.brains[p.team], 'stal
 // 正在对枪的人：先打完手上这一下，再面朝对手退出视线；退路太远，或者对面快死了，就接着打
 function stallBack(p, tgt) {
   if (!stalled(p) || G.time < p.stall.at + 0.4 || p.planting || p.defusing) return null;
-  if (tgt.hp <= 35 && p.hp > 40) return null;
+  if (looksWeak(tgt) && p.hp > 40) return null;
   let b = p.stall.back;
   if (!b || losGrid(b.x, b.y, tgt.x, tgt.y) || D(b, p) < 0.3) b = p.stall.back = retreatPoint(p, tgt);
   return b && D(b, p) < 4.5 && !losGrid(b.x, b.y, tgt.x, tgt.y) ? b : null;

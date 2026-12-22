@@ -176,8 +176,9 @@ function moveMode(p, t) {
   }
   if (p.ready && !(p.team !== G.atk && G.spike.state === 'planted') && t.mode !== 'run') return 'walk'; // 备战：不跑动
   if (quiet) {
-    if (G.time < p.impatientUntil) return 'run';
-    if (rng() < (1 - p.st.disc / 100) * 0.12 * DT) { p.impatientUntil = G.time + rr(0.8, 1.8); return 'run'; }
+    // v14 纪律差的人不是随机乱跑，是判断错：旧一点的消息当成人已经走了，离目标还远就以为不用安静
+    const slack = 1 - discOf(p) / 100;
+    if (t.mode !== 'walk' && nearestContactDist(p, 8 - slack * 10) >= 17 && !(t.quiet && D(p, t.pos) < (t.quietR || 14) * (1 - slack * 0.6))) { p.impatientUntil = G.time + 0.1; return 'run'; }
   }
   return quiet ? 'walk' : 'run';
 }
@@ -372,8 +373,10 @@ function playerUpdate(p) {
 
   if (tgt) {
     p.lastEnemy = { x: tgt.x, y: tgt.y, t: now, id: tgt.id };
+    if (p.trade && p.trade.act === 'swing') p.swT = now; // 是拉出来补枪的：补到底
     p.trade = null; p.chase = null;
     wantAim = ang(p, tgt);
+    const dm = !p.planting && !p.defusing && now - (p.swT || -9) > 1.5 ? duelMove(p, tgt) : null;
     // 下包中看到人：对方没发现我且不近，或者快下完、有队友掩护 → 继续下
     if (p.planting) {
       const spotted = tgt.spot[p.id] && tgt.spot[p.id].vis;
@@ -403,6 +406,9 @@ function playerUpdate(p) {
       } else if (now < p.dashUntil && p.task && p.task.entry) {
         moveTo = p.task.pos; mode = 'run';
         p.intent = '疾冲进点';
+      } else if (dm) {
+        moveTo = dm; mode = 'run'; p.split = null;
+        p.intent = p.duel.call === 'out' ? `脱离 · ${p.duel.why}` : '打一下就收，回掩体';
       } else {
         // 一打多：能看到我的枪线 ≥ 2 条 → 挪到只剩当前目标能看到我的位置（或先退出所有枪线）
         if (p.split && (now > p.split.until || D(p, p.split.q) < 0.3)) {
@@ -478,6 +484,11 @@ function playerUpdate(p) {
             if (rng() < 0.1 + p.st.aggr / 100 * 0.3) { G.v12.bfN = (G.v12.bfN || 0) + 1; p.bf = { c: P(c.x, c.y), id: c.id, until: now + rr(0.5, 0.9) }; p.stats.bf = (p.stats.bf || 0) + 1; log(`${p.name} 听到烟里有脚步，直接对着烟开枪`, 'call', p.team); }
           }
         }
+        // 缩回掩体：顺手换弹、用道具断后
+        if (p.tuck && now < p.tuck.until) {
+          tuckUtil(p);
+          if (!p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.6 && D(p, p.tuck.q) < 0.4 && now >= p.throwUntil) p.reloadUntil = now + w.reload;
+        } else p.tuck = null;
         // 空闲时换弹
         if (!p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.lastEnemy || now - p.lastEnemy.t > 1.2) && !(p.ready && p.mag > 0)) p.reloadUntil = now + w.reload;
         // 投掷道具
@@ -508,8 +519,12 @@ function playerUpdate(p) {
         } else if (tr && tr.act === 'fall' && tr.back) {
           moveTo = tr.back; mode = 'run'; wantAim = ang(p, tr); p.intent = '后撤避开交叉火力';
           if (D(p, tr.back) < 0.5) tr.act = 'hold';
+        } else if (p.tuck && !tr && !p.jig) {
+          // 躲在掩体后面，准星压在他会追过来的口上，不原地再拉出去
+          if (D(p, p.tuck.q) > 0.15) { moveTo = p.tuck.q; mode = 'run'; }
+          wantAim = ang(p, p.tuck.e); p.chase = null; p.intent = '收回掩体，不原地再拉';
         } else if (p.chase && now < p.chase.until && !p.saving && !(p.waitGrp > now)) {
-          moveTo = p.chase; mode = 'walk'; wantAim = ang(p, p.chase); p.intent = '追击';
+          moveTo = p.chase; mode = 'walk'; wantAim = ang(p, p.chase); p.intent = `追击 · ${p.chaseWhy}`;
           if (D(p, p.chase) < 1) p.chase = null;
         } else {
           if (tr && tr.act !== 'swing') {
@@ -518,9 +533,10 @@ function playerUpdate(p) {
             holdStill = losGrid(p.x, p.y, tr.x, tr.y);
             p.intent = `架住 ${byId(tr.id).name} 的出口`;
           } else p.trade = null;
-          if (p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && !stalled(p) && !p.blastEsc && !(p.waitGrp > now) && p.st.aggr > 62 && p.hp > 60 && (p.team === G.atk || G.spike.state === 'planted') &&
-            alive(p.team).length >= alive(1 - p.team).length && rng() < 0.03 + p.st.aggr / 2500) {
-            p.chase = { x: p.lastEnemy.x, y: p.lastEnemy.y, until: now + 2.5 };
+          if (p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && !stalled(p) && !p.blastEsc && !(p.waitGrp > now) && (p.team === G.atk || G.spike.state === 'planted')) {
+            const why = chaseWhy(p);
+            if (why) G.v14.chase++, p.chaseWhy = why;
+            if (why) p.chase = { x: p.lastEnemy.x, y: p.lastEnemy.y, until: now + 2.5 };
           }
           const t = curTask(p);
           if (p.jig) {
@@ -544,10 +560,11 @@ function playerUpdate(p) {
           } else if (t && t.jiggle && t.lane && PROBES[t.lane] && G.spike.state !== 'planted' && D(p, t.pos) < 0.4 && (!isHurt(p) || alive(p.team).length === 1)) { // 残血不主动小拉
             if (!p.nextJig) p.nextJig = now + rr(3, 7);
             else if (now > p.nextJig) {
-              p.nextJig = now + rr(10, 16) * (1.5 - p.st.sense / 100);
               const near = contactsFor(p, 4).some(c => D(c, p) < 10);
-              const q = PROBES[t.lane][rng() < 0.7 ? 0 : PROBES[t.lane].length - 1];
-              if (!near && q && travelDist(p, q) < 14) {
+              // v14 有理由才小拉：这一路没消息了、有人能补；先看近的，近的补不到再看远的
+              const q = near ? null : PROBES[t.lane].find(q => travelDist(p, q) < 14 && jigWhy(p, q));
+              p.nextJig = now + (q ? rr(10, 16) * (1.5 - p.st.sense / 100) : 2);
+              if (q) {
                 p.jig = { to: P(q.x, q.y), pre: q.pre, aim: q.aim, back: P(p.x, p.y), out: true, t0: now }; G.rinfo.jig++;
               }
             }
@@ -559,6 +576,8 @@ function playerUpdate(p) {
               noise(p, 25, 'heard');
             } else if (t.kind === 'defuse' && D(p, G.spike) < 0.9 && G.spike.state === 'planted') {
               if (!G.spike.defuser || !byId(G.spike.defuser).alive) startDefuse(p);
+            } else if (t.num && p.waitGrp > now) {
+              p.intent = '等队友跟上，一起抓落单';
             } else if (d > 0.35 && !holdStill && readyStop(p)) {
               p.intent = `备战 · 等 ${zoneName(p.ready.x, p.ready.y)} 的人出来`;
             } else if (d > 0.35 && !holdStill) {

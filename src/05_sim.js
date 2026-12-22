@@ -26,7 +26,7 @@ function resetPlayer(p, pos, facing) {
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
     stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
-    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false, waitGrp: 0, burn: null, zxN: 0, zxT: -9, pairUntil: 0, hkT: -9, hkK: null,
+    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false, waitGrp: 0, dealt: 0, duel: null, tuck: null, shotN: 0, cutT: 0, chaseK: null, burn: null, zxN: 0, zxT: -9, pairUntil: 0, hkT: -9, hkK: null,
   });
 }
 
@@ -197,7 +197,7 @@ function finishReload(p) {
 function fire(p, t) {
   const w = WEAPONS[p.weapon];
   if (G.time - p.lastShotT > (w.type === 'sniper' ? 2 : 0.38)) p.spray = 0; else p.spray++;
-  p.lastShotT = G.time;
+  p.lastShotT = G.time; p.shotN = (p.shotN || 0) + 1;
   p.nextShot = G.time + 1 / w.rate;
   p.mag--;
   if (p.mag <= 0) startReload(p);
@@ -262,6 +262,7 @@ function damage(t, dmg, src, head, wname) {
   const real = Math.min(dmg, t.hp + t.armor);
   if (t.armor > 0) { const ab = Math.min(t.armor, rem); t.armor -= ab; rem -= ab; }
   t.hp -= rem;
+  if (src && src.team !== t.team) t.dealt = (t.dealt || 0) + real; // 对面打了他多少（对面自己知道）
   if (src) {
     src.stats.dmg += Math.min(real, 150); src.roundDmg += Math.min(real, 150);
     t.damagedBy[src.id] = G.time;
@@ -371,7 +372,7 @@ function tradeDecision(m, k, victim) {
   const committed = Math.abs(adiff(k.aim, ang(k, m))) > 0.6;
   if (committed) sc += 0.2;
   if (k.reloadUntil > now) { sc += 0.3; reasons.push('对方在换弹'); }
-  if (k.hp < 60) { sc += 0.15; reasons.push('对方残血'); }
+  if (looksWeak(k)) { sc += 0.15; reasons.push('对方残血'); }
   if (now < k.blindUntil) { sc += 0.3; reasons.push('对方被闪'); }
   if (m.hp < 40) sc -= 0.3;
   sc += (m.st.aimD - 75) / 100;

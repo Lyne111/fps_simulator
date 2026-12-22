@@ -136,9 +136,9 @@ function atkDefaultTick(br, team) {
   }
 }
 // 控图推进：在一条路上用闪光（或侦察）开路，推进到更靠前的掩体位
-function takeSpace(br, team, ps) {
+function takeSpace(br, team, ps, only) {
   br.space = { t: G.time };
-  const lanes = ['Amain', 'Bmain', 'mid'].filter(k => CTRL_SPOTS[k].deep.length &&
+  const lanes = (only ? [only] : ['Amain', 'Bmain', 'mid']).filter(k => CTRL_SPOTS[k].deep.length &&
     ps.some(p => p.ctrlZone === k && p.task && D(p, p.task.pos) < 4));
   if (!lanes.length) return;
   // 优先估计敌人少的那一路（拿空间而不是硬顶枪线）
@@ -960,7 +960,7 @@ function defenseTick(br, team) {
   const fw = br.fwd;
   if (fw && fw.state === 'wait' && G.t > fw.at) {
     const p = byId(fw.id);
-    if (!p.alive || G.spike.state === 'planted' || isHurt(p)) fw.state = 'done'; // 残血不前顶
+    if (!p.alive || G.spike.state === 'planted' || isHurt(p) || (!fw.num && ps.length > alive(atkTeam).length)) fw.state = 'done'; // 残血不前顶；人多的时候不送
     else if (!canSeeAnyEnemy(p) && p.task && D(p, p.task.pos) < 2) {
       const F = fw.lane === 'mid' ? MID.forward : SITES[fw.lane].forward;
       const nm = fw.lane === 'mid' ? '中路' : SITES[fw.lane].entries.main.name;
@@ -969,7 +969,7 @@ function defenseTick(br, team) {
       const pos = walkP(fp.x, fp.y) && losGrid(fp.x, fp.y, F.aim.x, F.aim.y) ? fp : F.pos;
       // v12.3 有队友能补才顶：看的是角度（队友看得到前顶位置，或两步内能拉出看到它的角度），不是距离
       const cover = ps.some(q => q !== p && D(q, pos) < 18 && tradeAngle(q, pos) <= 2.5);
-      if (!(p.util.flash || p.util.recon)) { fw.state = 'done'; G.rinfo.fwdSkip = (G.rinfo.fwdSkip || 0) + 1; } // 没道具不干顶
+      if (!fw.num && !(p.util.flash || p.util.recon)) { fw.state = 'done'; G.rinfo.fwdSkip = (G.rinfo.fwdSkip || 0) + 1; } // 没道具不干顶
       else if (cover) fwdLaunch(fw, p, pos, F, nm, team);
       else {
         // v12.4 没人能补：让离得最近的队友先挪到能看到前顶位置的地方（给出补枪角度），到位了再顶
@@ -1394,7 +1394,8 @@ function laneTick(br, team, ps) {
     let h = null, label = '';
     if (near && G.time - (p.shadeT || -99) > 10) {
       p.shadeT = G.time;
-      const fwd = ps.length > nE || (ps.length === nE && rng() < p.st.aggr / 100);
+      // v14 人不少、来的不多、又有人能补，才往前；否则往后
+      const fwd = ps.length >= nE && near <= 1 && !isHurt(p) && ps.some(q => q !== p && coversSpot(q, p));
       const d0 = D(p.task.pos, choke);
       const c = list.filter(q => used.every(u => D(u, q) > 2) && D(q, p) > 1.5 && D(q, p) < 6 && (fwd ? D(q, choke) < d0 - 1 : D(q, choke) > d0 + 1));
       if (c.length) { h = c[0]; label = fwd ? `${laneName(L)} 有动静，前压半步` : `${laneName(L)} 有动静，后撤半步`; }

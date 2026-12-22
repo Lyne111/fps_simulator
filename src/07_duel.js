@@ -199,3 +199,123 @@ function readyStop(p) {
   if (now - (p.rsT || -99) > 6) { p.rsT = now; G.v14.stop++; }
   return now - p.rsT < 1.5;
 }
+
+// ======================= v14.0 对枪取舍：打 / 打一下就收 / 脱离 =======================
+// 看到人先判断一次，局面变了（换了目标、多了枪线、自己残了、队友能不能补变了、对了很久没打死）才重判。
+// 打：有队友能补、对方吃亏（没看我 / 被闪 / 换弹 / 残血）、必须打（下包拆包、进点、没时间、缩不回去）。
+// 打一下就收：没人能补，身边有真掩体。打一个短连发就断开视线，不和他站着对射。
+// 脱离：被两人以上看着、手枪远距离对长枪、自己残血被盯住。0.4 秒内缩得回去才退，不背身送。
+const TAP_SHOTS = { rifle: 4, smg: 5, pistol: 3, sniper: 1 };
+const OUT_T = 0.4, LONG_DUEL = 1.1;
+const discOf = p => p.st.disc === undefined ? 80 : p.st.disc;
+const looksWeak = e => (e.dealt || 0) >= 60; // 残不残只看本队打了他多少，不读真实血量
+const watchersOf = p => G.players.filter(e => e.alive && e.team !== p.team && p.spot[e.id] && p.spot[e.id].vis && e.spot[p.id] && e.spot[p.id].vis);
+// 最近的、这些眼睛都看不到的位置
+function tuckSpot(p, eyes) {
+  for (const r of [0.6, 0.9, 1.3, 1.7, 2.1]) {
+    if (r > OUT_T * RULES.runSpeed + 0.1) break;
+    let best = null, bs = -9;
+    for (let i = 0; i < 16; i++) {
+      const a = i / 16 * Math.PI * 2, q = P(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r);
+      if (!walkP(q.x, q.y) || !clearLine(p.x, p.y, q.x, q.y) || eyes.some(e => losGrid(q.x, q.y, e.x, e.y))) continue;
+      if (G.mollies.some(m => m.team !== p.team && D(q, m) < m.r)) continue;
+      const s = Math.min(...eyes.map(e => D(q, e))); // 同样近的，选离他们远的一边
+      if (s > bs) { bs = s; best = q; }
+    }
+    if (best) return best;
+  }
+  return null;
+}
+// 有没有队友补得上：正在看着他，或者两步内能拉出看到他的角度
+const canTrade = (p, e) => alive(p.team).some(q => q !== p && !q.saving && G.time >= q.blindUntil && D(q, e) < 22 && ((q.spot[e.id] && q.spot[e.id].vis) || (D(q, p) < 16 && tradeAngle(q, e) <= 2.5)));
+function mustFight(p, e) {
+  const br = G.brains[p.team], planted = G.spike.state === 'planted';
+  if (G.phase !== 'live' || p.planting || p.defusing) return '下包拆包';
+  if (p.task && (p.task.entry || p.task.kind === 'plant')) return '进点';
+  if (p.team === G.atk) { if (br.phase === 'exec' && !planted) return '进点'; }
+  else if (planted && (!br.retake || br.retake.phase !== 'gather' || spikeLeft() < 15)) return '抢时间拆包';
+  if (!planted && timeLeft() < 15 && p.team === G.atk) return '没时间了';
+  return zxMustStay(p, { by: e.id });
+}
+function duelCall(p, e) {
+  const now = G.time, sp = p.spot[e.id];
+  let d = p.duel;
+  if (!d || now - d.last > 1.2) d = p.duel = { id: e.id, t0: now, last: now, chk: -9, key: '', call: 'fight', why: '', n0: p.shotN || 0 };
+  if (d.id !== e.id) { d.id = e.id; d.key = ''; d.n0 = p.shotN || 0; }
+  d.last = now;
+  if (now < sp.ready || now - d.chk < 0.15) return d; // 还没反应过来
+  d.chk = now;
+  const ws = watchersOf(p), onMe = ws.includes(e), hurt = isHurt(p), must = mustFight(p, e);
+  const edge = !onMe ? '他没看我' : now < e.blindUntil ? '他被闪了' : e.reloadUntil > now ? '他在换弹' : looksWeak(e) && !hurt ? '他残了' : '';
+  // 已经决定收的，只有对方突然吃亏或必须打才改主意
+  if (d.call !== 'fight' && !must && !(edge && ws.length < 2)) return d;
+  const trade = canTrade(p, e), long = now - d.t0 > LONG_DUEL;
+  const key = [Math.min(ws.length, 2), hurt, !!must, edge, trade, long].join();
+  if (key === d.key) return d;
+  d.key = key;
+  const set = (call, why) => { d.call = call; d.why = why; return d; };
+  if (must) return set('fight', must);
+  const far = D(p, e), mine = WEAPONS[p.weapon].type, his = WEAPONS[e.weapon].type;
+  const cov = far > 4 ? tuckSpot(p, [e, ...lineEnemies(p)]) : null;
+  if (!cov) return set('fight', '缩不回去');
+  const small = mine === 'pistol' && (his === 'rifle' || his === 'sniper') && far > 18;
+  const out = ws.length >= 2 && !trade ? '被两个人看着' : small ? '手枪打不过远处的长枪' : hurt && onMe && !looksWeak(e) ? '残血被盯住' : '';
+  let call = 'fight', why = edge || (trade ? '队友能补' : '');
+  if (out) { call = 'out'; why = out; }
+  else if (!edge && (!trade || long)) { call = 'tap'; why = trade ? '对了一阵没打死' : '没人能补'; }
+  // 纪律差的人会高估自己：明明该收还是接着打（判断失误，不是随机乱动）
+  if (call !== 'fight' && rng() < (1 - discOf(p) / 100) * 0.4) { G.v14.greed++; return set('fight', '觉得自己打得过'); }
+  set(call, why); d.cov = cov;
+  if (call === 'fight') return d;
+  G.v14[call]++;
+  if (now - (p.duelLogT || -99) > 8) { p.duelLogT = now; log(`${p.name} 对上 ${e.name}：${why} → ${call === 'out' ? '先退回掩体，不硬打' : '打一下就收，不站着对射'}`, 'call', p.team); }
+  return d;
+}
+// 现在该不该往掩体里退；返回位置
+function duelMove(p, e) {
+  const d = duelCall(p, e);
+  if (d.call === 'fight') return null;
+  if (d.call === 'tap' && (p.shotN || 0) - d.n0 < (TAP_SHOTS[WEAPONS[p.weapon].type] || 3) && G.time - d.t0 < LONG_DUEL + 0.6) return null;
+  const eyes = [e, ...lineEnemies(p)];
+  if (!d.cov || eyes.some(f => losGrid(d.cov.x, d.cov.y, f.x, f.y))) d.cov = tuckSpot(p, eyes);
+  if (!d.cov) { d.call = 'fight'; d.why = '缩不回去'; return null; }
+  // 缩回去以后停一会儿：架枪的人等周旋逻辑换枪位，不原地再拉
+  p.tuck = { q: d.cov, e: P(e.x, e.y), id: e.id, call: d.call, until: G.time + (p.task && p.task.hold ? 2 : 1.3), cut: false };
+  return d.cov;
+}
+// 缩回掩体以后：对方可能追过来，用自己的道具断后（一次）
+function tuckUtil(p) {
+  const k = p.tuck;
+  if (k.cut || G.time < (p.cutT || 0) || D(p, k.q) > 0.6) return;
+  k.cut = true;
+  if (k.call !== 'out' || D(p, k.e) > 16 || !byId(k.id).alive) return;
+  const atk = p.team === G.atk && G.spike.state !== 'planted';
+  const mid = f => { const q = P(lerp(p.x, k.e.x, f), lerp(p.y, k.e.y, f)); return walkP(q.x, q.y) ? q : P(k.e.x, k.e.y); };
+  const u = p.util.flash > (atk ? 1 : 0) ? ['flash', mid(0.75)] : p.util.molly && !atk && D(p, mid(0.6)) > 3.5 ? ['molly', mid(0.6)] : p.util.smoke && !atk ? ['smoke', mid(0.6)] : null;
+  if (!u) return;
+  p.cutT = G.time + 10; G.v14.cut++;
+  if (throwUtil(p, u[0], u[1])) log(`${p.name} 退回来后用${UTIL[u[0]].name}断后，不让对方追`, 'util', p.team);
+}
+// 真的落单：他 12 格内没有别人的消息，而且其余活着的敌人至少一半知道在别处（没消息不等于没人）
+function isLone(cs, c, team, part = 0.5) {
+  const rest = alive(1 - team).length - 1, o = cs.filter(q => q.id !== c.id && byId(q.id) && byId(q.id).alive);
+  return rest <= 0 || (!o.some(q => D(q, c) < 12) && new Set(o.map(q => q.id)).size >= rest * part);
+}
+// 追不追：对方残了或落单，而且有人能补。每次丢失视线只判断一次；纪律差的人会看错
+function chaseWhy(p) {
+  const L = p.lastEnemy, e = byId(L.id);
+  if (p.chaseK === L.t || !e.alive) return '';
+  p.chaseK = L.t;
+  if (isHurt(p) || p.st.aggr < 45 || alive(p.team).length < alive(1 - p.team).length) return '';
+  const lone = isLone(contactsFor(p, 8), { id: e.id, x: L.x, y: L.y }, p.team);
+  const mate = alive(p.team).some(q => q !== p && !q.saving && D(q, L) < 20 && tradeAngle(q, L) <= 4.2);
+  const why = looksWeak(e) ? '残血' : lone ? '落单' : '';
+  if (why && mate) return why;
+  return rng() < (1 - discOf(p) / 100) * 0.2 ? '以为他残了' : '';
+}
+// 小拉的理由：这一路好一阵没消息了，而且有人能补
+function jigWhy(p, q) {
+  if (contactsFor(p, 8).some(c => D(c, q) < 22)) return false;
+  const mate = alive(p.team).some(m => m !== p && D(m, q) < 20 && tradeAngle(m, q) <= 4.2);
+  return mate || rng() < (1 - discOf(p) / 100) * 0.3;
+}

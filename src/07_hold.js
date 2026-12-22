@@ -151,7 +151,7 @@ function pairTick(br, team, ps) {
   br.pair = br.pair || {};
   for (const site of ['A', 'B']) {
     const two = ps.filter(p => br.area[p.id] === site);
-    if (two.length !== 2) continue;
+    if (two.length !== 2 || two.some(p => p.task && p.task.num)) continue; // 正在去抓落单的人不调
     if (br.push && br.push.site === site && !br.push.done) continue;
     if ((br.rush && br.rush.site === site) || (cmdOf(br) && br.cmd.site === site)) continue;
     const S = SITES[site];
