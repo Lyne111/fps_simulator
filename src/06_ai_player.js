@@ -48,20 +48,36 @@ function smokeOnPath(p, path) {
   }
   return null;
 }
+// 这条路线会穿过的敌方燃烧区里，最晚灭的那一团
+function fireOnPath(p, path) {
+  let c = p, mo = null;
+  for (const n of path) {
+    const k = Math.max(1, Math.ceil(D(c, n) / 0.5));
+    for (let i = 1; i <= k; i++) { const m = inEnemyMolly({ x: lerp(c.x, n.x, i / k), y: lerp(c.y, n.y, i / k), team: p.team }); if (m && (!mo || m.t1 > mo.t1)) mo = m; }
+    c = n;
+  }
+  return mo;
+}
 function ensurePath(p, pos) {
   if (!p.pathGoal || D(p.pathGoal, pos) > 0.6 || G.time - p.pathT > 5 || !p.path) {
     const expW = p.team !== G.atk && G.spike.state !== 'planted' ? 2.5 : 0;
     const same = p.path && p.path.length && p.pathGoal && D(p.pathGoal, pos) <= 0.6 ? p.path : null; // 目标没变，只是定时重算
     NAV_TEAM = smokeOK(p) ? -1 : p.team;
     p.path = findPath(p, pos, expW);
-    // 绕开烟要绕远路（跨半张图）就不绕：走原路，到烟边等烟散或等队友突烟
-    if (NAV_TEAM >= 0 && p.path && G.smokes.some(sm => sm.on && sm.team !== p.team)) {
-      NAV_TEAM = -1;
+    // 路被敌方的烟或火封住：绕路要多跑很远、或者绕过去比等它散掉还久，就走原路，到边上等（stepMove 会停），不绕半张图再折回来
+    // v14.1 烟和火一起判断：两样同时封路时，只看其中一样会以为没有原路可走
+    const bySmoke = NAV_TEAM >= 0 && G.smokes.some(sm => sm.on && sm.team !== p.team), byFire = G.mollies.some(m => m.team !== p.team) && !inEnemyMolly(p) && !mollyUrgent(p);
+    if (p.path && (bySmoke || byFire)) {
+      if (bySmoke) NAV_TEAM = -1;
+      NAV_FIRE = !byFire;
       const direct = findPath(p, pos, expW);
-      // 绕路多花的时间比等烟散还长，也不绕（不然绕到一半烟散了又掉头）
-      const sm = direct && smokeOnPath(p, direct);
-      if (sm) { const more = pathLenP(p.path) - pathLenP(direct); if (more > (p.team === G.atk && G.brains[p.team].phase === 'exec' ? 4 : 10) || more / RULES.runSpeed > sm.t1 - G.time) p.path = direct; } // 进点时不绕远：到烟边等，或者跟队伍一起突（不然绕到一半又折回来）
-      NAV_TEAM = p.team;
+      NAV_FIRE = true;
+      const sm = bySmoke && direct && smokeOnPath(p, direct), mo = byFire && direct && fireOnPath(p, direct);
+      if (sm || mo) {
+        const more = pathLen(p, p.path) - pathLen(p, direct), wait = Math.max(sm ? sm.t1 : 0, mo ? mo.t1 : 0) - G.time;
+        if (more > (p.team === G.atk && G.brains[p.team].phase === 'exec' ? 4 : 10) || more / RULES.runSpeed > wait) { p.path = direct; if (mo) G.v14.fireWait++; } // 进点时不绕远
+      }
+      if (bySmoke) NAV_TEAM = p.team;
     }
     // 钻烟：胆大心细的人偶尔直接静步穿过挡路的敌方烟
     if (NAV_TEAM >= 0 && p.path && p.st.aggr >= 70 && p.st.sense >= 65 && G.smokes.some(sm => sm.on && sm.team !== p.team && D(sm, p) < 14) && rng() < 0.15) {

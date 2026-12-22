@@ -9,6 +9,8 @@ const formOf = (br, team) => ['A', 'mid', 'B'].map(a => alive(team).filter(p => 
 // 除了"刚换过架点"以外都空闲
 const postureFree = p => !canSeeAnyEnemy(p) && !(p.trade && G.time < p.trade.until) && !p.defusing && !p.saving && !p.hunting && !p.blastEsc
   && G.time - p.lastShotT > 2 && !(p.pairUntil > G.time) && !(p.task && (p.task.fwdUntil || p.task.supp || p.task.fwdBuddy));
+// v14.1 刚一起出发去夺回的人：到位前（最多 6 秒）不因为重新分工、补空点再改派；有新敌情的调动不受影响
+const going = p => !!(p.task && p.task.goT != null && G.time - p.task.goT < 6 && D(p, p.task.pos) > 1.5);
 const siteBusy = (br, site) => (br.push && !br.push.done && br.push.site === site) || (br.rush && br.rush.site === site) || !!(cmdOf(br) && br.cmd.site === site);
 
 // ---- 加一人 / 调回来 ----
@@ -86,7 +88,7 @@ function posture(br, team, ps, why, f0, v) {
     // 先留住已经在看对应位置的人（动不了的人先占位）
     let needX = wantX;
     for (const p of [...mem].sort((a, b) => postureFree(a) - postureFree(b) || !!(b.task && b.task.cross) - !!(a.task && a.task.cross))) {
-      const e = plan(p), free = postureFree(p);
+      const e = plan(p), free = postureFree(p) && !going(p);
       const isX = p.order ? p.order.cross : !!(p.task && p.task.cross);
       if (e === 'link' && needX && !isX && free && slots.includes('link')) { left.push(p); continue; }
       if (e && take(e)) { if (e === 'link' && isX) needX = false; continue; }
@@ -136,7 +138,7 @@ function orderTick(br, team, ps) {
     if (o.r !== G.round || br.area[p.id] !== o.site || G.time - o.at > (o.go ? 15 : 6)) { p.order = null; continue; }
     const busy = o.site !== 'mid' && siteBusy(br, o.site);
     if (busy && !(o.go && !inSiteArea(p, o.site))) { p.order = null; continue; }
-    if (G.time < o.at || !postureFree(p)) continue;
+    if (G.time < o.at || !postureFree(p) || going(p)) continue;
     // 被点名过去的人还在路上（或还没动身），那边已经打起来了：不再细分看哪里，直接去跟大家集合
     if (busy) {
       const on = br.push && !br.push.done && br.push.site === o.site;
@@ -183,7 +185,7 @@ function postureTick(br, team, ps) {
     for (const site of ['A', 'B']) {
       const os = other(site), i = site === 'A' ? 0 : 2;
       if (f[i] || siteBusy(br, site) || gaveUp(site) || (acc.all && acc.side === os) || (br.push && !br.push.done)) continue;
-      const ok = a => ps.filter(p => br.area[p.id] === a && postureFree(p) && canMove(br, p, site, 0)).sort((a, b) => travelDist(a, SITES[site].center) - travelDist(b, SITES[site].center));
+      const ok = a => ps.filter(p => br.area[p.id] === a && postureFree(p) && !going(p) && canMove(br, p, site, 0)).sort((a, b) => travelDist(a, SITES[site].center) - travelDist(b, SITES[site].center));
       const t = callThreat(team, os);
       const d = ok('mid')[0] || (f[2 - i] >= 2 && t.v < 2 && !siteBusy(br, os) ? ok(os)[0] : null);
       if (d && moveArea(br, d, site, 0)) { filled = `${died ? '队友阵亡后 ' : ''}${site} 点没人守，${d.name} 过去`; fv = { id: d.id, text: `${site}点没人守，${vNames(team, [d])}过去补一下` }; break; }

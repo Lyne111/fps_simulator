@@ -5,6 +5,7 @@ const penalty = new Float32Array(MW * MH); // 动态代价（燃烧区）
 // 烟的代价按队伍分：敌方烟很贵（尊重烟），己方烟略贵；NAV_TEAM=-1 表示允许穿烟
 const smokePen = [new Float32Array(MW * MH), new Float32Array(MW * MH)];
 let NAV_TEAM = -1;
+let NAV_FIRE = true; // false = 当作没有火来找路，用来比较绕路值不值
 
 const N8 = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.4142], [1, -1, 1.4142], [-1, 1, 1.4142], [-1, -1, 1.4142]];
 const gS = new Float32Array(MW * MH), parS = new Int32Array(MW * MH), stampS = new Uint32Array(MW * MH), closedS = new Uint32Array(MW * MH);
@@ -73,7 +74,7 @@ function astar(sx, sy, gx, gy, expW = 0) {
       if (dx && dy && (!walk(cx + dx, cy) || !walk(cx, cy + dy))) continue;
       const ni = ny * MW + nx;
       if (closedS[ni] === navGen) continue;
-      const g = gS[cur] + c + penalty[ni] + (NAV_TEAM >= 0 ? smokePen[NAV_TEAM][ni] : 0) + wallCost[ni] + (expW ? exposure[ni] * expW : 0);
+      const g = gS[cur] + c + (NAV_FIRE ? penalty[ni] : 0) + (NAV_TEAM >= 0 ? smokePen[NAV_TEAM][ni] : 0) + wallCost[ni] + (expW ? exposure[ni] * expW : 0);
       if (stampS[ni] !== navGen || g < gS[ni]) {
         stampS[ni] = navGen; gS[ni] = g; parS[ni] = cur;
         push(ni, g + h(ni));
@@ -97,7 +98,7 @@ function clearLine(ax, ay, bx, by) {
     const t = i / steps, x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
     if (!walkP(x, y) || !walkP(x + nx, y + ny) || !walkP(x - nx, y - ny)) return true;
     const pi = (y | 0) * MW + (x | 0);
-    return penalty[pi] > 0 || (NAV_TEAM >= 0 && smokePen[NAV_TEAM][pi] > 0);
+    return (NAV_FIRE && penalty[pi] > 0) || (NAV_TEAM >= 0 && smokePen[NAV_TEAM][pi] > 0);
   };
   if (bad(0) || bad(steps)) return false;
   let st = 1; while (st * 2 < steps) st *= 2;

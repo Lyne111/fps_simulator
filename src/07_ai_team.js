@@ -1148,6 +1148,16 @@ function defenseTick(br, team) {
     if (!grp.length) {}
     else if ((late.length === 0 && arrived.length >= 1 && (grp.length >= 2 || alive(team).length === 1)) || G.time - pu.t0 > 20 || planting || timeLeft() < 20) {
       pu.done = true;
+      // v14.1 先定好谁留下看另一个点，再出发；不等走到一半才发现那边没人、又把人叫回去
+      const os = other(pu.site), acc = accountFor(team, null);
+      if (!planting && grp.length >= 3 && !ps.some(p => br.area[p.id] === os) && !siteBusy(br, os) && callThreat(team, pu.site).v < 2 && !(acc.all && acc.side === pu.site) && !(br.accT && G.time - (br.accT[pu.site] || -99) < COMMIT_T)) {
+        const g = grp.filter(p => postureFree(p) && canMove(br, p, os, 0)).sort((a, b) => travelDist(a, SITES[os].center) - travelDist(b, SITES[os].center))[0];
+        if (g && moveArea(br, g, os, 0)) {
+          grp.splice(grp.indexOf(g), 1); g.order = null; G.v14.guard++;
+          soloHold(g, os, ps.filter(q => q !== g && q.task && q.task.pos).map(q => q.task.pos), false);
+          log(`${g.name} 留下看 ${os} 点，其余人去夺回 ${pu.site} 点`, 'call', team);
+        }
+      }
       const fl = grp.find(p => p.util.flash);
       if (fl) reqUtil(fl, 'flash', P(lerp(fl.x, S.center.x, 0.5), lerp(fl.y, S.center.y, 0.5)), G.time);
       const used = [];
@@ -1155,7 +1165,7 @@ function defenseTick(br, team) {
         const cand = HOLDS[pu.site].main.concat(HOLDS[pu.site].link).filter(h => used.every(u => D(u, h) > 2.5))
           .sort((a, b) => travelDist(p, a) - travelDist(p, b));
         const h = cand[0] || S.center; used.push(h);
-        setTask(p, goTask(h, h.aim || S.center, `夺回 ${pu.site}`, 'run'));
+        setTask(p, goTask(h, h.aim || S.center, `夺回 ${pu.site}`, 'run', { goT: G.time }));
         p.utilReq.push({ type: 'dash', at: null, time: G.time + 0.6 });
       });
       if (!freeStall(br, team)) voiceCall(team, `人齐了，一起进${pu.site}`);
@@ -1204,10 +1214,26 @@ function defSmokeTick(br, team, ps) {
   }
 }
 function inSiteArea(p, site) { const z = zoneAt(p.x, p.y); return z && SITES[site].approach.includes(z.k); }
+// 回防集合点。v14.1 固定的集合点不顺路（要多跑 5 格以上再折回来）时，就在去包点的路上、包点还看不到的地方集合
 function nearestRetake(p, site) {
-  let best = SITES[site].retake[0], bd = 1e9;
-  for (const r of SITES[site].retake) { const d = travelDist(p, r); if (d < bd) { bd = d; best = r; } }
-  return best;
+  const S = SITES[site], H = [...HOLDS[site].main, ...HOLDS[site].link];
+  let best = S.retake[0], bd = 1e9;
+  for (const r of S.retake) { const d = travelDist(p, r); if (d < bd) { bd = d; best = r; } }
+  const near = q => H.reduce((a, h) => { const d = travelDist(q, h); return d < a.d ? { d, h } : a; }, { d: 1e9, h: null });
+  const n = near(p);
+  if (!n.h || inSiteArea(p, site) || bd + near(best).d <= n.d + 5) return best;
+  const eyes = [S.center, ...H], path = findPath(p, n.h) || [];
+  let out = P(p.x, p.y), c = p;
+  for (const q of path) {
+    const k = Math.max(1, Math.ceil(D(c, q)));
+    for (let i = 1; i <= k; i++) {
+      const m = P(lerp(c.x, q.x, i / k), lerp(c.y, q.y, i / k));
+      if (D(m, n.h) < 6 || eyes.some(e => losGrid(m.x, m.y, e.x, e.y))) return out;
+      if (walkP(m.x, m.y)) out = P((m.x | 0) + 0.5, (m.y | 0) + 0.5);
+    }
+    c = q;
+  }
+  return out;
 }
 
 // ---- 保枪的经济判断（逐人）----
