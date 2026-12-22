@@ -16,6 +16,7 @@ function unIso(X, Y) {
   return P(VIEW.cx + xr * VIEW.c + yr * VIEW.s, VIEW.cy - xr * VIEW.s + yr * VIEW.c);
 }
 const R = {
+  tagSlot: new Map(), tagRound: -1, tagMap: '', tagTime: -1, tagSeed: -1, textW: new Map(),
   cv: null, ctx: null, dpr: 1, w: 0, h: 0,
   cam: { x: 80, y: 470, z: 0.6 }, fit: null, follow: -1,
   cones: true, labels: true, floor: null, diag: null, drag: null, view: -1, zonePaths: null,
@@ -128,6 +129,7 @@ function buildDiagonals() {
 
 // 换图后重建地面、墙体和区域缓存
 function rebuildRenderMap() {
+  resetTags();
   if (!R.cv) return;
   VIEW.cx = MW / 2; VIEW.cy = MH / 2;
   R.floor = buildFloor(); R.diag = buildDiagonals(); R.diagYaw = VIEW.yaw; R.zonePaths = null;
@@ -177,7 +179,7 @@ function initRender(canvas) {
   canvas.addEventListener('dblclick', () => resetCam());
 }
 // 复位：转回默认角度、看全图、重新打开导播
-function resetCam() { R.follow = -1; R.yawT = 0; setDirector(true); fitCam(true); if (typeof onSelect === 'function') onSelect(-1); }
+function resetCam() { resetTags(); R.follow = -1; R.yawT = 0; setDirector(true); fitCam(true); if (typeof onSelect === 'function') onSelect(-1); }
 function rotateBy(k) { R.yawT = Math.round(R.yawT / (Math.PI / 2)) * (Math.PI / 2) + k * Math.PI / 2; }
 function setDirector(on) {
   R.dir.on = on; R.dir.nextT = 0; R.dir.shot = null; R.dir.slowK = 1;
@@ -339,7 +341,7 @@ function pickShot() {
       if (!best || sc > best.sc) best = { sc, grp, s };
     }
     const z = zoneAt(Math.floor(best.s.x), Math.floor(best.s.y));
-    return { pri: clutch ? 90 : 50 + best.sc, key: clutch || sp.state === 'planted' && nA + nD <= 4, label: (clutch ? '残局交火' : '交火') + (z ? ' · ' + z.n : ''), pts: shotPoints(best.grp) };
+    return { focus: best.s.id, pri: clutch ? 90 : 50 + best.sc, key: clutch || sp.state === 'planted' && nA + nD <= 4, label: (clutch ? '残局交火' : '交火') + (z ? ' · ' + z.n : ''), pts: shotPoints(best.grp) };
   }
   if (sp.state === 'planted') return { pri: 45, label: clutch ? `残局 ${nA}v${nD} · 守包` : '下包后', pts: shotPoints(near(sp, 20)).concat([P(sp.x, sp.y)]) };
   const br = G.brains[G.atk];
@@ -408,19 +410,112 @@ const CALL_LABEL = {
   askFlash: '给闪', contact: '齐拉', gamble: '反清', lowHp: '残血',
   opWhiff: '狙空', utilOut: '已交', cancel: '转点', retake: '等齐'
 };
-function drawTeamLayer(g, view, shown) {
+const TAG_FONT = '600 11px "Barlow Condensed", system-ui, sans-serif';
+function resetTags() {
+  R.tagSlot.clear(); R.textW.clear();
+  R.tagRound = G?.round ?? -1; R.tagMap = MAP_ID;
+  R.tagTime = G?.time ?? -1; R.tagSeed = G?.seed ?? -1;
+}
+function layoutTags(g, V, shown) {
+  const now = G.time, items = [], boxes = [];
+  g.save(); g.font = TAG_FONT;
+  const width = label => {
+    if (!R.textW.has(label)) R.textW.set(label, Math.ceil(g.measureText(label).width) + 8);
+    return Math.max(28, R.textW.get(label));
+  };
+  for (const p of G.players) {
+    if (!shown[p.id]) continue;
+    const foe = V >= 0 && p.team !== V;
+    const badge = showingBait(p, now) ? (foe ? '拆包' : '假拆') : p.defusing ? '拆包' : p.planting ? '下包' :
+      !foe && p.dodge ? '背闪' : !foe && p.tradeEnd > now ? '补枪' : p.pickupEnd > now ? '拾枪' : p.reloadUntil ? '换弹' : '';
+    const action = p.planting || p.defusing || showingBait(p, now);
+    const focus = R.follow === p.id || (R.follow < 0 && R.dir.on && R.dir.shot?.focus === p.id);
+    const tier = action ? 0 : focus || now - p.lastShotT < 1.2 || p.tgtId >= 0 ? 1 : 2;
+    items.push({ p, pos: p, foe, tier, suffix: badge ? ' · ' + badge : '', alpha: 1 });
+  }
+  if (V >= 0 && G.phase === 'live') for (const c of contactsOf(V, 14)) {
+    if (shown[c.id]) continue;
+    const age = now - c.t;
+    items.push({ p: byId(c.id), pos: c, foe: true, tier: 3, alpha: 0.9 * (1 - age / 14),
+      suffix: ' · ' + (SRC_GLYPH[c.src] || '') + ' ' + age.toFixed(0) + 's' });
+  }
+  items.sort((a, b) => a.tier - b.tier || a.p.id - b.p.id);
+  for (const item of items) {
+    const { p, pos, foe, tier, suffix } = item;
+    const [ax, ay] = toScreen(pos.x, pos.y);
+    if (ax < 0 || ax > R.w || ay < 0 || ay > R.h) continue;
+    const extra = !foe && (p.planting || p.defusing) ? 18 : 0;
+    const h = (foe ? 13 : 21) + extra, stepY = Math.max(22, h + 3);
+    const y0 = ay - 25 * R.cam.z - 24 + h / 2 - extra;
+    let label = p.name + suffix, w = width(label);
+    function slots() {
+      const up = -Math.round(stepY * 0.45);
+      return [[0, 0], [0, -stepY], [-w / 2 - 8, up], [w / 2 + 8, up], [0, -2 * stepY], [0, Math.round(stepY * 0.95)]]
+        .map(([dx, dy]) => ({ x: clamp(ax + dx, 4 + w / 2, R.w - 4 - w / 2),
+          y: clamp(y0 + dy, 14 + h / 2, R.h - 6 - h / 2) }));
+    }
+    const free = q => !boxes.some(b => Math.abs(b.x - q.x) < (w + b.w) / 2 + 1 && Math.abs(b.y - q.y) < (h + b.h) / 2 + 1);
+    const key = (tier === 3 ? 'g' : 'p') + p.id, prev = R.tagSlot.get(key);
+    let candidates = slots(), slot = prev?.slot ?? 0, freeN = 0;
+    if (!free(candidates[slot])) slot = candidates.findIndex(free);
+    else if (slot && free(candidates[0])) {
+      freeN = prev.freeN + 1;
+      if (freeN >= 12) { slot = 0; freeN = 0; }
+    }
+    if (slot < 0 && tier >= 2) {
+      item.alpha *= 0.55; label = p.name.slice(0, 2) + (tier === 3 ? '' : suffix);
+      w = width(label); candidates = slots(); slot = candidates.findIndex(free);
+    }
+    slot = Math.max(0, slot);
+    R.tagSlot.set(key, { slot, freeN });
+    boxes.push({ ...item, ...candidates[slot], ax, y0, w, h, label, extra, slot });
+  }
+  g.restore();
+  return boxes;
+}
+function drawTags(g, tags) {
+  const now = G.time;
+  g.save(); g.font = TAG_FONT; g.textAlign = 'center';
+  for (const b of tags) {
+    if (Math.hypot(b.x - b.ax, b.y - b.y0) <= 6) continue;
+    g.strokeStyle = '#18242e88'; g.lineWidth = 1; g.globalAlpha = b.alpha;
+    g.beginPath(); g.moveTo(b.x, b.y); g.lineTo(b.ax, b.y0 + b.h / 2 + 3); g.stroke();
+  }
+  for (let i = tags.length - 1; i >= 0; i--) {
+    const { p, x: sx, y, w, h, label, foe, alpha, tier, extra, suffix } = tags[i];
+    const top = y - h / 2 + extra + 10;
+    g.globalAlpha = alpha;
+    g.fillStyle = 'rgba(20,14,10,0.55)';
+    g.fillRect(sx - w / 2, top - 10, w, 13);
+    g.fillStyle = tier === 3 ? TEAMS[p.team].light : suffix ? '#fff0b2' : '#fff';
+    g.fillText(label, sx, top);
+    if (foe) continue;
+    if (p.blindUntil > now || p.reloadUntil > now) {
+      const blind = p.blindUntil > now;
+      const k = blind ? (p.blindUntil - now) / (p.blindDur || 0.4) :
+        1 - (p.reloadUntil - now) / WEAPONS[p.weapon].reload;
+      g.fillStyle = blind ? '#fff' : '#ffd677'; g.fillRect(sx - 14, top + 9, 28 * clamp(k, 0, 1), 2);
+    }
+    g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(sx - 14, top + 3, 28, 4);
+    g.fillStyle = p.hp > 50 ? '#7ee081' : p.hp > 25 ? '#ffd166' : '#ff5a4a';
+    g.fillRect(sx - 14, top + 3, 28 * p.hp / 100, 4);
+    if (p.armor > 0) { g.fillStyle = '#9fd3ff'; g.fillRect(sx - 14, top + 7, 28 * p.armor / 50, 2); }
+    if (p.planting || p.defusing) {
+      const k = p.planting ? p.plantProg / RULES.plantTime : G.spike.defProg / RULES.defuseTime;
+      g.strokeStyle = p.planting ? '#ff9d2e' : '#7ee081'; g.lineWidth = 3;
+      g.beginPath(); g.arc(sx, top - 19, 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k); g.stroke();
+    }
+  }
+  g.restore();
+}
+
+function drawTeamLayer(g, view, shown, occupied) {
   if (G.phase !== 'live') return { ghosts: [], marks: [] };
   const marks = [], links = [], rings = [], ghosts = [];
-  const z = R.cam.z, occupied = [];
-  for (const p of G.players) if (shown[p.id]) {
-    const [x, y] = toScreen(p.x, p.y);
-    occupied.push({ x, y: y - 13 * z - 10, w: 42, h: 16 + 13 * z });
-    if (p.planting || p.defusing) occupied.push({ x, y: y - 25 * z - 34, w: 9, h: 9 });
-  }
+  const z = R.cam.z;
   if (view >= 0) for (const c of contactsOf(view, 14)) {
     if (shown[c.id]) continue;
     const [x, y] = toScreen(c.x, c.y);
-    occupied.push({ x, y: y - 13 * z - 10, w: 52, h: 16 + 13 * z });
     ghosts.push({ c, e: byId(c.id), age: G.time - c.t });
     // 不改写 AI 的快照，在两次团队思考之间也平滑扩散。
     const info = { ...c };
@@ -495,6 +590,8 @@ function drawTeamMarks(g, marks) {
 }
 
 function renderFrame() {
+  if (R.tagRound !== G.round || R.tagMap !== MAP_ID || R.tagSeed !== G.seed || G.time < R.tagTime) resetTags();
+  R.tagTime = G.time;
   const g = R.ctx, now = G.time;
   const rdt = R.frameDelta ?? DT;
   // 平滑转动：保持屏幕中心看的那个地面点不动
@@ -538,7 +635,9 @@ function renderFrame() {
     }
     g.globalAlpha = 1;
   }
-  const { ghosts, marks } = drawTeamLayer(g, V, shown);
+  const tags = layoutTags(g, V, shown);
+  const occupied = tags.map(({ x, y, w, h }) => ({ x, y, w: w / 2, h: h / 2 }));
+  const { ghosts, marks } = drawTeamLayer(g, V, shown, occupied);
   // 尸体、燃烧、绊线、包、视野锥（地面层）
   for (const c of G.corpses) {
     if (V >= 0 && c.team !== V && !c.known?.[V]) continue;
@@ -849,50 +948,8 @@ function renderFrame() {
       }
     });
   }
-  g.font = '600 11px "Barlow Condensed", system-ui, sans-serif';
-  g.textAlign = 'center';
-  for (const gh of ghosts) {
-    const [sx, sy] = toScreen(gh.c.x, gh.c.y);
-    const top = sy - 25 * R.cam.z - 14;
-    const txt = `${gh.e.name} · ${SRC_GLYPH[gh.c.src] || ''} ${gh.age.toFixed(0)}s`;
-    g.globalAlpha = 0.9 * (1 - gh.age / 14);
-    g.fillStyle = 'rgba(20,14,10,0.5)';
-    const tw = g.measureText(txt).width + 8;
-    g.fillRect(sx - tw / 2, top - 10, tw, 13);
-    g.fillStyle = TEAMS[gh.e.team].light;
-    g.fillText(txt, sx, top);
-    g.globalAlpha = 1;
-  }
-  for (const p of G.players) {
-    if (!shown[p.id]) continue;
-    const [sx, sy] = toScreen(p.x, p.y);
-    const top = sy - 25 * R.cam.z - 14;
-    g.fillStyle = 'rgba(20,14,10,0.55)';
-    const foe = V >= 0 && p.team !== V;
-    const badge = showingBait(p, now) ? (foe ? '拆包' : '假拆') : p.defusing ? '拆包' : p.planting ? '下包' :
-      !foe && p.dodge ? '背闪' : !foe && p.tradeEnd > now ? '补枪' : p.pickupEnd > now ? '拾枪' : p.reloadUntil ? '换弹' : '';
-    const label = badge ? p.name + ' · ' + badge : p.name;
-    const tw = g.measureText(label).width + 8;
-    g.fillRect(sx - tw / 2, top - 10, tw, 13);
-    g.fillStyle = badge ? '#fff0b2' : '#fff'; g.fillText(label, sx, top);
-    if (foe) continue;
-    if (p.blindUntil > now || p.reloadUntil > now) {
-      const blind = p.blindUntil > now;
-      const k = blind ? (p.blindUntil - now) / (p.blindDur || 0.4) :
-        1 - (p.reloadUntil - now) / WEAPONS[p.weapon].reload;
-      g.fillStyle = blind ? '#fff' : '#ffd677'; g.fillRect(sx - 14, top + 11, 28 * clamp(k, 0, 1), 2);
-    }
-    g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(sx - 14, top + 4, 28, 4);
-    g.fillStyle = p.hp > 50 ? '#7ee081' : p.hp > 25 ? '#ffd166' : '#ff5a4a';
-    g.fillRect(sx - 14, top + 4, 28 * p.hp / 100, 4);
-    if (p.armor > 0) { g.fillStyle = '#9fd3ff'; g.fillRect(sx - 14, top + 8, 28 * p.armor / 50, 2); }
-    if (p.planting || p.defusing) {
-      const k = p.planting ? p.plantProg / RULES.plantTime : G.spike.defProg / RULES.defuseTime;
-      g.strokeStyle = p.planting ? '#ff9d2e' : '#7ee081'; g.lineWidth = 3;
-      g.beginPath(); g.arc(sx, top - 20, 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k); g.stroke();
-    }
-  }
   drawTeamMarks(g, marks);
+  drawTags(g, tags);
   // 导播状态
   if (R.dir.on && R.follow < 0 && G.phase === 'live') {
     const slow = R.dir.slowK < 1;

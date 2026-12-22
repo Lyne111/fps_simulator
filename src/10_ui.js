@@ -49,6 +49,13 @@ function buildUI() {
 }
 function onSelect(id) { UI.cards.forEach((c, i) => c.el.classList.toggle('sel', i === id)); }
 
+function cardIntent(p) {
+  const now = G.time;
+  const state = p.blindUntil > now ? '致盲' : p.dodge ? '背闪' : showingBait(p, now) ? '假拆' :
+    p.soundMask ? '借声' : p.antiFlash ? '防闪' : now < p.baitOpUntil ? '骗狙' : p.reloadUntil ? '换弹' : p.switchUntil > now ? '转火' : p.tagUntil > now ? '受击' : '';
+  const text = p.intent.replace(/（[^）]*）/g, '').replace('静步 · ', '◦');
+  return ((state && !text.includes(state) ? state + ' · ' : '') + text).split(' · ').slice(0, 2).join(' · ');
+}
 function updateUI() {
   const now = G.time;
   // 顶部
@@ -149,10 +156,8 @@ function updateUI() {
     c.el.classList.toggle('paired', own && p.alive && G.phase === 'live' && G.comms.some(call =>
       call.team === p.team && now - call.t < 1.4 && call.to != null && call.from != null &&
       (call.from === p.id || call.to === p.id) && byId(call.from).alive && byId(call.to).alive));
-    const state = p.blindUntil > now ? '致盲' : p.dodge ? '背闪' : showingBait(p, now) ? '假拆' :
-      p.soundMask ? '借声' : p.antiFlash ? '防闪' : now < p.baitOpUntil ? '骗狙' : p.reloadUntil ? '换弹' : p.switchUntil > now ? '转火' : p.tagUntil > now ? '受击' : '';
     c.intent.textContent = !p.alive ? '阵亡' : !own ? '对手' : G.phase === 'buy' ? '购买中' :
-      (state && !p.intent.includes(state) ? state + ' · ' : '') + p.intent;
+      cardIntent(p);
     const uk = foe ? prefix : prefix + Object.entries(ROLES[p.role].util).map(([k, max]) => k + (p.util[k] || 0)).join();
     if (uk !== c.utKey) {
       c.utKey = uk;
@@ -295,7 +300,7 @@ function boot(saved) {
   if (saved.director === false) setDirector(false); else onDirector(true);
   $('vw0').textContent = TEAMS[0].name; $('vw1').textContent = TEAMS[1].name;
   const setView = v => {
-    R.view = v;
+    R.view = v; resetTags();
     const p = G.players[R.follow];
     if (p && v >= 0 && (!p.alive || !teamSees(v, p))) { R.follow = -1; onSelect(-1); }
     R.dir.shot = null; R.dir.nextT = 0; R.dir.label = ''; R.dir.slowK = 1;
