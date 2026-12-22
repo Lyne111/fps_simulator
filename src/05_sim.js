@@ -54,7 +54,37 @@ function reportContact(team, e, src, dist = 0, by = -1) {
   if (src === 'heard' && prev && prev.src !== 'heard' && G.time - prev.t < 1.2) return;
   // 声音定位有误差：越远越不准
   const err = src === 'heard' ? 0.6 + dist * 0.09 : src === 'shot' ? 0.5 + dist * 0.02 : 0;
-  if (prev && prev.t === G.time && err > 0) return;
+  // 同一声枪响只采样一次误差，每个听者都能立刻使用自己的听觉和上板。
+  const same = prev?.t === G.time;
+  let byMask = by >= 0 ? 1 << by : 0;
+  if (same && prev.src === src) {
+    if (err > 0) {
+      if (byMask && !(prev.byMask & byMask)) {
+        prev.byMask |= byMask;
+        boardHeard(team, prev.x, prev.y, by);
+      }
+      return;
+    }
+    byMask |= prev.byMask;
+  }
+  // 同帧的目击不能让只听到枪声的人提前获得精确坐标。
+  if (same && err && !prev.anon) {
+    const shot = I.shots.get(e.id);
+    if (shot?.t === G.time) {
+      if (!(shot.byMask & byMask)) boardHeard(team, shot.x, shot.y, by);
+      shot.byMask |= byMask;
+      prev.sound = shot;
+      return;
+    }
+    const a = (G.time * 37 + e.id * 13) % (2 * Math.PI);
+    const sound = { id:e.id, x:e.x + Math.cos(a)*err, y:e.y + Math.sin(a)*err, t:G.time,
+      src, by, byMask, anon:true, err, h:[], hpEst:null, weaponKnown:null };
+    ageContact(sound);
+    prev.sound = sound;
+    I.shots.set(e.id, sound);
+    boardHeard(team, sound.x, sound.y, by);
+    return;
+  }
   if (src === 'heard' && (!prev || G.time - prev.t > 4)) { G.teamInfo[team].heard++; if (team === G.atk) G.rinfo.heardAtk++; else G.rinfo.heardDef++; }
   // 留着最近 1 秒的旧位置：队友还没处理完最新的，就先用他已经处理完的那条
   const h = prev ? prev.h : [];
@@ -65,7 +95,7 @@ function reportContact(team, e, src, dist = 0, by = -1) {
   const anon = src === 'heard' || src === 'shot';
   const seen = [...h, prev].findLast(q => q?.src === 'seen' && G.time - q.t < 1.5);
   const inherit = anon ? seen : prev;
-  const contact = { id: e.id, x: nx, y: ny, t: G.time, src, by, anon, err, run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, h,
+  const contact = { id: e.id, x: nx, y: ny, t: G.time, src, by, byMask, sound: same ? (prev.anon ? Object.assign({}, prev, { h: [] }) : prev.sound) : null, anon, err, run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, h,
     weaponKnown: src === 'seen' ? e.weapon : inherit?.weaponKnown ?? null,
     hpEst: inherit?.hpEst ?? null, bag: src === 'seen' && G.spike.carrier === e.id };
   if (src === 'seen' && (!prev || G.time - prev.t > 2)) G.fx.push({ k: 'call', team, x: nx, y: ny, t: G.time });
@@ -85,8 +115,14 @@ function reportContact(team, e, src, dist = 0, by = -1) {
 function knownBy(c, p) {
   if (!c) return null;
   const at = G.time - procDelay(p);
-  if (c.by === p.id || c.t <= at) return c;
-  for (let i = c.h.length - 1; i >= 0; i--) { const q = c.h[i]; if (q.by === p.id || q.t <= at) return q; }
+  const bit = 1 << p.id;
+  if (c.by === p.id || (c.byMask & bit) || c.t <= at) return c;
+  if (c.sound?.byMask & bit) return c.sound;
+  for (let i = c.h.length - 1; i >= 0; i--) {
+    const q = c.h[i];
+    if (q.by === p.id || (q.byMask & bit) || q.t <= at) return q;
+    if (q.sound?.byMask & bit) return q.sound;
+  }
   return null;
 }
 // 团队决策：以指挥处理完为准
@@ -505,6 +541,9 @@ function tradeDecision(m, k, victim, est) {
   if (WEAPONS[m.weapon].type === 'pistol' && gun && gun.type !== 'pistol') sc -= 0.15;
   // v12.3 能不能补上看角度：几步之内能不能拉出看到击杀者的角度
   const ta = tradeAngle(m, est);
+  if (m.task?.execute && D(m, victim) < 7 && ta <= 3.2 && m.hp >= 40 && m.id !== G.spike.carrier) {
+    sc += 0.25; reasons.push('跟进补枪');
+  }
   if (ta === Infinity) sc -= 0.6; else if (ta > 2.5) sc -= 0.2;
   // 交叉火力：击杀者附近还有其他已知敌人
   const cross = contactsFor(m, 3).filter(c => c.id !== k.id && D(c, est) < 9).length;

@@ -997,6 +997,9 @@ function spreadHold(p, t) {
     for (const sign of [1, -1]) {
       const q = sideStep(p, a, sign, m.planting ? 1.8 : 1.25);
       if (!q || D(q, m) < (m.planting ? 1.4 : 1.1)) continue;
+      // 侧移让开队友本人时也要避开他和其他队友已经预订的架枪点。
+      if (p.team !== G.atk && (matesOf(p).some(u => reserved(u).some(v => D(v, q) <= 1.6)) ||
+          (t.solo && coverScore(q.x | 0, q.y | 0) < 1))) continue;
       t.pos = q;
       p.spaceNext = G.time + 1;
       return;
@@ -1177,9 +1180,10 @@ function playerUpdate(p) {
   const tr = !p.task?.interrupt && p.trade && now < p.trade.until && byId(p.trade.id).alive && !p.saving ? p.trade : null;
   if (tr) {
     const c = knownBy(G.intel[p.team].c.get(tr.id), p);
-    if (c && c.t > tr.t0 && now - c.t < 1) {
+    if (c && c.t >= tr.t0 && c.t > (tr.updated ?? -99) && now - c.t < 1) {
       const redo = !tr.re && D(tr, c) > 2;
-      tr.x = c.x; tr.y = c.y; tr.t0 = c.t;
+      const q = navGoal(c);
+      tr.x = q.x; tr.y = q.y; tr.updated = c.t;
       if (redo && tr.act === 'swing') { tr.sw = wideSwing(p, tr); tr.re = true; }
     }
   }
@@ -1359,6 +1363,8 @@ function playerUpdate(p) {
         // 投掷道具
         for (let i = 0; i < p.utilReq.length; i++) {
           const u = p.utilReq[i];
+          // 进点补枪窗口里保持持枪，保留未到期的辅助请求。
+          if (tr?.act === 'swing' && u.why === 'exec' && u.type !== 'dash') continue;
           const noFoe = u.type !== 'dash' && !alive(1 - p.team).length;
           if (u === p.task?.fwdReq && D(p, p.task.pos) > 0.6) continue;
           if (!noFoe && (now < u.time || p.tapBurst === now)) continue;
@@ -1433,7 +1439,11 @@ function playerUpdate(p) {
           p.intent = p.utilReq.length ? '收身等道具' : '收身架回拉角';
           p.chase = null;
         } else if (tr && tr.act === 'swing') {
-          if (tr.sw === undefined) { tr.sw = wideSwing(p, tr); if (tr.sw) G.v10.swing++; }
+          if (tr.sw === undefined) {
+            // 搭档已打通过的枪线比绕另一侧大拉更快。近处沿阵亡点方向拉到能看见估计点为止。
+            const v = P(tr.vx, tr.vy);
+            tr.sw = p.task?.execute && D(p,v) < 6 && clearLine(p.x,p.y,v.x,v.y) &&
+              !losGrid(p.x,p.y,tr.x,tr.y) && losGrid(v.x,v.y,tr.x,tr.y) ? v : wideSwing(p, tr); if (tr.sw) G.v10.swing++; }
           if (tr.sw && D(p, tr.sw) < 0.3) tr.sw = null;
           moveTo = tr.sw || tr; mode = 'run';
           wantAim = ang(p, tr);
@@ -1468,7 +1478,7 @@ function playerUpdate(p) {
           if (p.jig?.out && !p.jig.atPre && now - (p.waitSmokeT ?? -9) < DT * 2 &&
               matesOf(p).some(m => D(p, m) < 1.2)) {
             p.jig = null; p.jiggle = null;
-            if (t?.kind === 'go') t.pos = P(p.x, p.y);
+            if (t?.kind === 'go') { t.pos = P(p.x, p.y); spaceDefense(p, t); }
           }
           if (p.jig) {
             // 前探小拉：静步摸到咽喉边，探出看一眼（或骗一枪），再跑回控图位
