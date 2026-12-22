@@ -187,6 +187,13 @@ function aimSkill(p, t) {
   if (t.speed > 1.5) ws *= 0.5;
   return clamp((p.st.aimS * ws + p.st.aimD * (1 - ws) + currentForm(p)) / 100, 0, 1);
 }
+const LOW_HEAD = 0.8, LOW_BODY = 0.5;
+function headShare(p, t, confirmed = false) {
+  let hs = 0.1 + 0.32 * aimSkill(p, t);
+  if (p.spray === 0) hs *= confirmed ? 1.31 : 1.25;
+  if (p.spray > 3) hs *= 0.6;
+  return clamp(hs, 0, 0.8);
+}
 function hitChance(p, t, d, w, confirmed = false) {
   const a = aimSkill(p, t);
   let pc = w.acc * (0.3 + 0.7 * a);
@@ -198,7 +205,7 @@ function hitChance(p, t, d, w, confirmed = false) {
   if (t.speed > 2.4) pc *= 0.9;
   if (t.jiggle && G.time < t.jiggle.until) pc *= 0.45; // 小拉：一闪而过很难打中
   if (t.dashUntil > G.time) pc *= 0.6;
-  if (coverBetween(p, t)) pc *= 0.62;
+  if (coverBetween(p, t)) { const s = headShare(p, t, confirmed); pc *= LOW_HEAD * s + LOW_BODY * (1 - s); }
   if (G.time < p.blindUntil) pc *= 0.08;
   if (p.stillT > 0.8) pc *= 1.12;                                  // 站定架枪，准星更稳
   else if (p.stillT < 0.2) pc *= 0.7 + 0.28 * (p.st.stop / 100);  // 刚急停：急停越好越准
@@ -250,12 +257,9 @@ function fire(p, t, confirm = false) {
   const hit = rng() < hc;
   let tx = t.x, ty = t.y, head = false;
   if (hit) {
-    const a = aimSkill(p, t);
-    let hs = 0.1 + 0.32 * a;
-    if (p.spray === 0) hs *= confirmed ? 1.31 : 1.25;
-    if (p.spray > 3) hs *= 0.6;
-    if (coverBetween(p, t)) hs *= 1.6;
-    head = rng() < clamp(hs, 0, 0.8);
+    let hs = headShare(p, t, confirmed);
+    if (coverBetween(p, t)) hs = LOW_HEAD * hs / (LOW_HEAD * hs + LOW_BODY * (1 - hs));
+    head = rng() < hs;
     let dmg = head ? w.head : w.body;
     if (d > w.eff * 1.2) dmg = Math.round(dmg * w.falloff);
     p.stats.hits++; if (head) p.stats.hs++;
@@ -293,15 +297,14 @@ function flashThreat(p, pr) {
 function flashCover(p, from, thrower) {
   const th = [P(from.x, from.y)].concat(contactsFor(p, 3).filter(c => D(c, p) < 30).map(c => P(c.x, c.y)));
   if (thrower) th.push(P(thrower.x, thrower.y));
-  let best = null, bd = 99;
+  let best = null, bd = 99, part = null, pd = 99;
   for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
     const x = Math.floor(p.x) + dx + 0.5, y = Math.floor(p.y) + dy + 0.5, d = Math.hypot(x - p.x, y - p.y);
-    if (d > 3.6 || d >= bd || !walkP(x, y) || !clearLine(p.x, p.y, x, y)) continue;
-    if (th.some(t => losGrid(x, y, t.x, t.y))) continue;
+    if (d > 3.6 || d >= bd || !walkP(x, y) || losGrid(x, y, from.x, from.y) || !clearLine(p.x, p.y, x, y)) continue;
+    if (th.some(t => losGrid(x, y, t.x, t.y))) { if (d < pd) { pd = d; part = { x, y, open: true }; } continue; }
     bd = d; best = P(x, y);
   }
-  if (!best) { const a = ang(from, p); const q = P(p.x + Math.cos(a) * 2.5, p.y + Math.sin(a) * 2.5); if (walkP(q.x, q.y)) best = q; }
-  return best;
+  return best || part;
 }
 function fireBlind(p, c) {
   const w = WEAPONS[p.weapon];

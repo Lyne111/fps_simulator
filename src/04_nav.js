@@ -197,11 +197,17 @@ function coverBetween(s, t) {
   }
   return false;
 }
-function coverScore(x, y) {
+function crowdScore(x, y) {
   let c = 0;
   for (const [dx, dy] of N8) { const t = grid[(y + dy) * MW + x + dx]; if (t !== T_FLOOR) c += t === T_CRATE || t === T_LOW ? 1.3 : 1; }
   return c;
 }
+function coverScore(x, y) {
+  let c = 0;
+  for (const [dx, dy] of N8) { const t = grid[(y + dy) * MW + x + dx]; if (t === T_WALL) c += 1; else if (t === T_CRATE) c += 1.3; }
+  return c;
+}
+const halfToward = (q, to) => coverBetween(to, q) ? 1 : 0;
 
 // ---- 预计算：防守架点 ----
 function genHolds(rects, target, minD, maxD, maxN, avoid = []) {
@@ -214,7 +220,7 @@ function genHolds(rects, target, minD, maxD, maxN, avoid = []) {
       if (d < minD || d > maxD) continue;
       if (!losGrid(c.x, c.y, target.x, target.y)) continue;
       const cs = coverScore(x, y);
-      if (cs > 5) continue; // 太挤
+      if (crowdScore(x, y) > 5) continue; // 太挤
       // 不站能被对方纵深看到的位置（avoid 为矩形区域）
       let exp = false;
       for (const r of avoid) {
@@ -223,7 +229,7 @@ function genHolds(rects, target, minD, maxD, maxN, avoid = []) {
         if (exp) break;
       }
       if (exp) continue;
-      const sc = cs * 0.55 + (1 - Math.abs(d - (minD + maxD) / 2) / maxD) * 2 + (cs >= 1 ? 0.8 : 0);
+      const sc = cs * 0.55 + (1 - Math.abs(d - (minD + maxD) / 2) / maxD) * 2 + (cs >= 1 ? 0.8 : 0) + halfToward(c, target) * 0.5;
       cands.push({ x: c.x, y: c.y, sc, aim: target });
     }
   cands.sort((a, b) => b.sc - a.sc);
@@ -255,9 +261,9 @@ function genBothHolds(k, avoid) {
     const cs = coverScore(x, y);
     if (da <= 1.5) {
       const bis = am + adiff(am, ang(c, l)) / 2;
-      deep.push({ x: c.x, y: c.y, aim: P(c.x + Math.cos(bis) * 6, c.y + Math.sin(bis) * 6), ent: 'both', sc: cs * 0.5 + (1.5 - da) * 1.2 + Math.min(dm, dl) * 0.1 });
+      deep.push({ x: c.x, y: c.y, aim: P(c.x + Math.cos(bis) * 6, c.y + Math.sin(bis) * 6), ent: 'both', sc: Math.min(cs, 3) * 0.5 + (cs >= 1 ? 1 : 0) + (1.5 - da) * 1.2 + Math.min(dm, dl) * 0.1 });
     } else {
-      wide.push({ x: c.x, y: c.y, aim: m, watch: [m, l], ent: 'both', sc: cs * 0.5 - (dm + dl) * 0.08 });
+      wide.push({ x: c.x, y: c.y, aim: m, watch: [m, l], ent: 'both', sc: Math.min(cs, 3) * 0.5 + (cs >= 1 ? 3 : 0) + (halfToward(c, m) + halfToward(c, l)) * 0.4 - (dm + dl) * 0.08 });
     }
   }
   const top = list => { list.sort((a, b) => b.sc - a.sc); const out = []; for (const c of list) { if (out.every(o => D(o, c) > 2.2)) out.push(c); if (out.length >= 5) break; } return out; };
@@ -360,7 +366,7 @@ function fixStaging() {
     const dc = travelDist(E.choke, spawn);
     let best = null, bd = 1e9;
     for (let y = Math.floor(E.choke.y) - 16; y < E.choke.y + 16; y++) for (let x = Math.floor(E.choke.x) - 16; x < E.choke.x + 16; x++) {
-      if (!walk(x, y) || coverScore(x, y) > 4) continue;
+      if (!walk(x, y) || crowdScore(x, y) > 4) continue;
       const c = P(x + 0.5, y + 0.5), d = D(c, E.choke);
       if ((c.x - E.choke.x) * E.dir.x + (c.y - E.choke.y) * E.dir.y < -2) continue; // 进攻方一侧
       if (d < 3 || d > 14) continue;
@@ -385,7 +391,7 @@ function genPostPlant(spike, site) {
       if (d < 4.5 || d > 15) continue;
       if (!losGrid(c.x, c.y, spike.x, spike.y)) continue;
       const cs = coverScore(x, y);
-      if (cs > 5) continue;
+      if (crowdScore(x, y) > 5) continue;
       // 远离防守方回防入口
       let exp = 0;
       for (const rp of S.retake) if (losGrid(c.x, c.y, rp.x, rp.y)) exp++;
@@ -447,11 +453,11 @@ function coverSpot(pos, watch, team) {
     for (let y = y0 - 3; y <= y0 + 3; y++) for (let x = x0 - 3; x <= x0 + 3; x++) {
       if (!walk(x, y)) continue;
       const cs = coverScore(x, y);
-      if (cs < 1 || cs > 5) continue;
+      if (cs < 1 || crowdScore(x, y) > 5) continue;
       const d = Math.hypot(x - x0, y - y0);
       if (d > 3.2 || !clearLine(x0 + 0.5, y0 + 0.5, x + 0.5, y + 0.5)) continue;
       if (ws.length && !sees(x, y)) continue;
-      let sc = Math.min(cs, 3) - d * 0.55 + ws.slice(1).filter(w => losGrid(x + 0.5, y + 0.5, w.x, w.y)).length * 0.6;
+      let sc = Math.min(cs, 3) - d * 0.55 + (ws[0] ? halfToward(P(x + 0.5, y + 0.5), ws[0]) * 0.4 : 0) + ws.slice(1).filter(w => losGrid(x + 0.5, y + 0.5, w.x, w.y)).length * 0.6;
       if (isDef && exposure[y * MW + x]) sc -= 1.5;
       if (sc > bs) { bs = sc; best = P(x + 0.5, y + 0.5); }
     }

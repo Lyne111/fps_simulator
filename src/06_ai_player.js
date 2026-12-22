@@ -808,7 +808,7 @@ function escortGate(p, now) {
   return p.task?.kind === 'plant' || p.task?.execute ? 2 : 0;
 }
 function recoveringFlash(p, now) {
-  return p.blindCover && now < (p.postBlindUntil || 0);
+  return p.blindCover && !p.blindCover.open && now < (p.postBlindUntil || 0);
 }
 function dashReady(p, now) {
   const t = p.task;

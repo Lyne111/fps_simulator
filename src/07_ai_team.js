@@ -603,8 +603,8 @@ function ppCands(spike, site) {
       if (!walk(x, y)) continue;
       const c = P(x + 0.5, y + 0.5), d = D(c, spike);
       if (d < 4 || d > 17 || !losGrid(c.x, c.y, spike.x, spike.y)) continue;
-      const cs = coverScore(x, y);
-      if (cs > 5) continue;
+      const cs = Math.min(coverScore(x, y), 3) + S.retake.reduce((n, rp) => Math.max(n, halfToward(c, rp)), 0) * 0.5;
+      if (crowdScore(x, y) > 5) continue;
       const sees = S.retake.map((rp, i) => D(c, rp) < 24 && losGrid(c.x, c.y, rp.x, rp.y) ? i : -1).filter(i => i >= 0);
       out.push({ x: c.x, y: c.y, d, cs, sees, dr: S.retake.map(rp => D(c, rp)) });
     }
@@ -661,7 +661,7 @@ function setupPostPlant(br, team, why = '') {
     for (const ri of [0, 1]) {
       if (!rest.length) break;
       const rp = S.retake[ri];
-      const c = cands.filter(q => q.sees.includes(ri) && free(q)).sort((a, b) => (a.sees.length - b.sees.length) * 1.5 + a.cs * 0.5 - b.cs * 0.5 + (Math.abs(a.d - 9) - Math.abs(b.d - 9)) * 0.2);
+      const c = cands.filter(q => q.sees.includes(ri) && free(q)).sort((a, b) => (a.sees.length - b.sees.length) * 1.5 + (b.cs - a.cs) * 0.5 + (Math.abs(a.d - 9) - Math.abs(b.d - 9)) * 0.2);
       const q = c[0];
       if (!q) continue;
       const p = nearest(q, rest); rest = rest.filter(x => x !== p);
@@ -671,7 +671,7 @@ function setupPostPlant(br, team, why = '') {
   }
   // 剩下的人：远一点、掩体好、能看包（拖时间）
   for (const p of rest) {
-    const c = cands.filter(free).sort((a, b) => a.cs - b.cs + (b.d - a.d) * 0.15 + (a.sees.length - b.sees.length) * 0.8);
+    const c = cands.filter(free).sort((a, b) => b.cs - a.cs + (b.d - a.d) * 0.15 + (a.sees.length - b.sees.length) * 0.8);
     const q = c[0];
     if (!q) { setTask(p, goTask(G.spike, G.spike, '守包', 'auto')); continue; }
     // 准星架在回防会来的入口上，而不是对着包（回防的人是从入口拉出来的）
