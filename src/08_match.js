@@ -86,6 +86,29 @@ function buy(team) {
   voiceCall(team, ECON_SAY[econ], 'eco');
   const pay = (p, c) => { p.money -= c; };
   for (const p of ps) p.w0 = p.weapon;
+  // 优先预留自己的主武器和护甲，再给买不起步枪的队友发枪。保留枪械不折现。
+  if (econ === 'full' || econ === 'bonus' || econ === 'force') {
+    const rifle = WEAPONS.falcon.price;
+    const surplus = p => {
+      const own = RIFLES.includes(p.weapon) ? 0 :
+        p.role === 'awp' && econ === 'full' && p.money >= WEAPONS.longbow.price + ARMOR.light.price
+          ? WEAPONS.longbow.price : rifle;
+      const armor = econ === 'force' ? ARMOR.light : ARMOR.heavy;
+      return p.money - own - (p.armor < armor.v ? armor.price : 0);
+    };
+    const need = ps.filter(p => !RIFLES.includes(p.weapon) &&
+      p.money < rifle + (econ === 'bonus' ? 0 : ARMOR.light.price));
+    for (const p of need.sort((a, b) => a.money - b.money)) {
+      const giver = ps.filter(q => q !== p && surplus(q) >= rifle)
+        .sort((a, b) => surplus(b) - surplus(a))[0];
+      if (!giver) break;
+      pay(giver, rifle);
+      p.weapon = 'falcon';
+      G.rinfo.gifts = (G.rinfo.gifts || 0) + 1;
+      say(team, giver, `${p.name}，给你买了把${WEAPONS.falcon.name}`, 'eco');
+      log(`${giver.name} 给 ${p.name} 买了一把猎隼`, 'eco', team);
+    }
+  }
   for (const p of ps) {
     const m = () => p.money;
     if (econ === 'pistol') {
@@ -101,7 +124,7 @@ function buy(team) {
         else if (m() >= 1600 + 400) { p.weapon = 'viper'; pay(p, 1600); }
         else if (m() >= 800 && p.weapon === 'pistol') { p.weapon = 'magnum'; pay(p, 800); }
       }
-      if (p.armor < 50 && m() >= 1000) { pay(p, 1000 - (p.armor >= 25 ? 0 : 0)); p.armor = 50; }
+      if (p.armor < 50 && m() >= 1000) { pay(p, ARMOR.heavy.price); p.armor = 50; }
       else if (p.armor < 25 && m() >= 400) { p.armor = 25; pay(p, 400); }
       continue;
     }
@@ -123,14 +146,6 @@ function buy(team) {
     }
     // eco：存钱，钱多的人买把手枪
     if (p.weapon === 'pistol' && m() > 2600) { p.weapon = 'sentry'; pay(p, 500); }
-  }
-  // 有钱的队友帮买枪
-  if (econ === 'full') {
-    for (const p of ps) {
-      if (RIFLES.includes(p.weapon)) continue;
-      const rich = ps.filter(q => q.money >= 2900).sort((a, b) => b.money - a.money)[0];
-      if (rich) { rich.money -= 2900; if (p.weapon === 'viper') p.money += 1600; p.weapon = 'falcon'; say(team, rich, `${p.name}，给你买了把${WEAPONS.falcon.name}`, 'eco'); log(`${rich.name} 给 ${p.name} 买了一把猎隼`, 'eco', team); }
-    }
   }
   for (const p of ps) { p.mag = WEAPONS[p.weapon].mag; p.ammo = WEAPONS[p.weapon].reserve; p.dry = false; if (p.weapon !== p.w0) p.pickedW = false; }
 }
@@ -264,6 +279,8 @@ function endRound(win, reason) {
     if (G.rinfo.pm) for (const m in G.rinfo.pm) { G.v12.pairR[m][0]++; if (win !== G.atk) G.v12.pairR[m][1]++; }
     for (const p of G.players) if (p.alive && p.saving) G.v11.saveOK[p.team === G.atk ? 0 : 1]++; }
   for (const p of G.players) {
+    if (Math.abs(currentForm(p)) >= 2) G.rinfo.formSwing = (G.rinfo.formSwing || 0) + 1;
+    p.confidence = clamp(p.confidence * 0.55 - (!p.alive && !p.roundKills ? 1 : 0), -3, 3);
     p.stats.rounds++;
     p.stats.cs += p.roundDmg + MULTI[Math.min(5, p.roundKills)] + (p.stats.plants || 0) * 0;
     if (p.team === win) p.money += RULES.winBonus;

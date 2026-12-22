@@ -324,6 +324,74 @@ function pickupTick(p, now) {
   if (dry) log(`${p.name} 没子弹了，去捡 ${best.from} 的${WEAPONS[best.w].name}`, 'eco', p.team);
   else if (why === 'pref') log(`${p.name}（${prefName(p.st)}）换 ${best.from} 的${WEAPONS[best.w].name}`, 'eco', p.team);
 }
+function navGoal(pos) {
+  if (walkP(pos.x, pos.y)) return pos;
+  const [x, y] = nearestWalk(pos.x, pos.y);
+  return P(x + 0.5, y + 0.5);
+}
+function watchFlash(p, now) {
+  if (p.dodge && now > p.dodge.until) p.dodge = null;
+  if (p.dodge || p.planting || p.defusing || p.blindUntil > now) return;
+  for (const pr of G.projs) {
+    const left = pr.t1 - now;
+    if (pr.type !== 'flash' || pr.team === p.team || left > 0.32 || left < 0.15 ||
+        D(p, pr) > UTIL.flash.range || pr.checked?.has(p.id)) continue;
+    const k = 1 - left / (pr.t1 - pr.t0);
+    const q = P(lerp(pr.x0, pr.x, k), lerp(pr.y0, pr.y, k));
+    if (Math.abs(adiff(p.aim, ang(p, q))) > FOV_HALF || !los(p, q) ||
+        Math.abs(adiff(p.aim, ang(p, pr))) > 1.1) continue;
+    (pr.checked ||= new Set()).add(p.id);
+    if (chance(p.st.sense * p.st.reaction / 10000 * (canSeeAnyEnemy(p) ? 0.22 : 0.55))) {
+      p.dodge = { pr, angle: ang(p, pr) + 1.75, until: pr.t1 + 0.07 };
+      break;
+    }
+  }
+}
+const FLASH_MIN = { exec: 0.25, retake: 0.25, space: 0.3, fwd: 0.3, delay: 0, default: 0.6, fake: -1 };
+// 返回撤单原因。只按投手已收到的报点和本队区域判断评估爆点。
+function flashWorth(p, u) {
+  const { at, why } = u;
+  if (why === 'fake') return null;
+  if (smokeAt(at.x, at.y)) return 'inSmoke';
+  const swing = u.leadId == null ? p : byId(u.leadId);
+  if (!swing?.alive) return 'leadDead';
+  const flight = 0.25 + D(p, at) / 16;
+  if (why !== 'delay' && travelDist(swing, at) / RULES.runSpeed >
+      flight + UTIL.flash.blind + (u.through ? 2.6 : 2)) return 'noSwing';
+  const calls = contactsFor(p, 4).filter(c => D(c, at) < UTIL.flash.range);
+  const exposed = calls.filter(c => losGrid(c.x, c.y, at.x, at.y) ||
+    D(c, at) < 3 + (G.time - c.t) * RULES.walkSpeed);
+  if (why !== 'delay' && calls.length && !exposed.length) return 'threatNoLos';
+  const z = zoneOf[(at.y | 0) * MW + (at.x | 0)];
+  // 安包后敌人很可能守包，按覆盖的包区和守包通道取热度。
+  // 只用已公开的包点位置：看得到包，或落在包所在包区内都算守包范围。
+  const nearSpike = why === 'retake' && G.planted && D(at, G.spike) < 12 &&
+    (losGrid(at.x, at.y, G.spike.x, G.spike.y) || z === ZK[G.spike.site + 'site']);
+  // 控图推进和防守前顶同样按本队区域热度估计，其他用途仍要求真实报点。
+  const usePrior = why === 'exec' || why === 'retake' || why === 'space' || why === 'fwd';
+  const prior = nearSpike ? 0.3 : usePrior && z >= 0 ? 0.6 * Math.min(1, G.heat[p.team][z]) : 0;
+  if (exposed.reduce((sum, c) => sum + (c.conf ?? 1), prior) < FLASH_MIN[why]) return 'empty';
+  if (matesOf(p).some(m => D(m, at) < 3 && los(m, at))) return 'mateThere';
+  if (G.clearPts[p.team].some((q, i) => D(q, at) < 3 &&
+      G.time - (G.intel[p.team].checked.get(i) ?? -99) < 3)) return 'cleared';
+  return null;
+}
+
+// 先找能直投或抛过矮掩体的边缘点（不寻路），都没有时只对离投手最近的 6 个点试反弹。
+function mollyEdge(p, at, direct = false) {
+  const bank = [];
+  for (const r of [1, 1.75, 2.5]) {
+    for (let i = 0; i < 12; i++) {
+      const a = ang(at, p) + i * Math.PI / 6;
+      const q = P(at.x + r * Math.cos(a), at.y + r * Math.sin(a));
+      if (!walkP(q.x, q.y) || !losGrid(at.x, at.y, q.x, q.y)) continue;
+      const near = D(p, q) <= 19;
+      if (near && (losGrid(p.x, p.y, q.x, q.y) || (!direct && arcClear(p.x, p.y, q.x, q.y)))) return q;
+      if (!direct && near) bank.push(q);
+    }
+  }
+  return bank.sort((a, b) => D(p, a) - D(p, b)).slice(0, 6).find(q => legalMolly(p, q)) || null;
+}
 function playerUpdate(p) {
   if (!p.alive) return;
   const now = G.time;
@@ -332,6 +400,7 @@ function playerUpdate(p) {
   if (now - p.trailT > 0.25) { p.trail.push(P(p.x, p.y)); if (p.trail.length > 16) p.trail.shift(); p.trailT = now; }
   if (p.reloadUntil && now >= p.reloadUntil) finishReload(p);
   pickupTick(p, now);
+  if (G.projs.length || p.dodge) watchFlash(p, now);
   const blind = now < p.blindUntil;
   if (p.flashRec && now >= p.flashRec.until) {
     if (p.alive) { G.fl.surv++; if (p.flashRec.held) G.fl.holdSurv++; }
@@ -345,7 +414,7 @@ function playerUpdate(p) {
       lx[p.team] = now;
     }
     p.wasInSmoke = inS; }
-  const tgt = blind ? null : pickTarget(p);
+  const tgt = blind || p.dodge ? null : pickTarget(p);
   if (blind) p.tgtId = -1;
   let wantAim = null, moveTo = null, mode = 'run', moveDir = null, taskMove = false;
 
@@ -468,11 +537,43 @@ function playerUpdate(p) {
         // 投掷道具
         for (let i = 0; i < p.utilReq.length; i++) {
           const u = p.utilReq[i];
-          if (now < u.time) continue;
-          if (now > u.time + 8 || !p.util[u.type]) { p.utilReq.splice(i--, 1); continue; }
+          const noFoe = u.type !== 'dash' && !alive(1 - p.team).length;
+          if (u === p.task?.fwdReq && D(p, p.task.pos) > 0.6) continue;
+          if (!noFoe && (now < u.time || p.tapBurst === now)) continue;
+          const turning = p.throwPrep?.u === u && now < p.throwPrep.until;
+          const reason = noFoe ? 'noFoe' : !turning && now > u.time + (u.type === 'flash' ? 3.5 : 8) ? 'expired' :
+            !p.util[u.type] ? 'spent' : u.type === 'flash' ? flashWorth(p, u) : null;
+          if (reason === 'noSwing' && now < u.time + 3 && !u.through) continue;
+          if (reason) {
+            if (u.type === 'flash') {
+              const key = u.why + ':' + reason, drops = G.rinfo.flashDrop;
+              drops[key] = (drops[key] || 0) + 1;
+              u.drop = reason;
+            }
+            p.utilReq.splice(i--, 1);
+            continue;
+          }
+          // 同一封锁范围内能直投就不冒险反弹。
+          if (u.type === 'molly' && p.team !== G.atk && !losGrid(p.x, p.y, u.at.x, u.at.y)) {
+            const edge = mollyEdge(p, u.at, true);
+            if (edge) u.at = edge;
+          }
+          if (u.type === 'molly' && !legalMolly(p, u.at)) {
+            // 赶往投点途中只短暂保留同区请求；目标过远或已经过时就撤单。
+            if (now < u.time + 2 && D(p, u.at) <= 19 && p.speed > 0.5) continue;
+            const edge = p.team !== G.atk && p.speed <= 0.5 && mollyEdge(p, u.at);
+            if (!edge) {
+              const key = u.why + (D(p, u.at) > 19 ? ':range' : ':blocked'), drops = G.rinfo.mollyDrop;
+              drops[key] = (drops[key] || 0) + 1;
+              p.utilReq.splice(i--, 1);
+              continue;
+            }
+            u.at = edge;
+          }
           if (u.type === 'dash' || D(p, u.at) < 34) {
             if (u.type !== 'dash') { p.aim = ang(p, u.at); }
-            if (throwUtil(p, u.type, u.at || p)) {
+            if (!throwUtil(p, u.type, u.at || p, u.why)) continue;
+            {
               if (u.type !== 'dash' && u.type !== 'wire') voiceUtil(p, u.type, u.at);
               if (u.type !== 'dash' && u.type !== 'wire') log(`${p.name} 投掷${UTIL[u.type].name} → ${zoneName(u.at.x, u.at.y)}`, 'util', p.team);
             }
@@ -628,7 +729,8 @@ function playerUpdate(p) {
 
   // ---- 转向 ----
   if (wantAim === null) wantAim = idleAim(p, moved ? moveDir : null, !moveTo);
-  const rate = tgt ? 11 + 9 * (p.st.aimD / 100) : 5.5;
+  if (p.dodge) wantAim = p.dodge.angle;
+  const rate = tgt || p.dodge ? 11 + 9 * (p.st.aimD / 100) : 5.5;
   p.aim += clamp(adiff(p.aim, wantAim), -rate * DT, rate * DT);
 }
 

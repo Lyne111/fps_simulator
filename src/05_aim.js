@@ -83,6 +83,27 @@ function clearOrder(p) {
   return out;
 }
 
+// 短横步必须能直达，且不穿敌烟或挤进队友身位。
+function sideStep(p, a, sign, r) {
+  const q = P(p.x - Math.sin(a) * sign * r, p.y + Math.cos(a) * sign * r);
+  pushOutWalls(q);
+  if (!walkP(q.x, q.y) || D(p, q) <= 0.2 || !clearLine(p.x, p.y, q.x, q.y) || enemySmokeAt(q.x, q.y, p.team) ||
+      G.players.some(m => m !== p && m.alive && m.team === p.team && D(q, m) < 0.6)) return null;
+  return q;
+}
+// 在原路线插入一步，保证能接回下一段，不反复向外偏移。
+function sliceCorner(p, e) {
+  const n = p.path[0];
+  if (!n || D(p, n) < 0.8 || e.dp > 4 || G.time < p.sliceNext) return;
+  const side = Math.sign(Math.sin(ang(p, n) - e.a));
+  if (!side) return;
+  const q = sideStep(p, e.a, side, 0.72);
+  if (!q || D(q, e.c) <= e.dp || D(q, n) > D(p, n) || !clearLine(q.x, q.y, n.x, n.y)) return;
+  p.path.unshift(q);
+  p.sliceNext = G.time + 1.2;
+  G.rinfo.slicePeeks++;
+}
+
 // ---- 每帧移动前调用：决定预瞄方式。返回 { aim, stop, walk } 或 null ----
 function preAim(p, t) {
   const now = G.time, pts = G.clearPts[p.team];
@@ -113,10 +134,10 @@ function preAim(p, t) {
   // 看到了：准星压上去，压到就算清完
   if (e.vis) {
     const a = ang(p, q);
-    if (Math.abs(adiff(p.aim, a)) < 0.25) ck.set(cur.i, now);
+    if (p.seg?.i !== cur.i && Math.abs(adiff(p.aim, a)) < 0.25) ck.set(cur.i, now);
     if (p.seg && p.seg.i === cur.i) {
       // 分段：到切角位置后站定看一会儿
-      if (!p.seg.until) { p.seg.until = now + rr(0.3, 0.6); G.v10.segStop++; }
+      if (!p.seg.until) { p.seg.until = now + 0.26; G.v10.segStop++; }
       if (now < p.seg.until) return { aim: a + p.xErr, stop: true, walk: true, label: `分段清点 ${p.pre.n}/${p.pre.tot}` };
       ck.set(cur.i, now); p.seg = null;
     }
@@ -132,6 +153,10 @@ function preAim(p, t) {
   // 劣势枪位：分段，静步摸到第一个能看到这个点的位置，站定清完再走
   if (!p.seg || p.seg.i !== cur.i) { p.seg = { i: cur.i, at: cur.at, until: 0 }; if (!p.preSeen) p.preSeen = new Set(); if (!p.preSeen.has('g' + cur.i)) { p.preSeen.add('g' + cur.i); G.v10.seg++; } }
   const near = D(p, p.seg.at) < 3;
+  if (near && !p.seg.tried && !mollyUrgent(p)) {
+    p.seg.tried = true;
+    sliceCorner(p, e);
+  }
   return { aim: e.a + p.xErr, stop: false, walk: near, label: `分段清点 ${p.pre.n}/${p.pre.tot}` };
 }
 
@@ -158,8 +183,8 @@ function lineEnemies(p) {
     if (!e.alive || e.team === p.team) continue;
     const sp = p.spot[e.id];
     if (sp && sp.vis) { out.push(e); continue; }
-    const c = G.intel[p.team].c.get(e.id);
-    if (c && G.time - c.t < 2 && D(c, e) < 2.5 && losGrid(p.x, p.y, c.x, c.y)) out.push(P(c.x, c.y));
+    const c = knownBy(G.intel[p.team].c.get(e.id), p);
+    if (c && c.src !== 'heard' && G.time - c.t < 2 && losGrid(p.x, p.y, c.x, c.y)) out.push(P(c.x, c.y));
   }
   return out;
 }

@@ -2,7 +2,14 @@
 const PLAN_NAMES = { rush: '快攻', exec: '道具爆弹', split: '分推夹击', default: '默认控图', fake: '假打转点' };
 const other = s => (s === 'A' ? 'B' : 'A');
 const roleP = (ps, role) => ps.find(p => p.role === role);
-const reqUtil = (p, type, at, time) => { if (p && p.alive && p.util[type] > 0) p.utilReq.push({ type, at, time }); };
+const reqUtil = (p, type, at, time, leadId = null, through = false, why) => {
+  if (!why || (type === 'flash' && !Object.hasOwn(FLASH_MIN, why))) throw Error('缺少投掷目的');
+  if (p && p.alive && p.util[type] > 0) {
+    const req = { type, at, time, leadId, through, why };
+    p.utilReq.push(req);
+    return req;
+  }
+};
 const timeLeft = () => RULES.roundTime - G.t;
 // 集合时彼此错开站位（往身后方向排开）
 const SPREAD = [[0, 0], [-1, 1], [1, 1], [0, 2], [-1, 2.5], [1, 2.5]];
@@ -73,7 +80,7 @@ function initAttack(br, team) {
     const ini = roleP(ps, 'init');
     if (ini && rng() < 0.35) {
       const z = ini.ctrlZone === 'Bmain' || ini.ctrlZone === 'Bgar' ? 'B' : ini.ctrlZone === 'mid' ? pick(['A', 'B']) : 'A';
-      reqUtil(ini, 'recon', SITES[z].recon, G.time + rr(14, 22)); // 决策窗口前探点，信息还新鲜
+      reqUtil(ini, 'recon', SITES[z].recon, G.time + rr(14, 22), null, false, 'default'); // 决策窗口前探点，信息还新鲜
     }
     const lurk = ps.find(p => p.ctrlZone === 'Awin' || p.ctrlZone === 'Bgar');
     if (lurk && lurk.st.sense > 70 && rng() < 0.6) br.lurker = lurk.id;
@@ -127,7 +134,7 @@ function atkDefaultTick(br, team) {
     if (!z.done && z.util && G.t > 2 && D(p, z.spot) < 9) {
       z.done = true;
       const at = z.util === 'recon' ? P(lerp(z.spot.x, z.at.x, 1.6), lerp(z.spot.y, z.at.y, 1.6)) : z.at;
-      reqUtil(p, z.util, walkP(at.x, at.y) ? at : z.at, G.time);
+      reqUtil(p, z.util, walkP(at.x, at.y) ? at : z.at, G.time, null, false, 'default');
       G.rinfo.defUtilA = (G.rinfo.defUtilA || 0) + 1;
       log(`进攻方默认：${CTRL_SPOTS[z.k].name} ${p.name} ${z.util === 'flash' ? '闪光' : '侦察'}开路 → 占位`, 'call', team);
     }
@@ -146,8 +153,8 @@ function takeSpace(br, team, ps) {
   const L = CTRL_SPOTS[k], deep = L.deep[0];
   const runner = ps.filter(p => p.ctrlZone === k).sort((a, b) => b.st.aggr - a.st.aggr)[0];
   const flasher = ps.filter(p => p.util.flash && D(p, deep) < 22).sort((a, b) => D(a, deep) - D(b, deep))[0];
-  if (flasher) reqUtil(flasher, 'flash', deep.aim, G.time);
-  else { const r = ps.find(p => p.util.recon && D(p, deep) < 30); if (r) reqUtil(r, 'recon', deep.aim, G.time); }
+  if (flasher) reqUtil(flasher, 'flash', deep.aim, G.time, null, false, 'space');
+  else { const r = ps.find(p => p.util.recon && D(p, deep) < 30); if (r) reqUtil(r, 'recon', deep.aim, G.time, null, false, 'space'); }
   setTask(runner, goTask(deep, deep.aim, `推进 ${L.name}（掩体位）`, 'walk', { jiggle: true, lane: k }));
   runner.ctrlZone = null;
   br.space.k = k; G.rinfo.space++;
@@ -277,9 +284,9 @@ function attackTick(br, team) {
     if (br.fakeT === null && ((arrived.length >= Math.max(1, fakers.length) && G.t > br.fakeAt) || G.t > br.fakeAt + 8 || tl < attackNeed(br, team, ps) + 10)) {
       br.fakeT = G.t; br.shift0 = callThreat(team, other(br.site)).v;
       const c = fakers.find(p => p.util.smoke) || roleP(ps, 'ctrl');
-      if (c) { reqUtil(c, 'smoke', F.smokes.back, G.time); reqUtil(c, 'smoke', F.smokes.link, G.time + 0.4); }
+      if (c) { reqUtil(c, 'smoke', F.smokes.back, G.time, null, false, 'fake'); reqUtil(c, 'smoke', F.smokes.link, G.time + 0.4, null, false, 'fake'); }
       const f = fakers.find(p => p.util.flash);
-      if (f) reqUtil(f, 'flash', F.entries.main.flash, G.time + 1);
+      if (f) reqUtil(f, 'flash', F.entries.main.flash, G.time + 1, null, false, 'fake');
       voiceCall(team, `${vNames(team, fakers)}在${F.key}这边弄点动静`);
       log(`进攻方在 ${F.key} 点佯攻：${fakers.map(p => p.name).join('、')} 跑动出声、投放道具`, 'call', team);
     }
@@ -396,7 +403,7 @@ function attackTick(br, team) {
         continue;
       }
       setTask(p, goTask(e.spot, pick(S.retake), p.role === 'entry' ? '突破进点' : e.pair ? '和突破手一起进点' : '跟进', 'run', { entry: p.role === 'entry' }));
-      if (p.role === 'entry') reqUtil(p, 'dash', null, G.time);
+      if (p.role === 'entry') reqUtil(p, 'dash', null, G.time, null, false, 'exec');
     }
     // 坚决突烟：进点路线被防守方的烟封住 → 闪光过烟，突破手冲烟，其余人间隔跟进
     if (!ex.push) {
@@ -414,7 +421,7 @@ function attackTick(br, team) {
         G.rinfo.smokePush = (G.rinfo.smokePush || 0) + 1;
         const toS = ang(sm, S.center), beyond = P(sm.x + Math.cos(toS) * (sm.r + 2.5), sm.y + Math.sin(toS) * (sm.r + 2.5));
         const fl = ps.find(p => p.util.flash > 0 && D(p, sm) < 22 && !p.utilReq.length);
-        if (fl) reqUtil(fl, 'flash', walkP(beyond.x, beyond.y) ? beyond : S.center, G.time);
+        if (fl) reqUtil(fl, 'flash', walkP(beyond.x, beyond.y) ? beyond : S.center, G.time, null, false, 'exec');
         lead.pushFrom = G.time + (fl ? 0.5 : 0.1); lead.pushUntil = G.time + 7; lead.pathT = -9;
         let at = lead.pushFrom + 0.3;
         for (const p of execs.concat(ps.filter(q => !execs.includes(q))).filter(q => q !== lead)) { at += rr(0.4, 0.8); p.pushFrom = at; p.pushUntil = at + 7; }
@@ -424,7 +431,7 @@ function attackTick(br, team) {
       const P0 = ex.push;
       for (const p of ps) if (p.pushFrom && G.time >= p.pushFrom && !p.pushGo) { p.pushGo = true; p.pathT = -9; }
       const lead = byId(P0.lead);
-      if (lead.alive && !P0.dashed && lead.util.dash > 0 && G.time >= lead.pushFrom && D(lead, P0.sm) < P0.sm.r + 1.6) { P0.dashed = true; reqUtil(lead, 'dash', null, G.time); }
+      if (lead.alive && !P0.dashed && lead.util.dash > 0 && G.time >= lead.pushFrom && D(lead, P0.sm) < P0.sm.r + 1.6) { P0.dashed = true; reqUtil(lead, 'dash', null, G.time, null, false, 'exec'); }
     }
     // 下包判断
     const carrier = G.spike.state === 'carried' ? byId(G.spike.carrier) : null;
@@ -511,18 +518,18 @@ function startExecute(br, team) {
   // 道具：烟封回防路线，闪光开路
   const smoker = roleP(ps, 'ctrl') || ps.find(p => p.util.smoke);
   if (smoker) {
-    reqUtil(smoker, 'smoke', S.smokes.back, now);
-    if (!linkGroup.length) reqUtil(smoker, 'smoke', S.smokes.link, now + 0.35);
-    else if (smoker.util.smoke > 1) reqUtil(smoker, 'smoke', MID.choke, now + 0.35);
+    reqUtil(smoker, 'smoke', S.smokes.back, now, null, false, 'exec');
+    if (!linkGroup.length) reqUtil(smoker, 'smoke', S.smokes.link, now + 0.35, null, false, 'exec');
+    else if (smoker.util.smoke > 1) reqUtil(smoker, 'smoke', MID.choke, now + 0.35, null, false, 'exec');
   }
   const ini = roleP(ps, 'init');
-  if (ini && !rush) reqUtil(ini, 'recon', S.recon, now + 0.1);
+  if (ini && !rush) reqUtil(ini, 'recon', S.recon, now + 0.1, null, false, 'exec');
   const flasherMain = mainGroup.find(p => p.util.flash && p.role !== 'entry') || mainGroup.find(p => p.util.flash);
-  if (flasherMain) reqUtil(flasherMain, 'flash', S.entries.main.flash, now + 0.9);
+  if (flasherMain) reqUtil(flasherMain, 'flash', S.entries.main.flash, now + 0.9, null, false, 'exec');
   const ent = mainGroup.find(p => p.role === 'entry');
-  if (ent && ent !== flasherMain && ent.util.flash) reqUtil(ent, 'flash', S.entries.main.flash, now + 2.2);
+  if (ent && ent !== flasherMain && ent.util.flash) reqUtil(ent, 'flash', S.entries.main.flash, now + 2.2, null, false, 'exec');
   const flasherLink = linkGroup.find(p => p.util.flash);
-  if (flasherLink) reqUtil(flasherLink, 'flash', S.entries.link.flash, now + 0.9);
+  if (flasherLink) reqUtil(flasherLink, 'flash', S.entries.link.flash, now + 0.9, null, false, 'exec');
   const goAt = now + (rush ? 0.9 : 1.4);
   // 进点位置：分散到包点各处
   const spots = shuffle(CLEAR_PTS[br.site].slice(0, 9)).concat(S.plantSpots);
@@ -672,7 +679,7 @@ function postPlantTick(br, team) {
     if (p.blastEsc) continue; // 包快炸了，正在撤出爆炸范围（见 07_blast.js）
     // 关键对枪：有人在拆包，而且拆完时间还够 → 必须去打断
     if (defuser && (elapsed >= RULES.defuseHalf || RULES.defuseTime - elapsed < left - 0.5)) {
-      if (p.util.molly && !p.utilReq.length && !br.ppMolly) { reqUtil(p, 'molly', G.spike, G.time); br.ppMolly = true; log(`${p.name} 听到拆包，燃烧封拆`, 'call', team); }
+      if (p.util.molly && !p.utilReq.length && !br.ppMolly) { reqUtil(p, 'molly', G.spike, G.time, null, false, 'interrupt'); br.ppMolly = true; log(`${p.name} 听到拆包，燃烧封拆`, 'call', team); }
       else if (!canSeeAnyEnemy(p) && (!p.task || p.task.label !== '打断拆包') && (elapsed >= RULES.defuseHalf || !losGrid(p.x, p.y, G.spike.x, G.spike.y))) {
         setTask(p, goTask(G.spike, G.spike, '打断拆包', 'run'));
         if (elapsed >= RULES.defuseHalf && !br.ppMust) { br.ppMust = true; log(`拆包过半，${p.name} 必须拉出去打断`, 'call', team); }
@@ -751,8 +758,8 @@ function initDefense(br, team) {
         if (first) G.rinfo.cross++;
       }
       p.holdSite = a;
-      if (p.role === 'sent' && p.util.wire) { p.wireDir = S.entries.main.dir; reqUtil(p, 'wire', S.entries.main.choke, G.time + 0.1); }
-      if (p.role === 'init' && p.util.recon) reqUtil(p, 'recon', P(S.entries.main.staging.x, S.entries.main.staging.y - 2), G.time + rr(8, 16));
+      if (p.role === 'sent' && p.util.wire) { p.wireDir = S.entries.main.dir; reqUtil(p, 'wire', S.entries.main.choke, G.time + 0.1, null, false, 'default'); }
+      if (p.role === 'init' && p.util.recon) reqUtil(p, 'recon', P(S.entries.main.staging.x, S.entries.main.staging.y - 2), G.time + rr(8, 16), null, false, 'default');
     }
   }
   // 防守默认：最多 2 个道具。中路侦察扫进攻方的控图位；对手爱快攻时，在对手常打的点主道口预埋一颗燃烧拖节奏
@@ -760,14 +767,14 @@ function initDefense(br, team) {
     let budget = 2; G.rinfo.defDef = 0;
     const midP = ps.find(p => area[p.id] === 'mid' && p.util.recon) || (ps.some(p => area[p.id] === 'mid') ? ps.find(p => p.util.recon && p.role !== 'sent' && area[p.id] !== 'mid' && rng() < 0.4) : null);
     if (midP && CTRL_SPOTS.mid && CTRL_SPOTS.mid.hold.length) {
-      reqUtil(midP, 'recon', P(CTRL_SPOTS.mid.hold[0].x, CTRL_SPOTS.mid.hold[0].y), G.time + rr(9, 13));
+      reqUtil(midP, 'recon', P(CTRL_SPOTS.mid.hold[0].x, CTRL_SPOTS.mid.hold[0].y), G.time + rr(9, 13), null, false, 'default');
       budget--; G.rinfo.defDef++;
       log(`防守默认：${midP.name} 侦察扫中路`, 'call', team);
     }
     const fav = bias > 0.15 ? 'A' : bias < -0.15 ? 'B' : rng() < 0.5 ? 'A' : 'B';
     const mo = ps.find(p => area[p.id] === fav && p.util.molly);
     if (budget > 0 && mo && rng() < (1 - mem.slow) * 0.7) {
-      reqUtil(mo, 'molly', SITES[fav].entries.main.choke, G.time + rr(8.5, 10.5));
+      reqUtil(mo, 'molly', SITES[fav].entries.main.choke, G.time + rr(8.5, 10.5), null, false, 'default');
       budget--; G.rinfo.defDef++;
       log(`防守默认：${mo.name} 在 ${SITES[fav].entries.main.name} 预埋燃烧拖快攻`, 'call', team);
     }
@@ -856,11 +863,11 @@ function readRush(br, team, ps) {
       const used = [];
       const thrower = (type, maxD, at) => ps.filter(p => p.util[type] && !used.includes(p) && D(p, at) < maxD && !p.utilReq.some(r => r.type === type)).sort((a, b) => D(a, at) - D(b, at))[0];
       const m = thrower('molly', 36, E.choke);
-      if (m) { used.push(m); reqUtil(m, 'molly', E.choke, G.time); G.rinfo.delayUtil++; }
+      if (m) { used.push(m); reqUtil(m, 'molly', E.choke, G.time, null, false, 'delay'); G.rinfo.delayUtil++; }
       const sm = thrower('smoke', 44, E.defSmoke);
-      if (sm && !br.defUtil[site + ek]) { used.push(sm); reqUtil(sm, 'smoke', E.defSmoke, G.time + 0.2); br.defUtil[site + ek] = true; G.rinfo.delayUtil++; }
+      if (sm && !br.defUtil[site + ek]) { used.push(sm); reqUtil(sm, 'smoke', E.defSmoke, G.time + 0.2, null, false, 'delay'); br.defUtil[site + ek] = true; G.rinfo.delayUtil++; }
       const fl = !m ? thrower('flash', 24, E.choke) : null;
-      if (fl) { reqUtil(fl, 'flash', E.choke, G.time + 0.4); G.rinfo.delayUtil++; }
+      if (fl) { reqUtil(fl, 'flash', E.choke, G.time + 0.4, null, false, 'delay'); G.rinfo.delayUtil++; }
       // 其他人：到回防点集合，等人齐再一起进
       // 先调中路的人；听到 4 人以上再从另一个点调一个，另一个点至少留一人
       const os = other(site);
@@ -896,8 +903,8 @@ function fwdLaunch(fw, p, pos, F, nm, team) {
   setTask(p, goTask(pos, F.aim, `前顶 ${nm} 拿信息`, 'run', { fwdUntil: G.t + rr(3, 5), back: { x: p.task.pos.x, y: p.task.pos.y, aim: p.task.aim }, t0: G.time }));
   const eta = travelDist(p, F.pos) / RULES.runSpeed;
   const ahead = P(lerp(F.pos.x, F.aim.x, 0.3), lerp(F.pos.y, F.aim.y, 0.3));
-  if (p.util.flash) reqUtil(p, 'flash', ahead, G.time + Math.max(0, eta - 0.6));
-  else if (p.util.recon) reqUtil(p, 'recon', F.aim, G.time + Math.max(0, eta - 1));
+  if (p.util.flash) reqUtil(p, 'flash', ahead, G.time + Math.max(0, eta - 0.6), null, false, 'fwd');
+  else if (p.util.recon) reqUtil(p, 'recon', F.aim, G.time + Math.max(0, eta - 1), null, false, 'fwd');
   fw.state = 'go'; fw.t0 = G.time; fw.k0 = p.stats.k; G.rinfo.fwd++;
   log(`${p.name} 前顶 ${nm} 拿信息${p.util.flash ? '（自闪）' : p.util.recon ? '（带侦察）' : ''}`, 'call', team);
 }
@@ -1022,9 +1029,9 @@ function defenseTick(br, team) {
       const near = contactsOf(team, 3).filter(c => D(c, E.defSmoke) < 7).length;
       if (near >= 2) {
         const c = ps.find(p => p.util.smoke && D(p, E.defSmoke) < 30 && !p.utilReq.length);
-        if (c) { reqUtil(c, 'smoke', E.defSmoke, G.time); br.defUtil[key] = true; }
+        if (c) { reqUtil(c, 'smoke', E.defSmoke, G.time, null, false, 'delay'); br.defUtil[key] = true; }
         const s = ps.find(p => p.util.molly && D(p, E.choke) < 24);
-        if (s && near >= 3) { reqUtil(s, 'molly', E.choke, G.time + 0.2); br.defUtil[key] = true; }
+        if (s && near >= 3) { reqUtil(s, 'molly', E.choke, G.time + 0.2, null, false, 'delay'); br.defUtil[key] = true; }
       }
     }
   }
@@ -1034,7 +1041,7 @@ function defenseTick(br, team) {
     const ct = plantReport(team);
     if (ct && !br.antiPlant) {
       const m = ps.find(p => p.util.molly && D(p, ct) < 32);
-      if (m) { br.antiPlant = true; reqUtil(m, 'molly', P(ct.x, ct.y), G.time); log(`${m.name} 发现对方在下包，燃烧弹封下包点`, 'call', team); }
+      if (m) { br.antiPlant = true; reqUtil(m, 'molly', P(ct.x, ct.y), G.time, null, false, 'delay'); log(`${m.name} 发现对方在下包，燃烧弹封下包点`, 'call', team); }
     }
   }
   // 听到大规模进攻道具：控场者封住入口
@@ -1045,7 +1052,7 @@ function defenseTick(br, team) {
     if (!enemyUtil) continue;
     br.defUtil[site + 'exec'] = true;
     const c = ps.find(p => p.util.smoke && D(p, S.entries.main.choke) < 32 && !p.utilReq.length);
-    if (c && !br.defUtil[site + 'main']) { reqUtil(c, 'smoke', S.entries.main.choke, G.time + 0.3); br.defUtil[site + 'main'] = true; }
+    if (c && !br.defUtil[site + 'main']) { reqUtil(c, 'smoke', S.entries.main.choke, G.time + 0.3, null, false, 'delay'); br.defUtil[site + 'main'] = true; }
   }
 
   readRush(br, team, ps);
@@ -1125,14 +1132,14 @@ function defenseTick(br, team) {
     else if ((late.length === 0 && arrived.length >= 1 && (grp.length >= 2 || alive(team).length === 1)) || G.time - pu.t0 > 20 || planting || timeLeft() < 20) {
       pu.done = true;
       const fl = grp.find(p => p.util.flash);
-      if (fl) reqUtil(fl, 'flash', P(lerp(fl.x, S.center.x, 0.5), lerp(fl.y, S.center.y, 0.5)), G.time);
+      if (fl) reqUtil(fl, 'flash', P(lerp(fl.x, S.center.x, 0.5), lerp(fl.y, S.center.y, 0.5)), G.time, null, false, 'retake');
       const used = [];
       grp.forEach((p, i) => {
         const cand = HOLDS[pu.site].main.concat(HOLDS[pu.site].link).filter(h => used.every(u => D(u, h) > 2.5))
           .sort((a, b) => travelDist(p, a) - travelDist(p, b));
         const h = cand[0] || S.center; used.push(h);
         setTask(p, goTask(h, h.aim || S.center, `夺回 ${pu.site}`, 'run'));
-        p.utilReq.push({ type: 'dash', at: null, time: G.time + 0.6 });
+        reqUtil(p, 'dash', null, G.time + 0.6, null, false, 'retake');
       });
       if (!freeStall(br, team)) voiceCall(team, `人齐了，一起进${pu.site}`);
       log(`防守方 ${grp.length} 人集合完毕，一起夺回 ${pu.site} 点`, 'call', team);
@@ -1246,14 +1253,14 @@ function retakeTick(br, team, site) {
     if (late.length === 0 || critical || atkAlive === 0) {
       R.phase = 'go'; R.goT = G.time;
       const rc = ps.find(p => p.util.recon);
-      if (rc && atkAlive) reqUtil(rc, 'recon', G.spike, G.time);
+      if (rc && atkAlive) reqUtil(rc, 'recon', G.spike, G.time, null, false, 'retake');
       const fls = ps.filter(p => p.util.flash).slice(0, 2);
-      fls.forEach((fl, i) => { if (atkAlive) reqUtil(fl, 'flash', P(lerp(fl.x, G.spike.x, 0.75), lerp(fl.y, G.spike.y, 0.75)), G.time + 0.6 + i * 1.2); });
+      fls.forEach((fl, i) => { if (atkAlive) reqUtil(fl, 'flash', P(lerp(fl.x, G.spike.x, 0.75), lerp(fl.y, G.spike.y, 0.75)), G.time + 0.6 + i * 1.2, null, false, 'retake'); });
       const known = contactsOf(team, 6).sort((a, b) => D(a, G.spike) - D(b, G.spike));
       const sm = ps.find(p => p.util.smoke);
-      if (sm && known.length) reqUtil(sm, 'smoke', known[0], G.time + 0.2);
+      if (sm && known.length) reqUtil(sm, 'smoke', known[0], G.time + 0.2, null, false, 'retake');
       const mo = ps.find(p => p.util.molly);
-      if (mo && known.length) reqUtil(mo, 'molly', known[known.length > 1 ? 1 : 0], G.time + 0.3);
+      if (mo && known.length) reqUtil(mo, 'molly', known[known.length > 1 ? 1 : 0], G.time + 0.3, null, false, 'retake');
       // 最近的人拆包，其他人清点包围
       const sorted = [...ps].sort((a, b) => travelDist(a, G.spike) - travelDist(b, G.spike));
       sorted.forEach((p, i) => {
