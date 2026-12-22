@@ -40,7 +40,7 @@ function startRound() {
     G.lossStreak = [0, 0];
   }
   if (G.round > 24) for (const p of G.players) { p.money = RULES.otMoney; p.weapon = 'pistol'; p.armor = 0; }
-  Object.assign(G, { drops: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [], intel: [mkIntel(), mkIntel()], clearPts: [[], []], claim: [new Map(), new Map()], kills: [], heat: null, hunt: [0, 1].map(() => ({ sus: new Map(), decided: false, inferred: false, nextT: 0, checked: [] })), seenW: [{}, {}], rinfo: { fwd: 0, fwdRes: '', jig: 0, jigInfo: 0, shift: 0, space: 0, locExec: -1, heardAtk: 0, heardDef: 0, covN: 0, covT: 0, cross: 0, why: '', execT: null, execSet: 0, execUtil: 0, gather: null, lurkCall: 0, fakeBite: 0, rushRead: null, delayUtil: 0 }, firstBlood: false, fkAtk: null, planted: false, feed: [] });
+  Object.assign(G, { aimClaim: [new Map(), new Map()], drops: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [], intel: [mkIntel(), mkIntel()], clearPts: [[], []], claim: [new Map(), new Map()], kills: [], heat: null, hunt: [0, 1].map(() => ({ sus: new Map(), decided: false, inferred: false, nextT: 0, checked: [] })), seenW: [{}, {}], rinfo: { fwd: 0, fwdRes: '', jig: 0, jigInfo: 0, shift: 0, space: 0, locExec: -1, heardAtk: 0, heardDef: 0, covN: 0, covT: 0, cross: 0, why: '', execT: null, execSet: 0, execUtil: 0, gather: null, lurkCall: 0, fakeBite: 0, rushRead: null, delayUtil: 0 }, firstBlood: false, fkAtk: null, planted: false, feed: [] });
   penalty.fill(0); smokePen[0].fill(0); smokePen[1].fill(0);
   G.comms = [];
   Object.assign(G.rinfo, {

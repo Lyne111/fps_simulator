@@ -318,16 +318,42 @@ function canSeeAnyEnemy(p) { for (const id in p.spot) if (p.spot[id].vis && byId
 function visibleEnemyCount(p) { let n = 0; for (const id in p.spot) if (p.spot[id].vis && byId(+id).alive) n++; return n; }
 
 // 没有交火目标时的视线方向：最近情报 > 未检查的常见点位 > 任务朝向 > 移动方向
-function idleAim(p, moveDir, arrived) {
+function aimOf(p) {
+  const L = p.aimLease;
+  return G.time < L?.until ? (L.pt ? ang(p, L.pt) : L.a) : p.aim;
+}
+function leaseAim(p, key, rank, pt, a) {
+  const now = G.time, L = p.aimLease;
+  const id = rank >= 2 ? Number(key.split(':')[1]) : -1;
+  // 同一墙后报点在两条墙边之间跳变时，暂时保持已选角度。
+  if (now < L?.until && key === L.key && !pt && !L.pt && rank === 3 &&
+      Math.abs(adiff(L.a, a)) > 0.45 && rayHit(p.x, p.y, L.a, 0.9) >= 0.9) return L.a;
+  if (now < L?.until && key !== L.key && rank <= L.rank) {
+    const calls = contactsFor(p, 6);
+    const valid = calls.some(c => c.id === L.id && D(p, c) < 24);
+    const c = calls.find(c => c.id === id);
+    const direct = c && D(p, c) < 24 && losGrid(p.x, p.y, c.x, c.y);
+    const lost = !L.pt || !losGrid(p.x, p.y, L.pt.x, L.pt.y);
+    if (valid && !(direct && (c.t > L.t0 || (key.startsWith('open:') && lost)))) return aimOf(p);
+  }
+  p.aimLease = rank < 2 ? null : { key, id, rank, pt, a, t0: now, until: now + (rank === 2 ? 0.8 : 0.4) };
+  return a;
+}
+function idleAim(p, moveDir, arrived, preLabel) {
   const calls = contactsFor(p, 4);
-  const main = primaryAim(p, moveDir, arrived, calls);
-  if (!calls.length || main == null || p.jig || G.time - p.lastHitT < 1.3) return main;
+  const choice = primaryAim(p, moveDir, arrived, calls), main = choice.a;
+  const takeMain = () => {
+    const a = leaseAim(p, choice.key, choice.rank, choice.pt, main);
+    if (preLabel && choice.key === 'preaim' && !p.aimLease) p.intent = preLabel;
+    return a;
+  };
+  if (!calls.length || main == null || p.jig || G.time - p.lastHitT < 1.3) return takeMain();
   const nearby = matesOf(p).filter(m => D(m, p) < 5 && !m.planting && !m.defusing);
-  const covered = a => nearby.some(m => Math.abs(adiff(m.aim, a)) < 0.48);
+  const covered = a => nearby.some(m => Math.abs(adiff(aimOf(m), a)) < 0.48);
   // 同时到位时只让一人转头，避免两人跟着彼此的准星来回换边。
-  const keeper = nearby.some(m => Math.abs(adiff(m.aim, main)) < 0.48 &&
-    (m.stillT > p.stillT || (m.stillT === p.stillT && m.id < p.id) || Math.abs(adiff(p.aim, main)) > 0.48));
-  if (!keeper) return main;
+  const keeper = nearby.some(m => Math.abs(adiff(aimOf(m), main)) < 0.48 &&
+    (m.stillT > p.stillT + 0.15 || (Math.abs(m.stillT - p.stillT) <= 0.15 && m.id < p.id)));
+  if (!keeper) return takeMain();
   // 不因墙后的旧报点放掉已经通视的近角。
   const direct = calls.some(c => D(p, c) < 14 && los(p, c) && Math.abs(adiff(main, ang(p, c))) < 0.48);
   for (const c of calls.sort((a, b) => b.t - a.t)) {
@@ -337,9 +363,9 @@ function idleAim(p, moveDir, arrived) {
     if (!open && (direct || G.time - c.t > 2)) continue;
     const side = open ? a : edgeOf(p, c).a;
     // 分工补看也要有枪线。墙后报点找不到可架的边时，继续架主角度。
-    if (!covered(side) && Math.abs(adiff(main, side)) > 0.65 && rayHit(p.x, p.y, side, 0.9) >= 0.9) return side;
+    if (!covered(side) && Math.abs(adiff(main, side)) > 0.65 && rayHit(p.x, p.y, side, 0.9) >= 0.9) return leaseAim(p, 'side:' + c.id, 2, open ? c : null, side);
   }
-  return main;
+  return takeMain();
 }
 // 最近一个已通视的新鲜报点（2.5 秒内），只读本队报点。
 function openThreat(p, maxD, calls = contactsFor(p, 2.5)) {
@@ -350,8 +376,12 @@ function openThreat(p, maxD, calls = contactsFor(p, 2.5)) {
   }
   return best;
 }
-function threatAxis(p) {
-  const nearest = contactsFor(p, 6).sort((a, b) => D(p, a) - D(p, b))[0];
+function axisContact(p) {
+  const calls = contactsFor(p, 6).sort((a, b) => D(p, a) - D(p, b));
+  const old = G.time < p.aimLease?.until && calls.find(c => c.id === p.aimLease.id);
+  return old && D(p, old) <= D(p, calls[0]) + 2 ? old : calls[0];
+}
+function threatAxis(p, nearest = axisContact(p)) {
   if (!nearest) return null;
   return losGrid(p.x, p.y, nearest.x, nearest.y) ? ang(p, nearest) : edgeOf(p, nearest).a;
 }
@@ -383,39 +413,42 @@ function holdAngle(p, pt) {
 }
 
 function primaryAim(p, moveDir, arrived, calls) {
-  if (p.jig && p.jig.aim && (!p.jig.out || D(p, p.jig.to) < 3)) return ang(p, p.jig.aim);
+  const base = (key, a) => ({ key, rank: 1, pt: null, a });
+  const point = (key, rank, c, a) => ({ key: key + ':' + c.id, rank, pt: a == null ? c : null, a: a ?? ang(p, c) });
+  const active = G.time < p.aimLease?.until ? p.aimLease.key : '';
+  if (p.jig && p.jig.aim && (!p.jig.out || D(p, p.jig.to) < 3)) return base('jig', ang(p, p.jig.aim));
   const now = G.time;
   // 对方刚躲回去：准星停在他消失的那条墙边；但近处已有通视的新报点时先转向明处的人。
   if (p.lastEnemy && now - p.lastEnemy.t < 2.2) {
-    if (losGrid(p.x, p.y, p.lastEnemy.x, p.lastEnemy.y)) return ang(p, p.lastEnemy);
+    if (losGrid(p.x, p.y, p.lastEnemy.x, p.lastEnemy.y)) return point('last', 5, p.lastEnemy);
     const open = openThreat(p, 20, calls);
-    return open ? ang(p, open) : edgeOf(p, p.lastEnemy).a;
+    return open ? point('open', 4, open) : point('last', 5, p.lastEnemy, edgeOf(p, p.lastEnemy).a);
   }
   if (now - p.lastHitT < 1.3) {
     const hit = calls.find(c => c.id === p.lastHitBy);
-    if (hit) return ang(p, hit);
+    if (hit) return point('hit', 5, hit);
   }
   let best = null, bd = 99;
   for (const c of calls) {
     const d = D(p, c);
     if (d < 24 && d < bd && losGrid(p.x, p.y, c.x, c.y)) { bd = d; best = c; }
   }
-  if (best) return ang(p, best);
+  if (best) return point('open', 4, best);
   // 移动中：已知敌人位置（队友报点/侦察）在前方 → 提前预瞄
   if (moveDir !== null) {
     // 回撤时倒退架住刚收到的威胁方向。
-    const axis = threatAxis(p);
-    if (axis != null && nearestContactDist(p, 6) < 20 && Math.abs(adiff(moveDir, axis)) > 2.1) return axis;
+    const c0 = axisContact(p), axis = c0 && threatAxis(p, c0);
+    if (axis != null && nearestContactDist(p, 6) < 20 && Math.abs(adiff(moveDir, axis)) > (active.startsWith('axis:') ? 1.8 : 2.1)) return point('axis', 3, c0, axis);
     let kb = null, kd = 22;
     for (const c of calls) {
       const d = D(p, c);
-      if (d < kd && Math.abs(adiff(moveDir, ang(p, c))) < 1.3) { kd = d; kb = c; }
+      if (d < kd && Math.abs(adiff(moveDir, ang(p, c))) < (active.startsWith('pre:') ? 1.6 : 1.3)) { kd = d; kb = c; }
     }
-    if (kb) return edgeOf(p, kb).a; // 已知位置在墙后：准星放在他会出现的墙边
+    if (kb) return point('pre', 3, kb, edgeOf(p, kb).a); // 已知位置在墙后：准星放在他会出现的墙边
   }
-  if (p.preAimT === now && p.preAimA !== null) return p.preAimA;
+  if (p.preAimT === now && p.preAimA !== null) return base('preaim', p.preAimA);
   // 轮看：定时在两个入口间切换准星（看错方向时被拉就不是架枪状态）
-  if (arrived && p.task && p.task.watch) return holdAngle(p, p.task.watch[Math.floor(G.time / p.task.per) % 2]);
+  if (arrived && p.task && p.task.watch) return base('watch', holdAngle(p, p.task.watch[Math.floor(G.time / p.task.per) % 2]));
   // 架烟：架点方向上有敌方的烟 → 准星放在烟靠自己这边的边缘（出烟就是脸）
   if (arrived && p.task && p.task.aim) {
     const ta = ang(p, p.task.aim);
@@ -423,11 +456,11 @@ function primaryAim(p, moveDir, arrived, calls) {
       if (!sm.on || sm.team === p.team || D(p, sm) > 18 || D(p, sm) < sm.r + 1) continue;
       if (Math.abs(adiff(ang(p, sm), ta)) > 1 || !losGrid(p.x, p.y, sm.x, sm.y)) continue;
       const a = ang(sm, p);
-      return ang(p, P(sm.x + Math.cos(a) * sm.r, sm.y + Math.sin(a) * sm.r));
+      return base('smoke', ang(p, P(sm.x + Math.cos(a) * sm.r, sm.y + Math.sin(a) * sm.r)));
     }
   }
   // 架枪：保持对准自己的角度
-  if (arrived && p.task && p.task.aim) return holdAngle(p, p.task.aim);
+  if (arrived && p.task && p.task.aim) return base('hold', holdAngle(p, p.task.aim));
   const pts = G.clearPts[p.team];
   if (pts && pts.length && moveDir !== null) {
     const ck = G.intel[p.team].checked;
@@ -445,13 +478,13 @@ function primaryAim(p, moveDir, arrived, calls) {
       const sc = -d * 0.1 - Math.abs(adiff(p.aim, a)) * 0.6 + p.st.sense / 100;
       if (sc > bsc) { bsc = sc; bp = q; }
     }
-    if (bp) return ang(p, bp);
+    if (bp) return base('clear:' + pts.indexOf(bp), ang(p, bp));
   }
-  if (p.task && p.task.aim && (arrived || D(p, p.task.pos) < 5)) return arrived || moveDir === null ? holdAngle(p, p.task.aim) : ang(p, p.task.aim);
-  if (moveDir !== null) return moveDir;
-  if (p.task && p.task.aim) return holdAngle(p, p.task.aim);
-  if (p.path?.[0]) return holdAngle(p, p.path[0]);
-  return p.aim;
+  if (p.task && p.task.aim && (arrived || D(p, p.task.pos) < 5)) return base('task', arrived || moveDir === null ? holdAngle(p, p.task.aim) : ang(p, p.task.aim));
+  if (moveDir !== null) return base('move', moveDir);
+  if (p.task && p.task.aim) return base('task', holdAngle(p, p.task.aim));
+  if (p.path?.[0]) return base('move', holdAngle(p, p.path[0]));
+  return base('hold', p.aim);
 }
 
 // ---------- 捡枪 ----------
@@ -864,7 +897,7 @@ function playerUpdate(p) {
   splitTick(p, now, free);
   if (!free || tr || p.jig || now >= p.coldAngle?.until) p.coldAngle = null;
   if (blind) p.tgtId = -1;
-  let wantAim = null, moveTo = null, mode = 'run', moveDir = null, taskMove = false;
+  let turningToCall = false, preLabel = null, wantAim = null, moveTo = null, mode = 'run', moveDir = null, taskMove = false;
 
   // 炸弹拾取
   if (G.spike.state === 'dropped' && p.team === G.atk && D(p, G.spike) < 0.9) {
@@ -980,7 +1013,7 @@ function playerUpdate(p) {
         }
         // 准星对着闪光来的方向，复明时就是架枪状态
         const F = p.blindFrom;
-        if (F) wantAim = losGrid(p.x, p.y, F.x, F.y) ? ang(p, F) : edgeOf(p, F).a;
+        if (F) wantAim = ang(p, F); // 致盲时只记来源方向，不随墙边视线来回切角。
       } else if (reBackOn(p, now)) {
         const L = p.reBack, near = matesOf(p).some(m => D(m, L.pos) < 0.6) ? 0.6 : 0.3;
         moveTo = D(p, L.pos) > near ? L.pos : null; mode = 'run';
@@ -1244,7 +1277,7 @@ function playerUpdate(p) {
       else if (!retake && p.task.mode === 'auto' && !p.task.entry && !mollyUrgent(p) && now >= p.impatientUntil &&
                D(p, p.pre.q) <= RULES.stepRadius + RULES.runSpeed * DT) mode = 'walk';
       else if (pa.walk) mode = 'walk';
-      if (pa.label) p.intent = pa.label;
+      preLabel = pa.label;
     }
   }
 
@@ -1315,9 +1348,9 @@ function playerUpdate(p) {
     moveTo = null;
     moved = microMove(p, micro, moveSpeed(p, mode));
   } else if (moveTo && !p.planting && !p.defusing) {
-    if (p.path && p.path.length) moveDir = ang(p, p.path[0]);
+    if (p.path && p.path.length) moveDir = ang(p, p.path.find(q => D(p, q) > 0.65) || p.path[0]);
     moved = stepMove(p, moveTo, moveSpeed(p, mode));
-    if (p.path && p.path.length) moveDir = ang(p, p.path[0]);
+    if (p.path && p.path.length) moveDir = ang(p, p.path.find(q => D(p, q) > 0.65) || p.path[0]);
   }
   if (moved) pushOutWalls(p);
   const dist = Math.hypot(p.x - ox, p.y - oy);
@@ -1362,22 +1395,33 @@ function playerUpdate(p) {
 
   // ---- 转向 ----
   if (threat && !p.dodge && !p.planting && !p.defusing && !(p.bf?.until > now) && !op && !p.reBack) {
-    const axis = ang(p, threat);
-    if (!matesOf(p).some(m => D(p, m) < 5 && Math.abs(adiff(m.aim, ang(m, threat))) < 0.48))
-      wantAim = axis;
+    const claims = G.aimClaim[p.team], claim = claims.get(threat.id);
+    const m = claim && byId(claim.owner);
+    if (!(m?.alive && m !== p && D(p, m) < 5 && now < claim.until && now >= m.blindUntil && m.tgtId < 0)) {
+      claims.set(threat.id, { owner: p.id, until: now + 0.8 });
+      wantAim = leaseAim(p, 'open:' + threat.id, 4, threat, ang(p, threat));
+      turningToCall = p.aimLease?.key === 'open:' + threat.id;
+    }
   }
+  // 换弹撤退时短暂丢失视野，继续盯着刚交火的方向，避免与任务角逐帧抢占。
+  const recent = p.lastEnemy;
+  if (!tgt && p.reloadUntil > now && !blind && !p.dodge && recent && now - recent.t < 0.25 &&
+      byId(recent.id).alive && losGrid(p.x, p.y, recent.x, recent.y) && !turningToCall)
+    wantAim = leaseAim(p, 'last:' + recent.id, 5, recent, ang(p, recent));
   const prep = p.throwPrep, alertRate = 8 + 4 * p.st.sense / 100;
   let rate = tgt ? 11 + 9 * (p.st.aimD / 100) : alert ? alertRate : 5.5;
   if (prep && !tgt && !p.dodge && !blind && !inEnemyMolly(p) && now < prep.until && p.utilReq.includes(prep.u)) {
-    wantAim = prep.a;
+    turningToCall = false; wantAim = prep.a;
     rate = Math.max(12, alertRate);
   } else {
     p.throwPrep = null;
-    if (!tgt && !alert && !p.dodge && !blind && now < p.throwHoldUntil) wantAim = p.aim;
+    if (!tgt && !alert && !p.dodge && !blind && now < p.throwHoldUntil) { turningToCall = false; wantAim = p.aim; }
   }
   const moving = moved && dist > 1e-4;
   const waitStop = G.time - (p.waitSmokeT || -9) < DT * 2;
-  if (wantAim === null) wantAim = idleAim(p, moving ? moveDir : null, !moveTo || waitStop);
+  if (wantAim === null) {
+    wantAim = idleAim(p, moving ? moveDir : null, !moveTo || waitStop, preLabel);
+  } else if (turningToCall && !(now < p.bolt?.until) && !p.split) p.intent = '转向报点';
   p.aim += clamp(adiff(p.aim, wantAim), -rate * DT, rate * DT);
 }
 
