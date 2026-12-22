@@ -50,6 +50,7 @@ function selfReadTick(br, team) {
     const by = {};
     for (const c of acc.pts.slice(0, acc.N)) { const k = SRC_NAME[c.src] || '报点'; by[k] = (by[k] || 0) + 1; }
     const why = Object.entries(by).map(([k, n]) => `${k} ${n}`).join('、');
+    say(team, p, `${allAt(acc.N, os)}，我回防`, 'self');
     log(`${p.name} 自己对上了对面 ${acc.N} 人（${why}），都在 ${os} 点 → 不等指挥，直接回防`, 'call', team);
   }
   selfRotateTick(br, team);
@@ -82,6 +83,7 @@ function selfRotateTick(br, team) {
       br.push = { site, ids: [...new Set([...(prev ? prev.ids : []), p.id])], t0: prev ? prev.t0 : G.time };
       G.v13.selfRot++;
       const why = [t.seen && `看到 ${t.seen} 人`, t.heard && `脚步 ${t.heard} 人`, t.fight && `${t.fight} 名队友在交火`, t.died && `${t.died} 名队友阵亡`].filter(Boolean).join('、');
+      say(team, p, `${site}点${t.seen ? `看到${cnN(t.seen)}个` : `至少${cnN(t.v)}个人`}${t.died ? '，还倒了人' : t.fight ? '，打起来了' : ''}，我先回防`, 'self');
       log(`${p.name} 自己判断 ${site} 点被大举进攻（${why}）→ 不等指挥，先去回防`, 'call', team);
       break;
     }

@@ -16,6 +16,17 @@ function setTask(p, t) {
   }
   p.task = t; p.jig = null;
 }
+// v13.5 指挥点名的任务：全队同时听到，本人处理完（startAt）才动身，之前继续做手上的事
+const curTask = p => p.task && p.task.startAt > G.time && p.task.old ? p.task.old : p.task;
+function callTask(p, t) {
+  if (p.id !== G.igl[p.team]) {
+    t.startAt = G.time + procDelay(p);
+    const o = curTask(p);
+    t.old = o && o.kind === 'go' ? o : null; if (t.old) t.old.old = null;
+  }
+  setTask(p, t);
+  if (p.task === t) voiceReply(p, t);
+}
 function goTask(pos, aim, label, mode = 'auto', extra = {}) { return { kind: 'go', pos: P(pos.x, pos.y), aim: aim ? P(aim.x, aim.y) : null, label, mode, ...extra }; }
 
 function ensurePath(p, pos) {
@@ -473,7 +484,7 @@ function playerUpdate(p) {
             alive(p.team).length >= alive(1 - p.team).length && rng() < 0.03 + p.st.aggr / 2500) {
             p.chase = { x: p.lastEnemy.x, y: p.lastEnemy.y, until: now + 2.5 };
           }
-          const t = p.task;
+          const t = curTask(p);
           if (p.jig) {
             // 前探小拉：静步摸到咽喉边，探出看一眼（或骗一枪），再跑回控图位
             const J = p.jig;
@@ -542,7 +553,7 @@ function playerUpdate(p) {
   // ---- 准星摆放：按搜点顺序预瞄（平滑 / 分段） ----
   if (taskMove && G.phase === 'live' && wantAim === null) {
     if (p.path === null || !p.path) ensurePath(p, moveTo);
-    const pa = preAim(p, p.task);
+    const pa = preAim(p, curTask(p));
     if (pa) {
       p.preAimA = pa.aim; p.preAimT = now;
       if (pa.stop) moveTo = null;

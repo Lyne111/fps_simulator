@@ -1,6 +1,6 @@
 // ======================= v13 报点板 / 指挥 / 人数核对 =======================
 // 报点是"区域级"的结论：B大至少 1 人（脚步）/ B大就 1 个人（看全了）/ A小没人。
-// 每条报点和单人情报一样有传递延迟（语音报点和看小地图共用 commBase × recvMul）。
+// v13.5 报点说出口全队同时听到；每个人（包括指挥）要过 procDelay 才处理完，之后才用得上。
 // 指挥每 2–4 秒整理一次（允许 timing），团队决策读指挥的快照；个人用自己已收到的信息立刻行动。
 //
 // v13.3 人数怎么算（只在这里算一次，指挥和个人共用 siteEvidence）：
@@ -9,8 +9,8 @@
 //   再和"已经认出来的不同敌人数"取大，最后按计分板上的存活人数封顶。
 const BOARD_SEEN_AGE = 6, BOARD_HEARD_AGE = 4, TRACK_AGE = 4;
 function mkBoard() { return { ev: [], last: new Map(), trk: new Map(), fx: [] }; }
-// 某条信息（报点 / 交火 / 阵亡）此刻传到 p 了没有：自己的立刻知道，别人的要等延迟
-const gotIt = (r, p) => r.by === p.id || G.time >= r.t + Math.min(2, r.dl * recvMul(p));
+// 某条信息（报点 / 交火 / 阵亡）p 处理完了没有：自己的立刻知道，别人的要过他自己的处理时间
+const gotIt = (r, p) => r.by === p.id || G.time >= r.t + procDelay(p);
 // 报点：z 区域，n 人数（exact 时是确切人数，否则是"至少"），ids 认出来的人。n=0 且不 exact = "刚才报的人离开这里了"，只用来撤回
 function boardPush(team, z, n, exact, ids, src, by) {
   if (z < 0 || !G.board) return;
@@ -19,10 +19,11 @@ function boardPush(team, z, n, exact, ids, src, by) {
   if (!n && !exact && (!prev || !prev.n)) return; // 没报过就不用撤回
   // 同一个人对同一区域：结论没变就 2 秒刷新一次（让信息保持新鲜），变了立刻报
   if (prev && prev.n === n && prev.exact === exact && prev.src === src && prev.ids.join() === ids.join() && G.time - prev.t < 2) return;
-  const r = { z, n, exact, ids, src, by, t: G.time, dl: commBase(team) };
+  const r = { z, n, exact, ids, src, by, t: G.time };
   B.last.set(k, r);
   B.ev.push(r);
   if (B.ev.length > 600) B.ev.splice(0, 200);
+  voiceReport(team, r);
   if (G.phase === 'live' && G.v13 && (n || exact)) { const R = G.v13.rep; if (exact && n === 0) R.empty++; else if (exact) R.exact++; else R.least++; }
 }
 // 报点的人心里记着"我看到/听到的每个敌人最后在哪个区域"，所以同一个人从 B 大厅走到 B 主道不会报成两个人
@@ -92,7 +93,7 @@ function boardStep() {
     const F = G.board[p.team].fx;
     if ((canSeeAnyEnemy(p) || G.time - p.lastShotT < 0.5) && G.time - (p.fightT || -9) >= 0.5) {
       p.fightT = G.time;
-      F.push({ k: 'fight', by: p.id, x: p.x, y: p.y, t: G.time, dl: commBase(p.team) });
+      F.push({ k: 'fight', by: p.id, x: p.x, y: p.y, t: G.time });
       if (F.length > 200) F.splice(0, 100);
     }
     if (G.time < p.blindUntil) continue;
@@ -132,8 +133,10 @@ function boardHeard(team, src, x, y, by) {
 function boardKill(t, src) {
   if (!G.board || !src || src.team === t.team) return;
   const z = zIdx(src);
-  if (z >= 0) { trackMove(t.team, t.id, src.id, z, true); const c = trackCount(t.team, t.id, z); boardPush(t.team, z, c.n, false, c.ids, 'kill', t.id); }
-  G.board[t.team].fx.push({ k: 'died', by: t.id, x: t.x, y: t.y, t: G.time, dl: commBase(t.team) });
+  let n = 0;
+  if (z >= 0) { trackMove(t.team, t.id, src.id, z, true); const c = trackCount(t.team, t.id, z); n = c.n; boardPush(t.team, z, c.n, false, c.ids, 'kill', t.id); }
+  voiceDeath(t, z, n);
+  G.board[t.team].fx.push({ k: 'died', by: t.id, x: t.x, y: t.y, t: G.time });
   callSoon(t.team); callSoon(src.team);
 }
 
@@ -208,9 +211,9 @@ function accountFor(team, p) {
 function pickIgl() {
   G.igl = [0, 1].map(team => G.players.filter(p => p.team === team).sort((a, b) => b.st.team - a.st.team)[0].id);
 }
-// 出大事了：等这条信息传到指挥那里，马上整理一次
+// 出大事了：指挥一处理完这条信息，马上整理一次
 function callSoon(team) {
-  G.callUrgent[team].push(G.time + Math.min(2, commBase(team) * recvMul(byId(G.igl[team]))));
+  G.callUrgent[team].push(G.time + procDelay(byId(G.igl[team])));
 }
 // 指挥定期整理一次信息（沟通越好越快），出大事（有人阵亡、一个区域 3 人以上、下包）提前整理
 function iglStep() {

@@ -82,6 +82,7 @@ function initAttack(br, team) {
   }
   setupAtkDefault(br, team, ps);
   G.clearPts[team] = [...CLEAR_PTS.A, ...CLEAR_PTS.B];
+  voiceCall(team, br.plan === 'default' ? '这把打默认，先拿信息' : br.plan === 'fake' ? `先在${other(br.site)}假打，转${br.site}` : br.plan === 'rush' ? `这把快攻${br.site}` : `这把打${br.site}`);
   log(`进攻方战术：${PLAN_NAMES[br.plan]}${br.plan === 'default' ? '' : ' · ' + br.site + ' 点'}`, 'call', team);
 }
 // ---- 做默认：回合开始按预定战术用道具抢下几个关键区域，然后贴掩体架枪等候 ----
@@ -263,6 +264,7 @@ function attackTick(br, team) {
       collapse(br, team, ps);
       br.phase = 'gather'; br.gatherT = 0; br.gatherT0 = G.t;
       G.rinfo.locExec = loc; G.rinfo.why = why.split(/[，（]/)[0].replace(/ .*/, '');
+      voiceCall(team, `打${site}，都往${site}靠`);
       log(`进攻方决策：${why}`, 'call', team);
     }
     return;
@@ -278,6 +280,7 @@ function attackTick(br, team) {
       if (c) { reqUtil(c, 'smoke', F.smokes.back, G.time); reqUtil(c, 'smoke', F.smokes.link, G.time + 0.4); }
       const f = fakers.find(p => p.util.flash);
       if (f) reqUtil(f, 'flash', F.entries.main.flash, G.time + 1);
+      voiceCall(team, `${vNames(team, fakers)}在${F.key}这边弄点动静`);
       log(`进攻方在 ${F.key} 点佯攻：${fakers.map(p => p.name).join('、')} 跑动出声、投放道具`, 'call', team);
     }
     // 佯攻后：等防守转过去（读到补位）或最多 6 秒，主力开打，佯攻的人跟进
@@ -288,6 +291,7 @@ function attackTick(br, team) {
       for (const p of fakers) setTask(p, goTask(S.entries.link.staging, MID.choke, `佯攻结束，转 中路→${S.entries.link.name}`, 'run'));
       br.groups.link = fakers.map(p => p.id);
       br.phase = 'gather'; br.gatherT = 0; br.gatherT0 = G.t; br.firstArrive = G.t;
+      voiceCall(team, `转${br.site}`);
       log(`进攻方转点 → ${br.site} 点`, 'call', team);
     }
     return;
@@ -321,6 +325,7 @@ function attackTick(br, team) {
       const rot = contactsOf(team, 2).filter(c => c.t > br.gatherT0 && D(c, lk) < 22 && D(c, O.center) > 5 && D(c, S.center) < span - 4);
       if (rot.length && G.t - br.gatherT0 > 1.5) {
         br.lurkCall = true; G.rinfo.lurkCall = (G.rinfo.lurkCall || 0) + 1;
+        say(team, lk, `${other(br.site)}有人往${br.site}转，马上打`, 'self');
         log(`${lk.name} 听到 ${other(br.site)} 点有人往 ${br.site} 转 → 不等了，马上打`, 'call', team);
         startExecute(br, team); return;
       }
@@ -328,10 +333,10 @@ function attackTick(br, team) {
     const timeout = br.plan === 'rush' ? (br.firstArrive != null && G.t - br.firstArrive > waitMax) : G.t - br.gatherT0 > 22;
     const need = attackNeed(br, team, ps);
     if (tl < need) {
-      if (!br.lateCall) { br.lateCall = true; G.rinfo.lateExec = 1; log(`读秒：只剩 ${Math.ceil(tl)} 秒（进点下包至少要 ${Math.ceil(need)} 秒），不等了，进 ${br.site} 点`, 'call', team); }
+      if (!br.lateCall) { br.lateCall = G.time; G.rinfo.lateExec = 1; log(`读秒：只剩 ${Math.ceil(tl)} 秒（进点下包至少要 ${Math.ceil(need)} 秒），不等了，进 ${br.site} 点`, 'call', team); }
       startExecute(br, team);
     } else if ((groupsReady || timeout) && G.t >= br.execAt) startExecute(br, team);
-    else if ((groupsReady || timeout) && !br.waitLog) { br.waitLog = true; log(`进攻方在 ${br.site} 点外架好，等到约 ${Math.ceil(RULES.roundTime - br.execAt)} 秒再打`, 'call', team); }
+    else if ((groupsReady || timeout) && !br.waitLog) { br.waitLog = true; voiceCall(team, `${br.site}外面架好，先别打`); log(`进攻方在 ${br.site} 点外架好，等到约 ${Math.ceil(RULES.roundTime - br.execAt)} 秒再打`, 'call', team); }
     return;
   }
 
@@ -504,7 +509,8 @@ function startExecute(br, team) {
   pushG(mainGroup); pushG(linkGroup);
   br.exec = { order, goAt };
   G.clearPts[team] = CLEAR_PTS[br.site].slice();
-  log(`进攻方开始进攻 ${br.site} 点（${mainGroup.length} 人主道${linkGroup.length ? ' + ' + linkGroup.length + ' 人连廊' : ''}）`, 'call', team);
+  log(`进攻方开始进攻 ${br.site} 点（${mainGroup.length} 人走${S.entries.main.name}${linkGroup.length ? `，${linkGroup.length} 人走${S.entries.link.name}` : ''}）`, 'call', team);
+  voiceCall(team, br.lateCall === G.time ? `没时间了，直接进${br.site}` : `走，进${br.site}`);
   G.mem[team].lastSite = br.site;
 }
 
@@ -747,6 +753,7 @@ function initDefense(br, team) {
   }
   G.clearPts[team] = HOLDS.mid.slice(0, 3).map(h => P(h.x, h.y));
   br.lastAlive = ps.length;
+  voiceCall(team, `站位${f.join('-')}`);
   log(`防守方阵型：A ${f[0]} · 中 ${f[1]} · B ${f[2]}`, 'call', team);
 }
 function pickHold(list, used) {
@@ -773,7 +780,11 @@ function soloHold(p, site, used, announce) {
   const extra = { ent: 'both' };
   if (h.watch) { extra.watch = h.watch; extra.per = rr(3, 5); }
   setTask(p, goTask(h, h.aim, `后点独守 ${site}${h.watch ? ' · 轮看两个入口' : ''}`, 'run', extra));
-  if (announce) log(`${site} 点只剩 ${p.name}，退到后点${h.watch ? '轮流' : '同时'}看主道和连廊`, 'call', p.team);
+  if (announce) {
+    const E = SITES[site].entries;
+    say(p.team, p, `${site}就剩我了，我退后点`, 'self');
+    log(`${site} 点只剩 ${p.name}，退到后点${h.watch ? '轮流' : '同时'}看${E.main.name}和${E.link.name}`, 'call', p.team);
+  }
   return true;
 }
 
@@ -811,12 +822,13 @@ function readRush(br, team, ps) {
       const go = ps.filter(p => br.area[p.id] === 'mid' && canMove(br, p, site, 3));
       const others = ps.filter(p => br.area[p.id] === os && canMove(br, p, site, 3)).sort((a, b) => (a.role === 'sent') - (b.role === 'sent'));
       if (cs.length >= 4 && others.length >= 2) go.push(others[0]);
-      for (const p of go) { moveArea(br, p, site, 3); setTask(p, goTask(nearestRetake(p, site), S.center, `快攻 · 回防集合 ${site}`, 'run')); }
+      for (const p of go) { moveArea(br, p, site, 3); callTask(p, goTask(nearestRetake(p, site), S.center, `快攻 · 回防集合 ${site}`, 'run')); }
       if (go.length) {
         const prev = br.push && br.push.site === site && !br.push.done ? br.push : null;
         br.push = { site, ids: [...new Set([...(prev ? prev.ids : []), ...go.map(p => p.id)])], t0: G.time };
         br.rot[site] = G.time; br.rotLevel[site] = 2;
       }
+      voiceCall(team, `${E.name}快攻，${onSite.length ? '点里拖住' : '点里没人'}${go.length ? `，${vNames(team, go)}回${site}` : ''}`);
       log(`防守方听到 ${E.name} 方向 ${cs.length} 人快速逼近 → 判断快攻：${onSite.map(p => p.name).join('、') || '无人'} 原地拖延${m ? `，${m.name} 燃烧封口` : ''}${sm ? `，${sm.name} 烟封入口` : ''}，${go.length} 人回防集合`, 'call', team);
       return;
     }
@@ -1021,7 +1033,7 @@ function defenseTick(br, team) {
     G.v13.sure++;
     for (const p of rotators) {
       moveArea(br, p, site, 3);
-      setTask(p, goTask(nearestRetake(p, site), S.center, `回防集合 ${site}`, 'run'));
+      callTask(p, goTask(nearestRetake(p, site), S.center, `回防集合 ${site}`, 'run'));
     }
     {
       // 合并成一次集体回防：所有正在赶往该点的人一起
@@ -1029,6 +1041,7 @@ function defenseTick(br, team) {
       const ids = new Set([...(prev ? prev.ids : []), ...rotators.map(p => p.id)]);
       br.push = { site, ids: [...ids], t0: prev ? prev.t0 : G.time };
     }
+    voiceCall(team, `他们打${site}，${vNames(team, rotators)}回防${site}`);
     log(`防守方判断进攻在 ${site} 点（看到 ${t.seen} / 听到 ${t.heard}），${rotators.length} 人集合回防`, 'call', team);
     G.clearPts[team] = CLEAR_PTS[site].slice(0, 6);
   }
@@ -1042,12 +1055,13 @@ function defenseTick(br, team) {
       const far = acc.pts.every(c => travelDist(c, SITES[site].center) / RULES.runSpeed > G.time - c.t + 5);
       const movers = ps.filter(p => br.area[p.id] !== os && !p.saving && !p.hunting && canMove(br, p, os, 3));
       if (far && movers.length) {
-        for (const p of movers) { moveArea(br, p, os, 3); setTask(p, goTask(nearestRetake(p, os), S.center, `补防 ${os}（对面位置都清楚）`, 'run')); }
+        for (const p of movers) { moveArea(br, p, os, 3); callTask(p, goTask(nearestRetake(p, os), S.center, `补防 ${os}（对面位置都清楚）`, 'run')); }
         const prev = br.push && br.push.site === os && !br.push.done ? br.push : null;
         br.push = { site: os, ids: [...new Set([...(prev ? prev.ids : []), ...movers.map(p => p.id)])], t0: prev ? prev.t0 : G.time };
         br.rot[os] = G.time; br.rotLevel[os] = 2; (br.accT || (br.accT = {}))[os] = G.time;
         G.clearPts[team] = CLEAR_PTS[os].slice(0, 6);
         G.v11.allKnownRot = (G.v11.allKnownRot || 0) + 1; G.v13.acc++;
+        voiceCall(team, `${allAt(acc.N, os)}，${vNames(team, movers)}去${os}`);
         log(`指挥 ${byId(G.igl[team]).name}：对面 ${acc.N} 人都对上了（都在 ${os} 点那边，赶不过来），${movers.map(p => p.name).join('、')} 不守 ${site} 了，去 ${os} 点`, 'call', team);
       }
     }
@@ -1077,6 +1091,7 @@ function defenseTick(br, team) {
         setTask(p, goTask(h, h.aim || S.center, `夺回 ${pu.site}`, 'run'));
         p.utilReq.push({ type: 'dash', at: null, time: G.time + 0.6 });
       });
+      voiceCall(team, `人齐了，一起进${pu.site}`);
       log(`防守方 ${grp.length} 人集合完毕，一起夺回 ${pu.site} 点`, 'call', team);
     }
   }
@@ -1167,6 +1182,7 @@ function retakeTick(br, team, site) {
       if (!r.go.length) { br.saving = true; br.retake.phase = 'save'; return; }
       ps = r.go;
     }
+    voiceCall(team, `包在${site}，等人齐一起回防`);
     log(`防守方组织回防 ${site} 点（${ps.length}v${atkAlive}）`, 'call', team);
     for (const p of ps) {
       if (inRect(p, S.rect) || D(p, G.spike) < 12) { setTask(p, goTask(p, G.spike, '守住包点', 'walk')); continue; }
@@ -1204,6 +1220,7 @@ function retakeTick(br, team, site) {
           setTask(p, goTask(q, null, '清点掩护', 'run'));
         }
       });
+      voiceCall(team, '走，进点');
       log(`防守方开始回防进点`, 'call', team);
     }
     return;
@@ -1256,7 +1273,7 @@ function supportTick(team) {
     setTask(p, goTask(sp, P(c.x, c.y), `支援 ${mate.name}`, 'auto', { supp: G.time, quiet: true, quietR: 5, back: p.task && p.task.back }));
     G.teamInfo[team].supp++;
     if (cleared) G.v13.selfSup++;
-    log(`${p.name} ${cleared ? `看的${zoneName(p.task.aim.x, p.task.aim.y)}确认没人，` : ''}收到 ${mate.name} 报点（延迟 ${(G.time - c.t).toFixed(1)}s），赶去 ${zoneName(sp.x, sp.y)} 支援`, 'call', team);
+    log(`${p.name} ${cleared ? `看的${zoneName(p.task.aim.x, p.task.aim.y)}确认没人，` : ''}收到 ${mate.name} 报点，赶去 ${zoneName(sp.x, sp.y)} 支援`, 'call', team);
   }
 }
 

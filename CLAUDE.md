@@ -58,7 +58,8 @@ node tools/duel2.js 300           # 对枪场景表（校准架枪优势）
 - **情报**：
   - `reportContact(team, e, src)` 记录情报，来源有 `seen`、`heard`、`shot`、`recon`、`wire`；
   - `contactsOf(team, maxAge)` 是队伍层面的情报；
-  - `knownBy(c, p)` 是"这个人此刻知道没有"，队友报点有延迟；
+  - `knownBy(c, p)` 是"这个人此刻处理完没有"。v13.5 报点本身没有延迟，延迟只来自个人处理信息 `procDelay(p)`（看团队配合，0.3–1 秒），所有信息来源共用；
+  - 指挥点名让某人去做的任务用 `callTask(p, goTask(…))`：他处理完才动身，并在语音里答应；
   - 听到的脚步（`heard`）标 `anon: true`：位置能用，身份不能用（人数核对、察觉保枪都跳过它）；
   - v13 报点板（`05_board.js`）：`boardView(team, p)` 是某人眼里各区域的人数结论（至少 k / 就 k 个 / 没人），`G.call[team]` 是指挥定期整理的快照，团队决策用 `callThreat`；`accountFor(team, p)` 核对对面存活人数是否都已定位（`p` 为空 = 指挥的快照）；
   - 要知道"某个点有几个人"只用 `siteEvidence(infoOf(team, p), site)`，不要自己把各区域人数相加（同一个人会算两次）；`infoOf` 里的报点、认出来的人、队友交火/阵亡都已经过了延迟，不要直接读队友的当前状态；
@@ -68,7 +69,8 @@ node tools/duel2.js 300           # 对枪场景表（校准架枪优势）
   - 在 `03_map.js` 里定义（矩形墙块、包点、入口 `entries.main/link`、回防点等）；
   - 架点、非预瞄位、预瞄点集合（`HOLDS`，含过点架位 `HOLDS[点].cross`、`CLEAR_PTS`）在 `04_nav.js` 的 `buildNav` 里自动生成；
   - 改地图后要检查参考点都能站人、所有地面都能走到。
-- **日志**：调用 `log(msg, kind, team)`，用中文写清楚"谁、因为什么、做了什么"。用户主要靠日志理解 AI 的决策。
+- **语音**（`05_voice.js`，v13.5）：两队各一个频道 `G.voice[team]`，写队员说的话（口语、简短）。报点由 `boardPush` 自动说出；新加的团队决策除了 `log` 写原因，还要用 `voiceCall(team, 话)` 让指挥说出来，个人自己的决定用 `say(team, p, 话, 'self')`。语音只反映已经发生的事：不能用 `rng()`，AI 不能读它。地名一律用 `ZONES[].n` / `entries.*.name`，不要写死。
+- **日志**：调用 `log(msg, kind, team)`（页面上的"解说"），用中文写清楚"谁、因为什么、做了什么"。用户主要靠日志理解 AI 的决策。
 
 ## 调试
 

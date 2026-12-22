@@ -1,6 +1,6 @@
 // ======================= 教练 UI =======================
 const $ = id => document.getElementById(id);
-const UI = { speed: 2, paused: false, cards: [], lastLog: 0, histN: -1, sumShown: false, feedKey: '' };
+const UI = { speed: 2, paused: false, cards: [], tab: 0, seen: [0, 0, 0], histN: -1, sumShown: false, feedKey: '' };
 const PHASE_NAMES = { setup: '准备', control: '控图拿信息', gather: '集合', exec: '执行进攻', post: '守包', fake: '佯攻' };
 const UTIL_SHORT = { smoke: '烟', flash: '闪', molly: '火', recon: '侦', wire: '线', dash: '冲' };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -23,6 +23,8 @@ const ICON = {
   bomb: '<svg class="ic" viewBox="0 0 14 14" aria-label="炸弹"><rect x="1.5" y="4" width="11" height="8" rx="1.5" fill="#ff7a5c"/><rect x="5" y="1.5" width="4" height="3" fill="#ffb38a"/></svg>',
 };
 function buildUI() {
+  for (const t of [0, 1]) { $('lt' + t).textContent = `${TEAMS[t].name} 语音`; $('lt' + t).style.setProperty('--tc', TEAMS[t].light); }
+  for (const t of [0, 1, 2]) $('lt' + t).onclick = () => setLogTab(t);
   for (const t of [0, 1]) {
     const T = TEAMS[t];
     $(t ? 'sideR' : 'sideL').innerHTML =
@@ -33,8 +35,8 @@ function buildUI() {
         <div class="r2"><span class="wpn"><span class="gun"></span><span class="gtx"></span><span class="gic"></span></span><span class="kda"></span></div>
         <div class="intent"></div><div class="ut"></div></button>`).join('');
     $(t ? 'tsR' : 'tsL').innerHTML = t
-      ? `<div class="num" id="sc1" style="color:${T.color}">0</div><div><div class="tn" title="团队沟通 ${T.comm}（报点传到队友的速度）">${esc(T.name)}</div><span class="sideTag" id="sd1"></span></div>`
-      : `<div><div class="tn" title="团队沟通 ${T.comm}（报点传到队友的速度）">${esc(T.name)}</div><span class="sideTag" id="sd0"></span></div><div class="num" id="sc0" style="color:${T.color}">0</div>`;
+      ? `<div class="num" id="sc1" style="color:${T.color}">0</div><div><div class="tn" title="团队沟通 ${T.comm}（越高，指挥整理信息越勤）">${esc(T.name)}</div><span class="sideTag" id="sd1"></span></div>`
+      : `<div><div class="tn" title="团队沟通 ${T.comm}（越高，指挥整理信息越勤）">${esc(T.name)}</div><span class="sideTag" id="sd0"></span></div><div class="num" id="sc0" style="color:${T.color}">0</div>`;
   }
   UI.cards = G.players.map(p => {
     const el = $('c' + p.id);
@@ -158,25 +160,53 @@ function updateUI() {
     const tag = { elim: '歼', detonate: '爆', defuse: '拆', time: '时' };
     $('hist').innerHTML = G.history.map(h => `<div class="hb${h.r === 13 || h.r === 25 ? ' half' : ''}" style="background:${TEAMS[h.win].color}" title="第${h.r}回合 ${esc(TEAMS[h.win].name)} ${REASON[h.reason]}">${tag[h.reason]}<span class="s">${h.r}</span></div>`).join('');
   }
-  // 日志
-  const logEl = $('log');
-  const fresh = G.log.filter(l => l.id > UI.lastLog);
-  if (fresh.length) {
-    const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 30;
-    for (const l of fresh) {
-      const p = document.createElement('p');
-      p.className = l.kind;
-      if (l.team >= 0 && l.kind === 'call') p.style.color = TEAMS[l.team].light;
-      const em = document.createElement('em');
-      em.textContent = l.kind === 'big' ? `R${l.r}` : `R${l.r} ${fmtT(l.t)}`;
-      p.append(em, l.msg);
-      logEl.append(p);
-    }
-    UI.lastLog = fresh[fresh.length - 1].id;
-    while (logEl.childElementCount > 250) logEl.firstElementChild.remove();
-    if (atBottom) logEl.scrollTop = logEl.scrollHeight;
-  }
+  renderLog();
   if (G.phase === 'over' && !UI.sumShown) { UI.sumShown = true; showSummary(); }
+}
+
+// ---- 文字播报：两队语音频道 + 解说 ----
+// 只画当前打开的标签；没打开的有新消息就在标签上亮一个小圆点
+const logList = tab => tab < 2 ? G.voice[tab] : G.log;
+const lastId = L => L.length ? L[L.length - 1].id : 0;
+function logLine(tab, l) {
+  const p = document.createElement('p'), em = document.createElement('em');
+  if (tab === 2) {
+    p.className = l.kind;
+    if (l.team >= 0 && l.kind === 'call') p.style.color = TEAMS[l.team].light;
+    em.textContent = l.kind === 'big' ? `R${l.r}` : `R${l.r} ${fmtT(l.t)}`;
+    p.append(em, l.msg);
+    return p;
+  }
+  p.className = 'v ' + l.kind;
+  if (l.kind === 'round') { p.textContent = l.text; return p; }
+  em.textContent = fmtT(l.t);
+  const b = document.createElement('b');
+  b.style.color = TEAMS[tab].light; b.textContent = l.by;
+  p.append(em, b);
+  for (const [on, cls, tx] of [[l.igl, 'igl', '指挥'], [l.dead, 'dead', '阵亡']]) if (on) { const s = document.createElement('span'); s.className = 'vt ' + cls; s.textContent = tx; p.append(s); }
+  p.append(l.text);
+  return p;
+}
+function renderLog() {
+  const el = $('log'), L = logList(UI.tab), id = lastId(L);
+  if (id > UI.seen[UI.tab]) {
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
+    let i = L.length; while (i > 0 && L[i - 1].id > UI.seen[UI.tab]) i--;
+    const f = document.createDocumentFragment();
+    for (; i < L.length; i++) f.append(logLine(UI.tab, L[i]));
+    el.append(f);
+    UI.seen[UI.tab] = id;
+    while (el.childElementCount > (UI.tab === 2 ? 400 : VOICE_KEEP)) el.firstElementChild.remove();
+    if (atBottom) el.scrollTop = el.scrollHeight;
+  }
+  for (const t of [0, 1, 2]) $('lt' + t).classList.toggle('new', t !== UI.tab && lastId(logList(t)) > UI.seen[t]);
+}
+function setLogTab(t) {
+  UI.tab = t; UI.seen[t] = 0;
+  for (const k of [0, 1, 2]) { $('lt' + k).classList.toggle('on', k === t); $('lt' + k).setAttribute('aria-selected', k === t); }
+  $('log').innerHTML = '';
+  renderLog();
+  $('log').scrollTop = $('log').scrollHeight;
 }
 
 function showSummary() {
@@ -191,7 +221,7 @@ function showSummary() {
   const defW = [0, 1].map(t => G.history.filter(h => h.win === t && h.atk !== t).length);
   $('sumBox').innerHTML = `<h2 style="color:${TEAMS[w].color}">${esc(TEAMS[w].name)} 获胜 ${G.score[w]} : ${G.score[l]}</h2>
     <div style="color:var(--mute)">${MAP_NAME} · 共 ${G.round} 回合 · 种子 ${G.seed} · ${esc(TEAMS[0].name)} 进攻 ${atkW[0]} 胜 / 防守 ${defW[0]} 胜 · ${esc(TEAMS[1].name)} 进攻 ${atkW[1]} 胜 / 防守 ${defW[1]} 胜</div>
-    <div style="color:var(--mute);margin-top:4px">${[0, 1].map(t => { const I = G.teamInfo[t]; return `${esc(TEAMS[t].name)}：防守前顶 ${I.fwd} 次（击杀 ${I.fwdKill} / 阵亡 ${I.fwdDeath} / 拿到信息 ${I.fwdInfo}）· 进攻推进拿图 ${I.space} 次 · 小拉看到人 ${I.jigInfo} 次 · 提前补位 ${I.shift} 次 · 听声定位 ${I.heard} 次<br>　沟通 ${TEAMS[t].comm} · 平均报点延迟 ${(I.dlSum / Math.max(1, I.dlN)).toFixed(2)}s · 残局支援 ${I.supp} 次（支援击杀 ${I.suppK}）`; }).join('<br>')}</div>
+    <div style="color:var(--mute);margin-top:4px">${[0, 1].map(t => { const I = G.teamInfo[t]; return `${esc(TEAMS[t].name)}：防守前顶 ${I.fwd} 次（击杀 ${I.fwdKill} / 阵亡 ${I.fwdDeath} / 拿到信息 ${I.fwdInfo}）· 进攻推进拿图 ${I.space} 次 · 小拉看到人 ${I.jigInfo} 次 · 提前补位 ${I.shift} 次 · 听声定位 ${I.heard} 次<br>　沟通 ${TEAMS[t].comm} · 处理报点平均 ${(G.players.filter(p => p.team === t).reduce((a, p) => a + procDelay(p), 0) / 5).toFixed(2)}s · 残局支援 ${I.supp} 次（支援击杀 ${I.suppK}）`; }).join('<br>')}</div>
     <div class="scroll"><table><thead><tr><th>选手</th><th>ACS</th><th>击杀</th><th>死亡</th><th>助攻</th><th>ADR</th><th>爆头率</th><th>首杀</th><th title="队友阵亡 3 秒内击杀了凶手">补枪</th><th title="自己阵亡后被队友补掉的比例">被补率</th><th title="作为架枪方的击杀-阵亡">架枪</th><th title="作为拉枪方的击杀-阵亡">拉枪</th><th title="该静步时跑动、脚步被敌人听到的次数">跑步暴露</th><th title="主动钻敌方烟 / 听声对着烟开枪">钻烟/打烟</th><th>下包/拆包</th></tr></thead><tbody>${rows}</tbody></table></div>
     <div class="row" style="margin-top:14px"><button class="btn" id="sumNew">新比赛</button><button class="btn" id="sumSame">同种子重播</button><button class="btn" id="sumClose">关闭</button></div>`;
   $('sum').classList.add('show');
@@ -203,7 +233,7 @@ function showSummary() {
 const randSeed = () => Math.floor(Math.random() * 900000) + 1000;
 function startMatch(seed) {
   newMatch(seed);
-  UI.lastLog = 0; UI.histN = -1; UI.sumShown = false; UI.feedKey = '';
+  UI.seen = [0, 0, 0]; UI.histN = -1; UI.sumShown = false; UI.feedKey = '';
   $('log').innerHTML = '';
   $('sum').classList.remove('show');
   $('seed').value = seed;

@@ -101,7 +101,7 @@ console.log(`开局交叉位 ${(I.reduce((s, i) => s + (i.cross || 0), 0) / I.le
   const mol = R.reduce((s, r) => s + ((r.info && r.info.delayUtil) || 0), 0);
   console.log(`读快攻 快类战术 ${rd.length}/${fast.length}（读到时 ${(rd.reduce((s, r) => s + r.info.rushRead, 0) / Math.max(1, rd.length)).toFixed(1)}s）  误判 default ${fake.length}  拖延道具 ${mol}`);
 }
-console.log('报点延迟/支援 ' + [0, 1].map(t => { const a = res.teamInfo ? res.teamInfo[t] : null; return a ? `${res.names[t]} 延迟${(a.dlSum / Math.max(1, a.dlN)).toFixed(2)}s 支援${a.supp} 支援击杀${a.suppK}` : ''; }).join(' | '));
+console.log('支援 ' + [0, 1].map(t => { const a = res.teamInfo ? res.teamInfo[t] : null; return a ? `${res.names[t]} 支援${a.supp} 支援击杀${a.suppK}` : ''; }).join(' | '));
 console.log(`被闪 ${res.fl.n} 次 找到掩体 ${res.fl.cover} 活过致盲 ${(res.fl.surv / Math.max(1, res.fl.n) * 100).toFixed(0)}%（架枪中被闪 ${res.fl.hold} 次 活过 ${(res.fl.holdSurv / Math.max(1, res.fl.hold) * 100).toFixed(0)}%）  钻烟 ${res.smoke.dive} 打烟 ${res.smoke.bf} 打烟击杀 ${res.smoke.bfk} 出烟阵亡 ${res.smoke.exitD}`);
 console.log('击杀类型 ' + JSON.stringify(res.how));
 { const I2 = res.rounds.map(r => r.info); const st = I2.flatMap(i => Object.values(i.still || {})).sort((a, b) => a - b);
@@ -124,7 +124,8 @@ console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回�
     console.log(`v12 周旋 暴露后断开视线 ${v.burnLost} 次  换枪位 ${v.zx}（找不到位置 ${v.zxFail}）  原地再拉被打死 ${v.repeekD}  两人守点 交叉 ${v.pair.cross}（守方胜 ${pc(v.pairR.cross[1], v.pairR.cross[0])}） 各守 ${v.pair.split}（${pc(v.pairR.split[1], v.pairR.split[0])}） 推一边 ${v.pair.push}（${pc(v.pairR.push[1], v.pairR.push[0])}） 退后点 ${v.pair.fall}（${pc(v.pairR.fall[1], v.pairR.fall[0])}）`); }
 { const v = res.v13, M = res.matches.length, f = x => (x / M).toFixed(1);
   console.log(`v13 报点/场 至少 ${f(v.rep.least)} 确切 ${f(v.rep.exact)} 没人 ${f(v.rep.empty)}  指挥整理 ${f(v.igl)}  指挥人数核对→全员转点 ${v.acc}  个人自己对上→直接回防 ${v.self}  看的位置没人→去支援 ${v.selfSup}  自己判断大举进攻→先回防 ${v.selfRot}  换防区被承诺拦下 ${v.held} 发现被骗掉头 ${v.turn}`);
-  console.log(`v13.4 动态防守/场 加一人 ${f(v.add)} 调回 ${f(v.back)} 确认进攻→集合回防 ${f(v.sure)} 重新分工 ${f(v.post)} 人次 架过点 ${f(v.cross)}`); }
+  console.log(`v13.4 动态防守/场 加一人 ${f(v.add)} 调回 ${f(v.back)} 确认进攻→集合回防 ${f(v.sure)} 重新分工 ${f(v.post)} 人次 架过点 ${f(v.cross)}`);
+  { const V = v.voice, q = x => (x / 2 / V.rounds).toFixed(1); console.log(`v13.5 队内语音 每队每回合 ${q(V.rep + V.ack + V.call + V.reply + V.self)} 句：报点 ${q(V.rep)} 收到 ${q(V.ack)} 指挥决策 ${q(V.call)} 答应 ${q(V.reply)} 自己决定 ${q(V.self)}`); } }
 { const v = res.v10, M = res.matches.length, ex = v.expo, en = ex.reduce((a, b) => a + b, 0);
   console.log(`v10 首次看到敌人准星在位 移动方 ${pct(v.movOn, v.movN)}（${v.movN}） 站定方 ${pct(v.holdOn, v.holdN)}（${v.holdN}）  阵亡时枪线 0:${pct(ex[0], en)} 1:${pct(ex[1], en)} 2:${pct(ex[2], en)} 3+:${pct(ex[3], en)}  一打多 击杀 ${v.multiK} 阵亡 ${v.multiD}`);
   console.log(`v10 预瞄 平滑 ${v.smooth} 分段 ${v.seg}（停顿 ${v.segStop}） 大拉补枪 ${v.swing}  拆枪线 ${v.split}（拆开 ${v.splitOK}）  每场耗时 ${(res.ms / M / 1000).toFixed(1)}s`); }

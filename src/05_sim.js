@@ -32,12 +32,10 @@ function resetPlayer(p, pos, facing) {
 
 // ---------- 情报 ----------
 function mkIntel() { return { c: new Map(), checked: new Map(), ident: new Map() }; }
-// 报点延迟（团队 → 个人）：人越多、沟通越差越慢；侦察/绊线是小地图上直接显示的，没有延迟
-function commBase(team) {
-  const n = alive(team).length;
-  return clamp(0.15 + 0.3 * Math.max(0, n - 1) * (1.2 - TEAMS[team].comm / 100) * 1.8, 0.12, 1.8);
-}
-function recvMul(p) { return 1.3 - p.st.team / 100 * 0.6; }
+// v13.5 报点说出口全队同时听到，没有延迟；延迟只来自每个人自己处理信息（语音、小地图、侦察/绊线、击杀提示都一样）：
+// 团队配合越高反应越快，约 0.3–1 秒
+const PROC_MAX = 1;
+function procDelay(p) { return lerp(PROC_MAX, 0.3, clamp(p.st.team / 100, 0, 1)); }
 function reportContact(team, e, src, dist = 0, by = -1) {
   const I = G.intel[team];
   const prev = I.c.get(e.id);
@@ -46,38 +44,35 @@ function reportContact(team, e, src, dist = 0, by = -1) {
   const err = src === 'heard' ? 0.6 + dist * 0.09 : src === 'shot' ? 0.5 + dist * 0.02 : 0;
   if (prev && prev.t === G.time && err > 0) return;
   if (src === 'heard' && (!prev || G.time - prev.t > 4)) { G.teamInfo[team].heard++; if (team === G.atk) G.rinfo.heardAtk++; else G.rinfo.heardDef++; }
-  const dl = src === 'recon' || src === 'wire' ? 0 : commBase(team);
-  if (dl && (!prev || G.time - prev.t > 2)) { G.teamInfo[team].dlSum += dl * 0.85; G.teamInfo[team].dlN++; }
-  // 保留上一条队友已经能用的版本，新点还没传到时先用旧点
-  const keep = prev ? (G.time >= prev.t + prev.dl * 1.3 ? prev : prev.prev) : null;
+  // 留着最近 1 秒的旧位置：队友还没处理完最新的，就先用他已经处理完的那条
+  const h = prev ? prev.h : [];
+  if (prev && (!h.length || prev.t - h[h.length - 1].t >= 0.1)) { prev.h = null; h.push(prev); }
+  while (h.length > 1 && G.time - h[1].t > PROC_MAX + 0.05) h.shift();
   const nx = e.x + (err ? rr(-err, err) : 0), ny = e.y + (err ? rr(-err, err) : 0);
   // v13 听到的脚步认不出是谁（anon）：位置能用，身份不能用
-  I.c.set(e.id, { id: e.id, x: nx, y: ny, t: G.time, src, by, dl, anon: src === 'heard', run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, prev: keep ? { ...keep, prev: null } : null });
+  I.c.set(e.id, { id: e.id, x: nx, y: ny, t: G.time, src, by, anon: src === 'heard', run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, h });
   if (src === 'heard') boardHeard(team, e, nx, ny, by);
   else { // v13.3 认出来的人单独记，后来的脚步不会把它盖掉（留几条旧的，新的还没传到队友那里时先用旧的）
     let l = I.ident.get(e.id); if (!l) I.ident.set(e.id, l = []);
     const o = l[l.length - 1];
-    if (!o || o.by !== by || o.src !== src || G.time - o.t >= 0.25) { l.push({ x: nx, y: ny, t: G.time, src, by, dl }); if (l.length > 24) l.shift(); }
+    if (!o || o.by !== by || o.src !== src || G.time - o.t >= 0.25) { l.push({ x: nx, y: ny, t: G.time, src, by }); if (l.length > 24) l.shift(); }
   }
   if (e.saving && src === 'seen' && G.phase === 'live') noteSaver(team, e, src);
 }
-// 某个人眼里的这条情报（自己报的立刻知道，队友报的要等延迟）
+// 某个人眼里的这条情报（自己看到听到的立刻知道，队友报的要等自己处理完）
 function knownBy(c, p) {
   if (!c) return null;
-  if (c.by === p.id || G.time >= c.t + Math.min(2, c.dl * recvMul(p))) return c;
-  const q = c.prev;
-  return q && (q.by === p.id || G.time >= q.t + Math.min(2, q.dl * recvMul(p))) ? q : null;
+  const at = G.time - procDelay(p);
+  if (c.by === p.id || c.t <= at) return c;
+  for (let i = c.h.length - 1; i >= 0; i--) { const q = c.h[i]; if (q.by === p.id || q.t <= at) return q; }
+  return null;
 }
-// 指挥视角：队里平均要多久能听到
-function knownTeam(c) {
-  if (G.time >= c.t + c.dl) return c;
-  const q = c.prev;
-  return q && G.time >= q.t + q.dl ? q : null;
-}
+// 团队决策：以指挥处理完为准
+const knownTeam = (c, team) => knownBy(c, byId(G.igl[team]));
 function contactsOf(team, maxAge) {
   const out = [];
   for (const c0 of G.intel[team].c.values()) {
-    const c = knownTeam(c0);
+    const c = knownTeam(c0, team);
     if (!c || G.time - c.t > maxAge) continue;
     if (!byId(c.id).alive) continue;
     out.push(c);

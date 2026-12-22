@@ -78,7 +78,7 @@ function intelStep() {
     let loc = 0;
     for (const e of G.players) {
       if (!e.alive || e.team === team) continue;
-      const c0 = G.intel[team].c.get(e.id), c = c0 ? knownTeam(c0) : null;
+      const c0 = G.intel[team].c.get(e.id), c = c0 ? knownTeam(c0, team) : null;
       const age = c ? G.time - c.t : 99;
       if (c && !c.anon && PRECISE[c.src] && age < 12) loc++; // v13 脚步声认不出是谁，不算已定位
       let w = 0;

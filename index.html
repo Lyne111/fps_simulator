@@ -97,8 +97,8 @@ main{display:grid;grid-template-columns:236px minmax(0,1fr) 236px;min-height:0}
 #banner .bt{font-size:44px;font-weight:800;text-shadow:0 3px 14px rgba(0,0,0,.6);white-space:nowrap}
 #banner .bs{font-size:20px;color:#fff;background:rgba(0,0,0,.45);display:inline-block;padding:2px 14px;border-radius:4px;margin-top:4px}
 #hint{left:10px;bottom:8px;font-size:12px;color:rgba(234,227,214,.55)}
-footer{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;padding:8px 14px;background:var(--panel);border-top:1px solid var(--line);height:192px}
-#ctl{display:flex;flex-direction:column;gap:6px;width:412px}
+footer{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;padding:8px 14px;background:var(--panel);border-top:1px solid var(--line)}
+#ctl{display:flex;flex-direction:column;gap:6px;width:510px}
 .row{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
 .btn{background:#14404a;border:1px solid #23586a;border-radius:6px;padding:5px 10px;min-height:34px;cursor:pointer;font-size:15px;font-weight:600}
 .btn:hover{background:#1a5160}
@@ -109,7 +109,8 @@ footer{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;padding:8p
 input[type=text],input[type=number]{background:#06191d;border:1px solid #23586a;border-radius:6px;color:var(--ink);padding:5px 8px;font:inherit;font-size:16px;width:96px;min-height:34px}
 label.tg{display:flex;gap:5px;align-items:center;font-size:14px;cursor:pointer;color:#cfdcd9}
 label.tg input{width:18px;height:18px;accent-color:var(--accent)}
-#right{display:grid;grid-template-rows:auto minmax(0,1fr);gap:6px;min-height:0}
+#rtop{display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px}
+#right{display:grid;grid-template-rows:auto minmax(0,1fr);gap:6px;height:0;min-height:100%}
 #hist{display:flex;gap:3px;flex-wrap:wrap;align-items:center;min-height:26px}
 .hb{width:24px;height:24px;border-radius:4px;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff;position:relative}
 .hb.half{margin-left:10px}
@@ -122,6 +123,19 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
 #log p.util{color:#9fd3ff}
 #log p.trade{color:#c9b6ff}
 #log em{font-style:normal;color:var(--mute);margin-right:6px;font-variant-numeric:tabular-nums}
+#log p.v{color:#dbe6e3}
+#log p.v b{margin-right:6px}
+#log p.v.ack,#log p.v.reply{color:#8fa5a1}
+#log p.v.call{color:#ffe0b3}
+#log p.v.round{color:var(--mute);font-weight:700;margin-top:6px;border-top:1px solid #143941;padding-top:4px}
+#log p.v.round:first-child{border-top:0;margin-top:0}
+.vt{font-size:11px;border-radius:3px;padding:0 4px;margin-right:6px;background:#23586a;color:#fff}
+.vt.dead{background:#5a2a2a}
+#ltabs{display:flex;gap:4px}
+.lt{--tc:#dbe6e3;font:inherit;font-size:14px;white-space:nowrap;color:var(--mute);background:none;border:0;border-bottom:2px solid transparent;padding:3px 10px;cursor:pointer}
+.lt.on{color:var(--tc);border-color:var(--tc);font-weight:700}
+.lt:focus-visible{outline:2px solid #fff}
+.lt.new::after{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-left:5px;vertical-align:middle}
 #sum{position:fixed;inset:0;background:rgba(3,14,17,.78);display:none;place-items:center;z-index:5;padding:16px}
 #sum.show{display:grid}
 #sumBox{background:#0d2c33;border:1px solid var(--line);border-radius:12px;padding:18px 22px;width:min(860px,100%);max-height:92vh;overflow:auto}
@@ -139,7 +153,8 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
   #stage{grid-column:1/-1;order:-1;height:64vh}
   footer{grid-template-columns:minmax(0,1fr);height:auto}
   #ctl{width:auto}
-  #log{max-height:200px}
+  #right{height:auto;min-height:0}
+  #log{height:200px}
   .ts .num{font-size:36px}.ts .tn{font-size:18px}
 }
 @media(max-width:560px){
@@ -155,7 +170,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
 <div id="app">
   <header>
     <div class="ts" id="tsL"></div>
-    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v13.4</div></div>
+    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v13.5</div></div>
     <div class="ts r" id="tsR"></div>
   </header>
   <main>
@@ -202,7 +217,10 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
       </div>
     </div>
     <div id="right">
-      <div id="hist"></div>
+      <div id="rtop">
+        <div id="ltabs" role="tablist" aria-label="文字播报"><button class="lt on" id="lt0" role="tab" aria-selected="true"></button><button class="lt" id="lt1" role="tab" aria-selected="false"></button><button class="lt" id="lt2" role="tab" aria-selected="false">解说</button></div>
+        <div id="hist"></div>
+      </div>
       <div id="log" aria-live="off"></div>
     </div>
   </footer>
@@ -345,7 +363,7 @@ function markRect(arr, x0, y0, x1, y1, v) {
 
 const MAPS = {
   port: {
-    name: '赤砂港', desc: '两个包点在北侧两角，中路纵贯地图，主道沿外侧，窗口/车库横向连接',
+    name: '赤砂港', desc: '两个包点在北侧两角，中路纵贯地图，A大、B大沿外侧，窗口/车库横向连接',
     floors: [
       [25, 2, 39, 8],
       [14, 3, 25, 7],
@@ -406,15 +424,15 @@ const MAPS = {
     zones: [
   { k: 'Asite', n: 'A点', r: [1, 6, 20, 21] },
   { k: 'Aback', n: 'A后巷', r: [14, 3, 25, 7] },
-  { k: 'Alink', n: 'A连廊', r: [20, 14, 26, 18] },
-  { k: 'Amain', n: 'A主道', r: [4, 21, 11, 42] },
-  { k: 'Alobby', n: 'A大厅', r: [4, 42, 24, 48] },
+  { k: 'Alink', n: 'A小', r: [20, 14, 26, 18] },
+  { k: 'Amain', n: 'A大', r: [4, 21, 11, 42] },
+  { k: 'Alobby', n: 'A大外', r: [4, 42, 24, 48] },
   { k: 'Awin', n: 'A窗口', r: [11, 32, 29, 35] },
   { k: 'Bsite', n: 'B点', r: [44, 6, 62, 21] },
   { k: 'Bback', n: 'B后巷', r: [39, 3, 50, 7] },
-  { k: 'Blink', n: 'B连廊', r: [38, 14, 44, 18] },
-  { k: 'Bmain', n: 'B主道', r: [53, 21, 60, 42] },
-  { k: 'Blobby', n: 'B大厅', r: [40, 42, 60, 48] },
+  { k: 'Blink', n: 'B小', r: [38, 14, 44, 18] },
+  { k: 'Bmain', n: 'B大', r: [53, 21, 60, 42] },
+  { k: 'Blobby', n: 'B大外', r: [40, 42, 60, 48] },
   { k: 'Bgar', n: 'B车库', r: [40, 32, 53, 35] },
   { k: 'midtop', n: '中路高台', r: [26, 8, 38, 21] },
   { k: 'mid', n: '中路', r: [29, 21, 40, 40] },
@@ -426,8 +444,8 @@ const MAPS = {
   A: {
     key: 'A', zone: 'Asite', rect: [1, 6, 20, 21], center: P(11, 15.5),
     entries: {
-      main: { choke: P(7, 21.5), staging: P(7.5, 30.5), flash: P(7.5, 18), name: 'A主道', defSmoke: P(7, 25), dir: P(0, 1) },
-      link: { choke: P(20.2, 16), staging: P(31.5, 24.5), flash: P(17.5, 15.5), name: 'A连廊', defSmoke: P(23.5, 16), dir: P(1, 0) },
+      main: { choke: P(7, 21.5), staging: P(7.5, 30.5), flash: P(7.5, 18), name: 'A大', defSmoke: P(7, 25), dir: P(0, 1) },
+      link: { choke: P(20.2, 16), staging: P(31.5, 24.5), flash: P(17.5, 15.5), name: 'A小', defSmoke: P(23.5, 16), dir: P(1, 0) },
     },
     smokes: { back: P(19.5, 5), link: P(21.5, 16) },
     retake: [P(24.5, 15.5), P(22.5, 4.5)],
@@ -439,8 +457,8 @@ const MAPS = {
   B: {
     key: 'B', zone: 'Bsite', rect: [44, 6, 62, 21], center: P(53, 12.5),
     entries: {
-      main: { choke: P(57, 21.5), staging: P(56.5, 30.5), flash: P(56.5, 18), name: 'B主道', defSmoke: P(57, 25), dir: P(0, 1) },
-      link: { choke: P(43.8, 16), staging: P(32.5, 24.5), flash: P(46.5, 15.5), name: 'B连廊', defSmoke: P(40.5, 16), dir: P(-1, 0) },
+      main: { choke: P(57, 21.5), staging: P(56.5, 30.5), flash: P(56.5, 18), name: 'B大', defSmoke: P(57, 25), dir: P(0, 1) },
+      link: { choke: P(43.8, 16), staging: P(32.5, 24.5), flash: P(46.5, 15.5), name: 'B小', defSmoke: P(40.5, 16), dir: P(-1, 0) },
     },
     smokes: { back: P(44.5, 5), link: P(42.5, 16) },
     retake: [P(39.5, 15.5), P(41.5, 4.5)],
@@ -468,8 +486,8 @@ const MAPS = {
         mid: { rects: [[26, 8, 38, 21]], avoid: [[29, 25, 40, 40]] },
       },
       ctrl: {
-        Amain: { hold: [[4, 26, 11, 42], [7, 23.5], [[1, 6, 20, 26]], 4, 13], deep: [[4, 24, 11, 30], [7, 21.5], [[1, 6, 20, 21]], 2, 8], name: 'A主道' },
-        Bmain: { hold: [[53, 26, 60, 42], [57, 23.5], [[44, 6, 62, 26]], 4, 13], deep: [[53, 24, 60, 30], [57, 21.5], [[44, 6, 62, 21]], 2, 8], name: 'B主道' },
+        Amain: { hold: [[4, 26, 11, 42], [7, 23.5], [[1, 6, 20, 26]], 4, 13], deep: [[4, 24, 11, 30], [7, 21.5], [[1, 6, 20, 21]], 2, 8], name: 'A大' },
+        Bmain: { hold: [[53, 26, 60, 42], [57, 23.5], [[44, 6, 62, 26]], 4, 13], deep: [[53, 24, 60, 30], [57, 21.5], [[44, 6, 62, 21]], 2, 8], name: 'B大' },
         mid: { hold: [[29, 27, 40, 40], [31.5, 25], [[26, 8, 38, 26]], 4, 13], deep: [[29, 24, 40, 30], [31.5, 21.5], [[26, 8, 38, 21]], 2, 8], name: '中路' },
         Awin: { hold: [[11, 31, 28, 35], [29.5, 33], [[29, 26, 40, 40]], 4, 14], name: 'A窗口' },
         Bgar: { hold: [[40, 31, 53, 35], [39.5, 33.5], [[29, 21, 40, 40]], 4, 14], name: 'B车库' },
@@ -1381,7 +1399,7 @@ function splitSpot(p, tgt, foes) {
 
 // ======================= v13 报点板 / 指挥 / 人数核对 =======================
 // 报点是"区域级"的结论：B大至少 1 人（脚步）/ B大就 1 个人（看全了）/ A小没人。
-// 每条报点和单人情报一样有传递延迟（语音报点和看小地图共用 commBase × recvMul）。
+// v13.5 报点说出口全队同时听到；每个人（包括指挥）要过 procDelay 才处理完，之后才用得上。
 // 指挥每 2–4 秒整理一次（允许 timing），团队决策读指挥的快照；个人用自己已收到的信息立刻行动。
 //
 // v13.3 人数怎么算（只在这里算一次，指挥和个人共用 siteEvidence）：
@@ -1390,8 +1408,8 @@ function splitSpot(p, tgt, foes) {
 //   再和"已经认出来的不同敌人数"取大，最后按计分板上的存活人数封顶。
 const BOARD_SEEN_AGE = 6, BOARD_HEARD_AGE = 4, TRACK_AGE = 4;
 function mkBoard() { return { ev: [], last: new Map(), trk: new Map(), fx: [] }; }
-// 某条信息（报点 / 交火 / 阵亡）此刻传到 p 了没有：自己的立刻知道，别人的要等延迟
-const gotIt = (r, p) => r.by === p.id || G.time >= r.t + Math.min(2, r.dl * recvMul(p));
+// 某条信息（报点 / 交火 / 阵亡）p 处理完了没有：自己的立刻知道，别人的要过他自己的处理时间
+const gotIt = (r, p) => r.by === p.id || G.time >= r.t + procDelay(p);
 // 报点：z 区域，n 人数（exact 时是确切人数，否则是"至少"），ids 认出来的人。n=0 且不 exact = "刚才报的人离开这里了"，只用来撤回
 function boardPush(team, z, n, exact, ids, src, by) {
   if (z < 0 || !G.board) return;
@@ -1400,10 +1418,11 @@ function boardPush(team, z, n, exact, ids, src, by) {
   if (!n && !exact && (!prev || !prev.n)) return; // 没报过就不用撤回
   // 同一个人对同一区域：结论没变就 2 秒刷新一次（让信息保持新鲜），变了立刻报
   if (prev && prev.n === n && prev.exact === exact && prev.src === src && prev.ids.join() === ids.join() && G.time - prev.t < 2) return;
-  const r = { z, n, exact, ids, src, by, t: G.time, dl: commBase(team) };
+  const r = { z, n, exact, ids, src, by, t: G.time };
   B.last.set(k, r);
   B.ev.push(r);
   if (B.ev.length > 600) B.ev.splice(0, 200);
+  voiceReport(team, r);
   if (G.phase === 'live' && G.v13 && (n || exact)) { const R = G.v13.rep; if (exact && n === 0) R.empty++; else if (exact) R.exact++; else R.least++; }
 }
 // 报点的人心里记着"我看到/听到的每个敌人最后在哪个区域"，所以同一个人从 B 大厅走到 B 主道不会报成两个人
@@ -1473,7 +1492,7 @@ function boardStep() {
     const F = G.board[p.team].fx;
     if ((canSeeAnyEnemy(p) || G.time - p.lastShotT < 0.5) && G.time - (p.fightT || -9) >= 0.5) {
       p.fightT = G.time;
-      F.push({ k: 'fight', by: p.id, x: p.x, y: p.y, t: G.time, dl: commBase(p.team) });
+      F.push({ k: 'fight', by: p.id, x: p.x, y: p.y, t: G.time });
       if (F.length > 200) F.splice(0, 100);
     }
     if (G.time < p.blindUntil) continue;
@@ -1513,8 +1532,10 @@ function boardHeard(team, src, x, y, by) {
 function boardKill(t, src) {
   if (!G.board || !src || src.team === t.team) return;
   const z = zIdx(src);
-  if (z >= 0) { trackMove(t.team, t.id, src.id, z, true); const c = trackCount(t.team, t.id, z); boardPush(t.team, z, c.n, false, c.ids, 'kill', t.id); }
-  G.board[t.team].fx.push({ k: 'died', by: t.id, x: t.x, y: t.y, t: G.time, dl: commBase(t.team) });
+  let n = 0;
+  if (z >= 0) { trackMove(t.team, t.id, src.id, z, true); const c = trackCount(t.team, t.id, z); n = c.n; boardPush(t.team, z, c.n, false, c.ids, 'kill', t.id); }
+  voiceDeath(t, z, n);
+  G.board[t.team].fx.push({ k: 'died', by: t.id, x: t.x, y: t.y, t: G.time });
   callSoon(t.team); callSoon(src.team);
 }
 
@@ -1589,9 +1610,9 @@ function accountFor(team, p) {
 function pickIgl() {
   G.igl = [0, 1].map(team => G.players.filter(p => p.team === team).sort((a, b) => b.st.team - a.st.team)[0].id);
 }
-// 出大事了：等这条信息传到指挥那里，马上整理一次
+// 出大事了：指挥一处理完这条信息，马上整理一次
 function callSoon(team) {
-  G.callUrgent[team].push(G.time + Math.min(2, commBase(team) * recvMul(byId(G.igl[team]))));
+  G.callUrgent[team].push(G.time + procDelay(byId(G.igl[team])));
 }
 // 指挥定期整理一次信息（沟通越好越快），出大事（有人阵亡、一个区域 3 人以上、下包）提前整理
 function iglStep() {
@@ -1705,7 +1726,7 @@ function intelStep() {
     let loc = 0;
     for (const e of G.players) {
       if (!e.alive || e.team === team) continue;
-      const c0 = G.intel[team].c.get(e.id), c = c0 ? knownTeam(c0) : null;
+      const c0 = G.intel[team].c.get(e.id), c = c0 ? knownTeam(c0, team) : null;
       const age = c ? G.time - c.t : 99;
       if (c && !c.anon && PRECISE[c.src] && age < 12) loc++; // v13 脚步声认不出是谁，不算已定位
       let w = 0;
@@ -1783,12 +1804,10 @@ function resetPlayer(p, pos, facing) {
 
 // ---------- 情报 ----------
 function mkIntel() { return { c: new Map(), checked: new Map(), ident: new Map() }; }
-// 报点延迟（团队 → 个人）：人越多、沟通越差越慢；侦察/绊线是小地图上直接显示的，没有延迟
-function commBase(team) {
-  const n = alive(team).length;
-  return clamp(0.15 + 0.3 * Math.max(0, n - 1) * (1.2 - TEAMS[team].comm / 100) * 1.8, 0.12, 1.8);
-}
-function recvMul(p) { return 1.3 - p.st.team / 100 * 0.6; }
+// v13.5 报点说出口全队同时听到，没有延迟；延迟只来自每个人自己处理信息（语音、小地图、侦察/绊线、击杀提示都一样）：
+// 团队配合越高反应越快，约 0.3–1 秒
+const PROC_MAX = 1;
+function procDelay(p) { return lerp(PROC_MAX, 0.3, clamp(p.st.team / 100, 0, 1)); }
 function reportContact(team, e, src, dist = 0, by = -1) {
   const I = G.intel[team];
   const prev = I.c.get(e.id);
@@ -1797,38 +1816,35 @@ function reportContact(team, e, src, dist = 0, by = -1) {
   const err = src === 'heard' ? 0.6 + dist * 0.09 : src === 'shot' ? 0.5 + dist * 0.02 : 0;
   if (prev && prev.t === G.time && err > 0) return;
   if (src === 'heard' && (!prev || G.time - prev.t > 4)) { G.teamInfo[team].heard++; if (team === G.atk) G.rinfo.heardAtk++; else G.rinfo.heardDef++; }
-  const dl = src === 'recon' || src === 'wire' ? 0 : commBase(team);
-  if (dl && (!prev || G.time - prev.t > 2)) { G.teamInfo[team].dlSum += dl * 0.85; G.teamInfo[team].dlN++; }
-  // 保留上一条队友已经能用的版本，新点还没传到时先用旧点
-  const keep = prev ? (G.time >= prev.t + prev.dl * 1.3 ? prev : prev.prev) : null;
+  // 留着最近 1 秒的旧位置：队友还没处理完最新的，就先用他已经处理完的那条
+  const h = prev ? prev.h : [];
+  if (prev && (!h.length || prev.t - h[h.length - 1].t >= 0.1)) { prev.h = null; h.push(prev); }
+  while (h.length > 1 && G.time - h[1].t > PROC_MAX + 0.05) h.shift();
   const nx = e.x + (err ? rr(-err, err) : 0), ny = e.y + (err ? rr(-err, err) : 0);
   // v13 听到的脚步认不出是谁（anon）：位置能用，身份不能用
-  I.c.set(e.id, { id: e.id, x: nx, y: ny, t: G.time, src, by, dl, anon: src === 'heard', run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, prev: keep ? { ...keep, prev: null } : null });
+  I.c.set(e.id, { id: e.id, x: nx, y: ny, t: G.time, src, by, anon: src === 'heard', run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, h });
   if (src === 'heard') boardHeard(team, e, nx, ny, by);
   else { // v13.3 认出来的人单独记，后来的脚步不会把它盖掉（留几条旧的，新的还没传到队友那里时先用旧的）
     let l = I.ident.get(e.id); if (!l) I.ident.set(e.id, l = []);
     const o = l[l.length - 1];
-    if (!o || o.by !== by || o.src !== src || G.time - o.t >= 0.25) { l.push({ x: nx, y: ny, t: G.time, src, by, dl }); if (l.length > 24) l.shift(); }
+    if (!o || o.by !== by || o.src !== src || G.time - o.t >= 0.25) { l.push({ x: nx, y: ny, t: G.time, src, by }); if (l.length > 24) l.shift(); }
   }
   if (e.saving && src === 'seen' && G.phase === 'live') noteSaver(team, e, src);
 }
-// 某个人眼里的这条情报（自己报的立刻知道，队友报的要等延迟）
+// 某个人眼里的这条情报（自己看到听到的立刻知道，队友报的要等自己处理完）
 function knownBy(c, p) {
   if (!c) return null;
-  if (c.by === p.id || G.time >= c.t + Math.min(2, c.dl * recvMul(p))) return c;
-  const q = c.prev;
-  return q && (q.by === p.id || G.time >= q.t + Math.min(2, q.dl * recvMul(p))) ? q : null;
+  const at = G.time - procDelay(p);
+  if (c.by === p.id || c.t <= at) return c;
+  for (let i = c.h.length - 1; i >= 0; i--) { const q = c.h[i]; if (q.by === p.id || q.t <= at) return q; }
+  return null;
 }
-// 指挥视角：队里平均要多久能听到
-function knownTeam(c) {
-  if (G.time >= c.t + c.dl) return c;
-  const q = c.prev;
-  return q && G.time >= q.t + q.dl ? q : null;
-}
+// 团队决策：以指挥处理完为准
+const knownTeam = (c, team) => knownBy(c, byId(G.igl[team]));
 function contactsOf(team, maxAge) {
   const out = [];
   for (const c0 of G.intel[team].c.values()) {
-    const c = knownTeam(c0);
+    const c = knownTeam(c0, team);
     if (!c || G.time - c.t > maxAge) continue;
     if (!byId(c.id).alive) continue;
     out.push(c);
@@ -2306,6 +2322,125 @@ function log(msg, kind = '', team = -1) {
   if (G.log.length > 400) G.log.shift();
 }
 
+// ======================= v13.5 队内语音频道 =======================
+// 两支队伍各有一个频道，内容是队员说的话：报点、指挥的"收到"和决策、被点名的人答应。
+// 话说出口全队同时听到；谁多久才反应过来由 procDelay（05_sim.js）决定。
+// 这里只把已经发生的报点和决策说出来，不影响比赛：不用 rng()，也没有任何 AI 读这里的数据。
+const VOICE_KEEP = 1000;   // 每队保留的条数（够一整场）
+const VOICE_AGAIN = 8;     // 同一个区域安静这么久以后又有动静，才重新报
+const VOICE_GAP = 1;       // 同一个人连着报点至少隔这么久，到时候说最新的
+const ACK_GAP = 5;         // 指挥的"收到"最多这么久一次
+const CN_NUM = ['零', '一', '两', '三', '四', '五'];
+const cnN = n => CN_NUM[Math.min(5, n)];
+const allAt = (n, site) => n === 1 ? `对面最后一个在${site}` : `对面${cnN(n)}个都在${site}`;
+const sayZone = z => ZONES[z].n + (ZONES[z].n.endsWith('出生') ? '点' : '');
+
+function say(team, p, text, kind) {
+  const L = G.voice[team];
+  G.voiceN = (G.voiceN || 0) + 1;
+  L.push({ id: G.voiceN, r: G.round, t: G.phase === 'live' ? G.t : 0, by: p ? p.name : '', igl: !!p && p.id === G.igl[team], dead: !!p && !p.alive, text, kind });
+  if (L.length > VOICE_KEEP) L.shift();
+  if (p) G.v13.voice[kind]++;
+}
+// 回合开始：分隔线
+function voiceRound() {
+  const h = G.history[G.history.length - 1];
+  G.vs = [0, 1].map(() => ({ known: new Map(), pend: new Map(), last: new Map(), rep: [], ack: null, lastAck: -99 }));
+  G.v13.voice.rounds++;
+  for (const team of [0, 1]) say(team, null, `第 ${G.round} 回合 · ${team === G.atk ? '进攻' : '防守'}${h ? ` · 上回合${h.win === team ? '赢' : '输'}（${REASON[h.reason]}） ${G.score[team]} : ${G.score[1 - team]}` : ''}`, 'round');
+}
+
+// ---- 报点 ----
+// 这条报点对队伍来说是不是新消息（频道里最近说过的就不重复）
+function voiceNews(team, r) {
+  const o = G.vs[team].known.get(r.z), age = o ? G.time - o.t : 99;
+  if (r.exact && !r.n) return !!o && o.n > 0 && age < 12;
+  if (!r.n) return false;
+  if (!o || age > VOICE_AGAIN) return true;
+  return r.exact ? !o.exact || o.n !== r.n : r.n > o.n;
+}
+const voiceKnow = (team, r) => G.vs[team].known.set(r.z, { n: r.n, exact: r.exact, t: G.time });
+function voiceText(r) {
+  const z = sayZone(r.z);
+  if (r.exact) return r.n ? `${z}就${cnN(r.n)}个人` : `${z}没人了`;
+  if (r.src === 'heard' || !r.ids.length) return `${z}至少${cnN(r.n)}个人`;
+  return r.ids.length < r.n ? `${z}看到${cnN(r.ids.length)}个，至少${cnN(r.n)}个人` : `${z}看到${cnN(r.n)}个`;
+}
+// boardPush 每写一条报点都会到这里
+function voiceReport(team, r) {
+  if (G.phase !== 'live' || r.src === 'kill') return; // 阵亡的人由 voiceDeath 说
+  const V = G.vs[team], o = V.known.get(r.z);
+  if (!voiceNews(team, r)) {
+    if (o && r.n && (r.exact || r.n >= o.n)) o.t = G.time; // 情况没变：一直有动静就不算"又有动静"
+    return;
+  }
+  if (G.time - (V.last.get(r.by) || -99) < VOICE_GAP) { // 刚说过话：攒着，到点说最新的
+    if (!V.pend.has(r.by)) V.pend.set(r.by, new Map());
+    V.pend.get(r.by).set(r.z, r);
+    return;
+  }
+  voiceSpeak(team, byId(r.by), [r]);
+}
+function voiceSpeak(team, p, reps) {
+  const V = G.vs[team], N = alive(1 - team).length;
+  reps = reps.map(r => r.n > N ? { ...r, n: N } : r); // 攒着没说的这会儿里对面又倒了人：按计分板封顶
+  for (const r of reps) voiceKnow(team, r);
+  V.last.set(p.id, G.time);
+  say(team, p, reps.map(voiceText).join('，'), 'rep');
+  voiceAck(team, p);
+}
+// 指挥听到队友报点，处理完了回一声
+function voiceAck(team, p) {
+  const V = G.vs[team], igl = byId(G.igl[team]), at = G.time + procDelay(igl);
+  if (p !== igl && !V.ack && at - V.lastAck >= ACK_GAP) V.ack = { at };
+}
+function voiceDeath(t, z, n) {
+  if (G.phase !== 'live') return;
+  const V = G.vs[t.team];
+  V.pend.delete(t.id);
+  if (z >= 0 && n) V.known.set(z, { n: Math.max(n, (V.known.get(z) || { n: 0 }).n), exact: false, t: G.time });
+  say(t.team, t, `我倒了${z >= 0 && n ? `，${sayZone(z)}有${cnN(n)}个` : ''}`, 'rep');
+  voiceAck(t.team, t);
+}
+
+// ---- 指挥决策 / 队员答应 ----
+const vName = (p, igl) => p.id === igl ? '我' : p.name;
+const vNames = (team, ps) => ps.map(p => vName(p, G.igl[team])).join('、');
+function voiceCall(team, text) {
+  const V = G.vs[team];
+  // 正好处理完队友的报点：和"收到"合成一句
+  if (V.ack && G.time >= V.ack.at) { V.ack = null; V.lastAck = G.time; text = '收到，' + text; }
+  say(team, byId(G.igl[team]), text, 'call');
+}
+// 指挥点名的人处理完、真正动身时答应一声；中途被别的事打断就不答应
+function voiceReply(p, task) {
+  if (p.id !== G.igl[p.team]) G.vs[p.team].rep.push({ p, task, at: task.startAt || G.time });
+}
+// late = 当时正忙（交火、等人接手），过了一会儿才动
+function voiceOK(p, go, late) { if (p.id !== G.igl[p.team]) say(p.team, p, late ? '我现在过去' : go ? '收到，我去' : '收到', 'reply'); }
+
+// 团队思考的最后一步：说出攒着的报点、"收到"、答应
+function voiceStep() {
+  for (const team of [0, 1]) {
+    const V = G.vs[team];
+    for (const [by, m] of V.pend) {
+      const p = byId(by);
+      if (!p.alive) { V.pend.delete(by); continue; }
+      if (G.time - (V.last.get(by) || -99) < VOICE_GAP) continue;
+      V.pend.delete(by);
+      const reps = [...m.values()].filter(r => G.time - r.t < 1.5 && voiceNews(team, r)).slice(-2);
+      if (reps.length) voiceSpeak(team, p, reps);
+    }
+    if (V.ack && G.time >= V.ack.at) { V.ack = null; V.lastAck = G.time; say(team, byId(G.igl[team]), '收到', 'ack'); }
+    V.rep = V.rep.filter(q => {
+      if (!q.p.alive || q.p.task !== q.task) return false;
+      if (G.time < q.at) return true;
+      voiceOK(q.p, true);
+      return false;
+    });
+  }
+}
+
 // ======================= 个人 AI =======================
 // task: { kind:'go'|'plant'|'defuse'|'pickup', pos, aim, mode:'run'|'walk'|'auto', label, entry }
 // 非交火的站位任务：到了要站着等的点，挪到附近的掩体边（看住任务的瞄准方向，以及 watch 里的其他入口）
@@ -2323,6 +2458,17 @@ function setTask(p, t) {
     if (t.hold) { t.hk = t.hk || (OFF_TILES.has((t.pos.y | 0) * MW + (t.pos.x | 0)) ? 'off' : 'pre'); G.v12.hold[t.hk]++; }
   }
   p.task = t; p.jig = null;
+}
+// v13.5 指挥点名的任务：全队同时听到，本人处理完（startAt）才动身，之前继续做手上的事
+const curTask = p => p.task && p.task.startAt > G.time && p.task.old ? p.task.old : p.task;
+function callTask(p, t) {
+  if (p.id !== G.igl[p.team]) {
+    t.startAt = G.time + procDelay(p);
+    const o = curTask(p);
+    t.old = o && o.kind === 'go' ? o : null; if (t.old) t.old.old = null;
+  }
+  setTask(p, t);
+  if (p.task === t) voiceReply(p, t);
 }
 function goTask(pos, aim, label, mode = 'auto', extra = {}) { return { kind: 'go', pos: P(pos.x, pos.y), aim: aim ? P(aim.x, aim.y) : null, label, mode, ...extra }; }
 
@@ -2781,7 +2927,7 @@ function playerUpdate(p) {
             alive(p.team).length >= alive(1 - p.team).length && rng() < 0.03 + p.st.aggr / 2500) {
             p.chase = { x: p.lastEnemy.x, y: p.lastEnemy.y, until: now + 2.5 };
           }
-          const t = p.task;
+          const t = curTask(p);
           if (p.jig) {
             // 前探小拉：静步摸到咽喉边，探出看一眼（或骗一枪），再跑回控图位
             const J = p.jig;
@@ -2850,7 +2996,7 @@ function playerUpdate(p) {
   // ---- 准星摆放：按搜点顺序预瞄（平滑 / 分段） ----
   if (taskMove && G.phase === 'live' && wantAim === null) {
     if (p.path === null || !p.path) ensurePath(p, moveTo);
-    const pa = preAim(p, p.task);
+    const pa = preAim(p, curTask(p));
     if (pa) {
       p.preAimA = pa.aim; p.preAimT = now;
       if (pa.stop) moveTo = null;
@@ -3023,6 +3169,7 @@ function initAttack(br, team) {
   }
   setupAtkDefault(br, team, ps);
   G.clearPts[team] = [...CLEAR_PTS.A, ...CLEAR_PTS.B];
+  voiceCall(team, br.plan === 'default' ? '这把打默认，先拿信息' : br.plan === 'fake' ? `先在${other(br.site)}假打，转${br.site}` : br.plan === 'rush' ? `这把快攻${br.site}` : `这把打${br.site}`);
   log(`进攻方战术：${PLAN_NAMES[br.plan]}${br.plan === 'default' ? '' : ' · ' + br.site + ' 点'}`, 'call', team);
 }
 // ---- 做默认：回合开始按预定战术用道具抢下几个关键区域，然后贴掩体架枪等候 ----
@@ -3204,6 +3351,7 @@ function attackTick(br, team) {
       collapse(br, team, ps);
       br.phase = 'gather'; br.gatherT = 0; br.gatherT0 = G.t;
       G.rinfo.locExec = loc; G.rinfo.why = why.split(/[，（]/)[0].replace(/ .*/, '');
+      voiceCall(team, `打${site}，都往${site}靠`);
       log(`进攻方决策：${why}`, 'call', team);
     }
     return;
@@ -3219,6 +3367,7 @@ function attackTick(br, team) {
       if (c) { reqUtil(c, 'smoke', F.smokes.back, G.time); reqUtil(c, 'smoke', F.smokes.link, G.time + 0.4); }
       const f = fakers.find(p => p.util.flash);
       if (f) reqUtil(f, 'flash', F.entries.main.flash, G.time + 1);
+      voiceCall(team, `${vNames(team, fakers)}在${F.key}这边弄点动静`);
       log(`进攻方在 ${F.key} 点佯攻：${fakers.map(p => p.name).join('、')} 跑动出声、投放道具`, 'call', team);
     }
     // 佯攻后：等防守转过去（读到补位）或最多 6 秒，主力开打，佯攻的人跟进
@@ -3229,6 +3378,7 @@ function attackTick(br, team) {
       for (const p of fakers) setTask(p, goTask(S.entries.link.staging, MID.choke, `佯攻结束，转 中路→${S.entries.link.name}`, 'run'));
       br.groups.link = fakers.map(p => p.id);
       br.phase = 'gather'; br.gatherT = 0; br.gatherT0 = G.t; br.firstArrive = G.t;
+      voiceCall(team, `转${br.site}`);
       log(`进攻方转点 → ${br.site} 点`, 'call', team);
     }
     return;
@@ -3262,6 +3412,7 @@ function attackTick(br, team) {
       const rot = contactsOf(team, 2).filter(c => c.t > br.gatherT0 && D(c, lk) < 22 && D(c, O.center) > 5 && D(c, S.center) < span - 4);
       if (rot.length && G.t - br.gatherT0 > 1.5) {
         br.lurkCall = true; G.rinfo.lurkCall = (G.rinfo.lurkCall || 0) + 1;
+        say(team, lk, `${other(br.site)}有人往${br.site}转，马上打`, 'self');
         log(`${lk.name} 听到 ${other(br.site)} 点有人往 ${br.site} 转 → 不等了，马上打`, 'call', team);
         startExecute(br, team); return;
       }
@@ -3269,10 +3420,10 @@ function attackTick(br, team) {
     const timeout = br.plan === 'rush' ? (br.firstArrive != null && G.t - br.firstArrive > waitMax) : G.t - br.gatherT0 > 22;
     const need = attackNeed(br, team, ps);
     if (tl < need) {
-      if (!br.lateCall) { br.lateCall = true; G.rinfo.lateExec = 1; log(`读秒：只剩 ${Math.ceil(tl)} 秒（进点下包至少要 ${Math.ceil(need)} 秒），不等了，进 ${br.site} 点`, 'call', team); }
+      if (!br.lateCall) { br.lateCall = G.time; G.rinfo.lateExec = 1; log(`读秒：只剩 ${Math.ceil(tl)} 秒（进点下包至少要 ${Math.ceil(need)} 秒），不等了，进 ${br.site} 点`, 'call', team); }
       startExecute(br, team);
     } else if ((groupsReady || timeout) && G.t >= br.execAt) startExecute(br, team);
-    else if ((groupsReady || timeout) && !br.waitLog) { br.waitLog = true; log(`进攻方在 ${br.site} 点外架好，等到约 ${Math.ceil(RULES.roundTime - br.execAt)} 秒再打`, 'call', team); }
+    else if ((groupsReady || timeout) && !br.waitLog) { br.waitLog = true; voiceCall(team, `${br.site}外面架好，先别打`); log(`进攻方在 ${br.site} 点外架好，等到约 ${Math.ceil(RULES.roundTime - br.execAt)} 秒再打`, 'call', team); }
     return;
   }
 
@@ -3445,7 +3596,8 @@ function startExecute(br, team) {
   pushG(mainGroup); pushG(linkGroup);
   br.exec = { order, goAt };
   G.clearPts[team] = CLEAR_PTS[br.site].slice();
-  log(`进攻方开始进攻 ${br.site} 点（${mainGroup.length} 人主道${linkGroup.length ? ' + ' + linkGroup.length + ' 人连廊' : ''}）`, 'call', team);
+  log(`进攻方开始进攻 ${br.site} 点（${mainGroup.length} 人走${S.entries.main.name}${linkGroup.length ? `，${linkGroup.length} 人走${S.entries.link.name}` : ''}）`, 'call', team);
+  voiceCall(team, br.lateCall === G.time ? `没时间了，直接进${br.site}` : `走，进${br.site}`);
   G.mem[team].lastSite = br.site;
 }
 
@@ -3688,6 +3840,7 @@ function initDefense(br, team) {
   }
   G.clearPts[team] = HOLDS.mid.slice(0, 3).map(h => P(h.x, h.y));
   br.lastAlive = ps.length;
+  voiceCall(team, `站位${f.join('-')}`);
   log(`防守方阵型：A ${f[0]} · 中 ${f[1]} · B ${f[2]}`, 'call', team);
 }
 function pickHold(list, used) {
@@ -3714,7 +3867,11 @@ function soloHold(p, site, used, announce) {
   const extra = { ent: 'both' };
   if (h.watch) { extra.watch = h.watch; extra.per = rr(3, 5); }
   setTask(p, goTask(h, h.aim, `后点独守 ${site}${h.watch ? ' · 轮看两个入口' : ''}`, 'run', extra));
-  if (announce) log(`${site} 点只剩 ${p.name}，退到后点${h.watch ? '轮流' : '同时'}看主道和连廊`, 'call', p.team);
+  if (announce) {
+    const E = SITES[site].entries;
+    say(p.team, p, `${site}就剩我了，我退后点`, 'self');
+    log(`${site} 点只剩 ${p.name}，退到后点${h.watch ? '轮流' : '同时'}看${E.main.name}和${E.link.name}`, 'call', p.team);
+  }
   return true;
 }
 
@@ -3752,12 +3909,13 @@ function readRush(br, team, ps) {
       const go = ps.filter(p => br.area[p.id] === 'mid' && canMove(br, p, site, 3));
       const others = ps.filter(p => br.area[p.id] === os && canMove(br, p, site, 3)).sort((a, b) => (a.role === 'sent') - (b.role === 'sent'));
       if (cs.length >= 4 && others.length >= 2) go.push(others[0]);
-      for (const p of go) { moveArea(br, p, site, 3); setTask(p, goTask(nearestRetake(p, site), S.center, `快攻 · 回防集合 ${site}`, 'run')); }
+      for (const p of go) { moveArea(br, p, site, 3); callTask(p, goTask(nearestRetake(p, site), S.center, `快攻 · 回防集合 ${site}`, 'run')); }
       if (go.length) {
         const prev = br.push && br.push.site === site && !br.push.done ? br.push : null;
         br.push = { site, ids: [...new Set([...(prev ? prev.ids : []), ...go.map(p => p.id)])], t0: G.time };
         br.rot[site] = G.time; br.rotLevel[site] = 2;
       }
+      voiceCall(team, `${E.name}快攻，${onSite.length ? '点里拖住' : '点里没人'}${go.length ? `，${vNames(team, go)}回${site}` : ''}`);
       log(`防守方听到 ${E.name} 方向 ${cs.length} 人快速逼近 → 判断快攻：${onSite.map(p => p.name).join('、') || '无人'} 原地拖延${m ? `，${m.name} 燃烧封口` : ''}${sm ? `，${sm.name} 烟封入口` : ''}，${go.length} 人回防集合`, 'call', team);
       return;
     }
@@ -3962,7 +4120,7 @@ function defenseTick(br, team) {
     G.v13.sure++;
     for (const p of rotators) {
       moveArea(br, p, site, 3);
-      setTask(p, goTask(nearestRetake(p, site), S.center, `回防集合 ${site}`, 'run'));
+      callTask(p, goTask(nearestRetake(p, site), S.center, `回防集合 ${site}`, 'run'));
     }
     {
       // 合并成一次集体回防：所有正在赶往该点的人一起
@@ -3970,6 +4128,7 @@ function defenseTick(br, team) {
       const ids = new Set([...(prev ? prev.ids : []), ...rotators.map(p => p.id)]);
       br.push = { site, ids: [...ids], t0: prev ? prev.t0 : G.time };
     }
+    voiceCall(team, `他们打${site}，${vNames(team, rotators)}回防${site}`);
     log(`防守方判断进攻在 ${site} 点（看到 ${t.seen} / 听到 ${t.heard}），${rotators.length} 人集合回防`, 'call', team);
     G.clearPts[team] = CLEAR_PTS[site].slice(0, 6);
   }
@@ -3983,12 +4142,13 @@ function defenseTick(br, team) {
       const far = acc.pts.every(c => travelDist(c, SITES[site].center) / RULES.runSpeed > G.time - c.t + 5);
       const movers = ps.filter(p => br.area[p.id] !== os && !p.saving && !p.hunting && canMove(br, p, os, 3));
       if (far && movers.length) {
-        for (const p of movers) { moveArea(br, p, os, 3); setTask(p, goTask(nearestRetake(p, os), S.center, `补防 ${os}（对面位置都清楚）`, 'run')); }
+        for (const p of movers) { moveArea(br, p, os, 3); callTask(p, goTask(nearestRetake(p, os), S.center, `补防 ${os}（对面位置都清楚）`, 'run')); }
         const prev = br.push && br.push.site === os && !br.push.done ? br.push : null;
         br.push = { site: os, ids: [...new Set([...(prev ? prev.ids : []), ...movers.map(p => p.id)])], t0: prev ? prev.t0 : G.time };
         br.rot[os] = G.time; br.rotLevel[os] = 2; (br.accT || (br.accT = {}))[os] = G.time;
         G.clearPts[team] = CLEAR_PTS[os].slice(0, 6);
         G.v11.allKnownRot = (G.v11.allKnownRot || 0) + 1; G.v13.acc++;
+        voiceCall(team, `${allAt(acc.N, os)}，${vNames(team, movers)}去${os}`);
         log(`指挥 ${byId(G.igl[team]).name}：对面 ${acc.N} 人都对上了（都在 ${os} 点那边，赶不过来），${movers.map(p => p.name).join('、')} 不守 ${site} 了，去 ${os} 点`, 'call', team);
       }
     }
@@ -4018,6 +4178,7 @@ function defenseTick(br, team) {
         setTask(p, goTask(h, h.aim || S.center, `夺回 ${pu.site}`, 'run'));
         p.utilReq.push({ type: 'dash', at: null, time: G.time + 0.6 });
       });
+      voiceCall(team, `人齐了，一起进${pu.site}`);
       log(`防守方 ${grp.length} 人集合完毕，一起夺回 ${pu.site} 点`, 'call', team);
     }
   }
@@ -4108,6 +4269,7 @@ function retakeTick(br, team, site) {
       if (!r.go.length) { br.saving = true; br.retake.phase = 'save'; return; }
       ps = r.go;
     }
+    voiceCall(team, `包在${site}，等人齐一起回防`);
     log(`防守方组织回防 ${site} 点（${ps.length}v${atkAlive}）`, 'call', team);
     for (const p of ps) {
       if (inRect(p, S.rect) || D(p, G.spike) < 12) { setTask(p, goTask(p, G.spike, '守住包点', 'walk')); continue; }
@@ -4145,6 +4307,7 @@ function retakeTick(br, team, site) {
           setTask(p, goTask(q, null, '清点掩护', 'run'));
         }
       });
+      voiceCall(team, '走，进点');
       log(`防守方开始回防进点`, 'call', team);
     }
     return;
@@ -4197,7 +4360,7 @@ function supportTick(team) {
     setTask(p, goTask(sp, P(c.x, c.y), `支援 ${mate.name}`, 'auto', { supp: G.time, quiet: true, quietR: 5, back: p.task && p.task.back }));
     G.teamInfo[team].supp++;
     if (cleared) G.v13.selfSup++;
-    log(`${p.name} ${cleared ? `看的${zoneName(p.task.aim.x, p.task.aim.y)}确认没人，` : ''}收到 ${mate.name} 报点（延迟 ${(G.time - c.t).toFixed(1)}s），赶去 ${zoneName(sp.x, sp.y)} 支援`, 'call', team);
+    log(`${p.name} ${cleared ? `看的${zoneName(p.task.aim.x, p.task.aim.y)}确认没人，` : ''}收到 ${mate.name} 报点，赶去 ${zoneName(sp.x, sp.y)} 支援`, 'call', team);
   }
 }
 
@@ -4602,7 +4765,7 @@ function reinforceTick(br, team, ps) {
         if (moveArea(br, d, dest, 1, swing ? o : dest)) {
           br.adj = null; G.v13.back++;
           if (swing) G.rinfo.shiftBack = (G.rinfo.shiftBack || 0) + 1;
-          posture(br, team, ps, `指挥 ${name}：${swing ? `${o} 点那边人更多，${ad.to} 点可能是佯攻` : `${ad.to} 点那边安静下来了`} → ${d.name} ${dest === 'mid' ? '回中路' : `去 ${dest} 点`}`, f0);
+          posture(br, team, ps, `指挥 ${name}：${swing ? `${o} 点那边人更多，${ad.to} 点可能是佯攻` : `${ad.to} 点那边安静下来了`} → ${d.name} ${dest === 'mid' ? '回中路' : `去 ${dest} 点`}`, f0, { id: d.id, text: swing ? `${o}那边人更多，${ad.to}可能是假打，${vNames(team, [d])}去${o}` : `${ad.to}那边没动静了，${vNames(team, [d])}${dest === 'mid' ? '回中路' : `回${dest}`}` });
         }
       }
     }
@@ -4622,7 +4785,7 @@ function reinforceTick(br, team, ps) {
     br.adj = { id: d.id, from, to: site, last: G.time };
     G.v13.add++; G.rinfo.shift++;
     const top = topReport(G.call[team], site), z = top && top.reps.sort((a, b) => b.n - a.n)[0];
-    posture(br, team, ps, `指挥 ${name}：${z ? ZONES[z.z].n : site + ' 点'}方向至少 ${n(t)} 人（${[t.seen && `看到 ${t.seen}`, t.heard && `脚步 ${t.heard}`].filter(Boolean).join('、')}）→ ${d.name} 从${from === 'mid' ? '中路' : ` ${from} 点`}去 ${site} 点`, f0);
+    posture(br, team, ps, `指挥 ${name}：${z ? ZONES[z.z].n : site + ' 点'}方向至少 ${n(t)} 人（${[t.seen && `看到 ${t.seen}`, t.heard && `脚步 ${t.heard}`].filter(Boolean).join('、')}）→ ${d.name} 从${from === 'mid' ? '中路' : ` ${from} 点`}去 ${site} 点`, f0, { id: d.id, text: `${site}包点多去一个，${vNames(team, [d])}去` });
     return;
   }
 }
@@ -4641,10 +4804,12 @@ function slotsOf(team, site, n) {
   while (out.length < n) out.push(out.length === 2 ? busyEnt : busyEnt === 'main' ? 'link' : 'main');
   return out;
 }
-// why 不为空 = 有人刚调动，要写日志；f0 = 调动前的阵型
-function posture(br, team, ps, why, f0) {
-  const f = formOf(br, team), noMid = f[1] === 0, notes = [];
-  const delay = p => Math.min(2, commBase(team) * recvMul(p)); // 指挥喊话传到这个人要多久
+// why 不为空 = 有人刚调动，要写日志；f0 = 调动前的阵型；v = { id, text } 指挥怎么说、被调动的是谁
+function posture(br, team, ps, why, f0, v) {
+  const f = formOf(br, team), noMid = f[1] === 0, notes = [], talk = [];
+  let own = ''; // 被调动的人过去以后看哪里
+  const delay = p => p.id === G.igl[team] ? 0 : procDelay(p); // 指挥一喊全队都听到，本人处理完才动
+  const vn = p => vNames(team, [p]);
   const crossers = [];
   for (const site of ['A', 'B']) {
     if (siteBusy(br, site)) continue;
@@ -4672,15 +4837,17 @@ function posture(br, team, ps, why, f0) {
       // 自己刚按这个分工换过位置就不再动
       if (!why && G.time - (p.laneT || -99) < 6) continue;
       const cross = e === 'link' && needX; if (cross) needX = false;
-      p.order = { r: G.round, site, ent: e, cross, at: G.time + delay(p) };
+      p.order = { r: G.round, site, ent: e, cross, at: G.time + delay(p), go: !!v && v.id === p.id };
       if (cross) crossers.push(p);
       const E = e === 'both' ? null : S.entries[e].name;
       notes.push(e === 'both' ? `${p.name} 后点独守 ${site}` : cross ? `${p.name} 架 ${E}过点` : `${p.name} ${mem.length >= 3 && e !== 'link' ? '交叉架' : '看'} ${E}`);
+      const what = e === 'both' ? `守${site}后点` : cross ? `架${E}过点` : `${mem.length >= 3 && e !== 'link' ? '交叉架' : '看'}${E}`;
+      if (v && v.id === p.id) own = what; else talk.push(vn(p) + what);
     }
   }
   // 中路：来补中路的人（或任务不是架中路的人）去架中路
   for (const p of ps) if (br.area[p.id] === 'mid' && !p.order && postureFree(p) && !(p.task && p.task.mid)) {
-    p.order = { r: G.round, site: 'mid', ent: null, at: G.time + delay(p) }; notes.push(`${p.name} 架中路`);
+    p.order = { r: G.round, site: 'mid', ent: null, at: G.time + delay(p), go: !!v && v.id === p.id }; notes.push(`${p.name} 架中路`); if (!v || v.id !== p.id) talk.push(`${vn(p)}架中路`);
   }
   // 先有人接手再放人走：离开中路的人等过点架位的人到位（最多 3 秒）
   if (f0 && f0[1] > 0 && noMid && br.adj) {
@@ -4691,6 +4858,8 @@ function posture(br, team, ps, why, f0) {
   const changed = f0 && f0.join() !== f.join();
   if (!why && !notes.length) return;
   G.v13.post += notes.length;
+  br.callT = G.time;
+  voiceCall(team, [v && v.text + (own && `，${own}`), talk.join('，')].filter(Boolean).join('；'));
   const weak = noMid ? ['A', 'B'].filter(s => !siteBusy(br, s) && f[s === 'A' ? 0 : 2] === 1).map(s => `${SITES[s].entries.link.name}是弱控`) : [];
   if (why || changed) log([why || `指挥 ${byId(G.igl[team]).name}：重新分工`, changed && `阵型 ${f0.join('-')} → ${f.join('-')}`].filter(Boolean).join('，') + (notes.length ? `；${notes.join('，')}` : '') + (weak.length ? `（${weak.join('，')}）` : ''), 'call', team);
 }
@@ -4702,6 +4871,7 @@ function orderTick(br, team, ps) {
     if (o.r !== G.round || br.area[p.id] !== o.site || G.time - o.at > 6 || (o.site !== 'mid' && siteBusy(br, o.site))) { p.order = null; continue; }
     if (G.time < o.at || !postureFree(p)) continue;
     if (o.wait && G.time < o.wait.until && !o.wait.ids.every(id => { const q = byId(id); return !q.alive || (q.task && q.task.cross && D(q, q.task.pos) < 1.5); })) continue;
+    voiceOK(p, o.go, G.time - o.at > 1.5);
     p.order = null; p.laneT = G.time; p.holdSite = o.site === 'mid' ? null : o.site;
     G.rinfo.reassign = (G.rinfo.reassign || 0) + 1;
     const used = ps.filter(q => q !== p && q.task).map(q => q.task.pos);
@@ -4720,23 +4890,26 @@ function orderTick(br, team, ps) {
 }
 function postureTick(br, team, ps) {
   if (G.spike.state === 'planted' || br.retake || br.saving) return;
-  reinforceTick(br, team, ps);
-  if (G.time - (br.postT || -9) >= 1) {
+  // v13.5 指挥刚下完命令，先让大家动起来，1.5 秒后再看要不要再调（不在一秒里连下几道互相矛盾的命令）
+  const settled = G.time - (br.callT || -9) >= 1.5;
+  if (settled) reinforceTick(br, team, ps);
+  if (settled && G.time - (br.postT || -9) >= 1) {
     br.postT = G.time;
     const f = formOf(br, team), f0 = br.form && br.form.join() !== f.join() ? br.form : null;
     const died = ps.length < (br.lastAlive || ps.length); br.lastAlive = ps.length;
     // 某个点一个人都没有了：从另一个有 2 人以上的点（没动静才抽），或者中路补一个
     const gaveUp = s => br.accT && G.time - (br.accT[other(s)] || -99) < COMMIT_T;
-    let filled = null;
+    let filled = null, fv = null;
+    const acc = accountFor(team, null); // 对面剩下的人都在另一个点：这个点空着没关系，不用补
     for (const site of ['A', 'B']) {
       const os = other(site), i = site === 'A' ? 0 : 2;
-      if (f[i] || siteBusy(br, site) || gaveUp(site) || (br.push && !br.push.done)) continue;
+      if (f[i] || siteBusy(br, site) || gaveUp(site) || (acc.all && acc.side === os) || (br.push && !br.push.done)) continue;
       const ok = a => ps.filter(p => br.area[p.id] === a && postureFree(p) && canMove(br, p, site, 0)).sort((a, b) => travelDist(a, SITES[site].center) - travelDist(b, SITES[site].center));
       const t = callThreat(team, os);
       const d = ok('mid')[0] || (f[2 - i] >= 2 && t.v < 2 && !siteBusy(br, os) ? ok(os)[0] : null);
-      if (d && moveArea(br, d, site, 0)) { filled = `${died ? '队友阵亡后 ' : ''}${site} 点没人守，${d.name} 过去`; break; }
+      if (d && moveArea(br, d, site, 0)) { filled = `${died ? '队友阵亡后 ' : ''}${site} 点没人守，${d.name} 过去`; fv = { id: d.id, text: `${site}点没人守，${vNames(team, [d])}过去补一下` }; break; }
     }
-    posture(br, team, ps, filled ? `指挥 ${byId(G.igl[team]).name}：${filled}` : '', filled ? f : f0);
+    posture(br, team, ps, filled ? `指挥 ${byId(G.igl[team]).name}：${filled}` : '', filled ? f : f0, fv);
   }
   orderTick(br, team, ps);
 }
@@ -5022,6 +5195,7 @@ function selfReadTick(br, team) {
     const by = {};
     for (const c of acc.pts.slice(0, acc.N)) { const k = SRC_NAME[c.src] || '报点'; by[k] = (by[k] || 0) + 1; }
     const why = Object.entries(by).map(([k, n]) => `${k} ${n}`).join('、');
+    say(team, p, `${allAt(acc.N, os)}，我回防`, 'self');
     log(`${p.name} 自己对上了对面 ${acc.N} 人（${why}），都在 ${os} 点 → 不等指挥，直接回防`, 'call', team);
   }
   selfRotateTick(br, team);
@@ -5054,6 +5228,7 @@ function selfRotateTick(br, team) {
       br.push = { site, ids: [...new Set([...(prev ? prev.ids : []), p.id])], t0: prev ? prev.t0 : G.time };
       G.v13.selfRot++;
       const why = [t.seen && `看到 ${t.seen} 人`, t.heard && `脚步 ${t.heard} 人`, t.fight && `${t.fight} 名队友在交火`, t.died && `${t.died} 名队友阵亡`].filter(Boolean).join('、');
+      say(team, p, `${site}点${t.seen ? `看到${cnN(t.seen)}个` : `至少${cnN(t.v)}个人`}${t.died ? '，还倒了人' : t.fight ? '，打起来了' : ''}，我先回防`, 'self');
       log(`${p.name} 自己判断 ${site} 点被大举进攻（${why}）→ 不等指挥，先去回防`, 'call', team);
       break;
     }
@@ -5087,7 +5262,7 @@ function newMatch(seed) {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
-    log: [], feed: [], history: [], rs: [], stuck: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0 }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0, dlSum: 0, dlN: 0 })), thinkT: 0, firstBlood: false, planted: false,
+    log: [], voice: [[], []], feed: [], history: [], rs: [], stuck: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
     lossStreak: [0, 0],
     mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0 })),
   };
@@ -5109,7 +5284,7 @@ function startRound() {
   Object.assign(G, { drops: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [], intel: [mkIntel(), mkIntel()], clearPts: [[], []], claim: [new Map(), new Map()], kills: [], heat: null, hunt: [0, 1].map(() => ({ sus: new Map(), decided: false, inferred: false, nextT: 0, checked: [] })), seenW: [{}, {}], burned: [[], []], holdT: [-9, -9], rinfo: { fwd: 0, fwdRes: '', jig: 0, jigInfo: 0, shift: 0, space: 0, locExec: -1, heardAtk: 0, heardDef: 0, covN: 0, covT: 0, cross: 0, why: '', execT: null, execSet: 0, execUtil: 0, gather: null, lurkCall: 0, fakeBite: 0, rushRead: null, delayUtil: 0 }, firstBlood: false, fkAtk: null, planted: false, feed: [] });
   penalty.fill(0); smokePen[0].fill(0); smokePen[1].fill(0);
   G.lastExit = [-9, -9]; G.utilLog = [];
-  G.board = [mkBoard(), mkBoard()]; G.call = [null, null]; G.callUrgent = [[], []]; pickIgl();
+  G.board = [mkBoard(), mkBoard()]; G.call = [null, null]; G.callUrgent = [[], []]; pickIgl(); voiceRound();
   for (const p of G.players) { p.pushFrom = 0; p.pushUntil = 0; p.pushGo = false; p.diveUntil = 0; }
   G.spike = { state: 'none' };
   const aS = shuffle(ATK_SPAWN.slice()), dS = shuffle(DEF_SPAWN.slice());
@@ -5229,6 +5404,7 @@ function step() {
     selfReadTick(G.brains[1 - G.atk], 1 - G.atk);
     supportTick(0); supportTick(1);
     for (const t of [0, 1]) { saveTick(t); inferSavers(t); huntTick(t); blastTick(t); holdTick(t); }
+    voiceStep();
   }
   visionStep();
   for (const p of G.players) { playerUpdate(p); if (G.phase !== 'live') return; }
@@ -6097,7 +6273,7 @@ function rosterRender(data) {
   box.innerHTML = `<h2>选手数据</h2>
     <p class="note">修改后点"应用并开始新比赛"才生效（用当前种子 ${G.seed} 重开，方便对比）。${rosterStoreOK ? '改动会保存在本浏览器。' : '这个环境不能保存到浏览器，改动只在本次打开期间有效，可用"导出"自己保存。'}把鼠标停在表头上可以看每项的说明。</p>` +
     data.map((t, ti) => `<div class="rth" style="color:${TEAMS[ti].color}">${esc(TEAMS[ti].name)}
-      <label title="团队沟通：报点传到队友的速度">沟通 <input type="number" min="1" max="100" data-t="${ti}" data-k="comm" value="${t.comm}"></label></div>
+      <label title="团队沟通：越高，指挥整理信息越勤">沟通 <input type="number" min="1" max="100" data-t="${ti}" data-k="comm" value="${t.comm}"></label></div>
       <div class="rtw"><table class="rt"><thead><tr><th>选手</th>${ROSTER_COLS.map(([k, n, tip]) => `<th title="${esc(tip)}">${n}</th>`).join('')}<th title="用枪偏好：会不会捡/换狙、残局用什么枪">用枪偏好</th></tr></thead><tbody>
       ${t.players.map((p, i) => `<tr><td><b>${esc(p.name)}</b> <span class="role">${ROLES[TEAMS[ti].players[i].role].name}</span></td>
         ${ROSTER_COLS.map(([k]) => `<td><input type="number" min="1" max="100" data-t="${ti}" data-i="${i}" data-k="${k}" value="${p[k]}" aria-label="${esc(p.name)} ${k}"></td>`).join('')}
@@ -6156,7 +6332,7 @@ addEventListener('keydown', e => { if (e.key === 'Escape' && $('ros').classList.
 
 // ======================= 教练 UI =======================
 const $ = id => document.getElementById(id);
-const UI = { speed: 2, paused: false, cards: [], lastLog: 0, histN: -1, sumShown: false, feedKey: '' };
+const UI = { speed: 2, paused: false, cards: [], tab: 0, seen: [0, 0, 0], histN: -1, sumShown: false, feedKey: '' };
 const PHASE_NAMES = { setup: '准备', control: '控图拿信息', gather: '集合', exec: '执行进攻', post: '守包', fake: '佯攻' };
 const UTIL_SHORT = { smoke: '烟', flash: '闪', molly: '火', recon: '侦', wire: '线', dash: '冲' };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6179,6 +6355,8 @@ const ICON = {
   bomb: '<svg class="ic" viewBox="0 0 14 14" aria-label="炸弹"><rect x="1.5" y="4" width="11" height="8" rx="1.5" fill="#ff7a5c"/><rect x="5" y="1.5" width="4" height="3" fill="#ffb38a"/></svg>',
 };
 function buildUI() {
+  for (const t of [0, 1]) { $('lt' + t).textContent = `${TEAMS[t].name} 语音`; $('lt' + t).style.setProperty('--tc', TEAMS[t].light); }
+  for (const t of [0, 1, 2]) $('lt' + t).onclick = () => setLogTab(t);
   for (const t of [0, 1]) {
     const T = TEAMS[t];
     $(t ? 'sideR' : 'sideL').innerHTML =
@@ -6189,8 +6367,8 @@ function buildUI() {
         <div class="r2"><span class="wpn"><span class="gun"></span><span class="gtx"></span><span class="gic"></span></span><span class="kda"></span></div>
         <div class="intent"></div><div class="ut"></div></button>`).join('');
     $(t ? 'tsR' : 'tsL').innerHTML = t
-      ? `<div class="num" id="sc1" style="color:${T.color}">0</div><div><div class="tn" title="团队沟通 ${T.comm}（报点传到队友的速度）">${esc(T.name)}</div><span class="sideTag" id="sd1"></span></div>`
-      : `<div><div class="tn" title="团队沟通 ${T.comm}（报点传到队友的速度）">${esc(T.name)}</div><span class="sideTag" id="sd0"></span></div><div class="num" id="sc0" style="color:${T.color}">0</div>`;
+      ? `<div class="num" id="sc1" style="color:${T.color}">0</div><div><div class="tn" title="团队沟通 ${T.comm}（越高，指挥整理信息越勤）">${esc(T.name)}</div><span class="sideTag" id="sd1"></span></div>`
+      : `<div><div class="tn" title="团队沟通 ${T.comm}（越高，指挥整理信息越勤）">${esc(T.name)}</div><span class="sideTag" id="sd0"></span></div><div class="num" id="sc0" style="color:${T.color}">0</div>`;
   }
   UI.cards = G.players.map(p => {
     const el = $('c' + p.id);
@@ -6314,25 +6492,53 @@ function updateUI() {
     const tag = { elim: '歼', detonate: '爆', defuse: '拆', time: '时' };
     $('hist').innerHTML = G.history.map(h => `<div class="hb${h.r === 13 || h.r === 25 ? ' half' : ''}" style="background:${TEAMS[h.win].color}" title="第${h.r}回合 ${esc(TEAMS[h.win].name)} ${REASON[h.reason]}">${tag[h.reason]}<span class="s">${h.r}</span></div>`).join('');
   }
-  // 日志
-  const logEl = $('log');
-  const fresh = G.log.filter(l => l.id > UI.lastLog);
-  if (fresh.length) {
-    const atBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 30;
-    for (const l of fresh) {
-      const p = document.createElement('p');
-      p.className = l.kind;
-      if (l.team >= 0 && l.kind === 'call') p.style.color = TEAMS[l.team].light;
-      const em = document.createElement('em');
-      em.textContent = l.kind === 'big' ? `R${l.r}` : `R${l.r} ${fmtT(l.t)}`;
-      p.append(em, l.msg);
-      logEl.append(p);
-    }
-    UI.lastLog = fresh[fresh.length - 1].id;
-    while (logEl.childElementCount > 250) logEl.firstElementChild.remove();
-    if (atBottom) logEl.scrollTop = logEl.scrollHeight;
-  }
+  renderLog();
   if (G.phase === 'over' && !UI.sumShown) { UI.sumShown = true; showSummary(); }
+}
+
+// ---- 文字播报：两队语音频道 + 解说 ----
+// 只画当前打开的标签；没打开的有新消息就在标签上亮一个小圆点
+const logList = tab => tab < 2 ? G.voice[tab] : G.log;
+const lastId = L => L.length ? L[L.length - 1].id : 0;
+function logLine(tab, l) {
+  const p = document.createElement('p'), em = document.createElement('em');
+  if (tab === 2) {
+    p.className = l.kind;
+    if (l.team >= 0 && l.kind === 'call') p.style.color = TEAMS[l.team].light;
+    em.textContent = l.kind === 'big' ? `R${l.r}` : `R${l.r} ${fmtT(l.t)}`;
+    p.append(em, l.msg);
+    return p;
+  }
+  p.className = 'v ' + l.kind;
+  if (l.kind === 'round') { p.textContent = l.text; return p; }
+  em.textContent = fmtT(l.t);
+  const b = document.createElement('b');
+  b.style.color = TEAMS[tab].light; b.textContent = l.by;
+  p.append(em, b);
+  for (const [on, cls, tx] of [[l.igl, 'igl', '指挥'], [l.dead, 'dead', '阵亡']]) if (on) { const s = document.createElement('span'); s.className = 'vt ' + cls; s.textContent = tx; p.append(s); }
+  p.append(l.text);
+  return p;
+}
+function renderLog() {
+  const el = $('log'), L = logList(UI.tab), id = lastId(L);
+  if (id > UI.seen[UI.tab]) {
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
+    let i = L.length; while (i > 0 && L[i - 1].id > UI.seen[UI.tab]) i--;
+    const f = document.createDocumentFragment();
+    for (; i < L.length; i++) f.append(logLine(UI.tab, L[i]));
+    el.append(f);
+    UI.seen[UI.tab] = id;
+    while (el.childElementCount > (UI.tab === 2 ? 400 : VOICE_KEEP)) el.firstElementChild.remove();
+    if (atBottom) el.scrollTop = el.scrollHeight;
+  }
+  for (const t of [0, 1, 2]) $('lt' + t).classList.toggle('new', t !== UI.tab && lastId(logList(t)) > UI.seen[t]);
+}
+function setLogTab(t) {
+  UI.tab = t; UI.seen[t] = 0;
+  for (const k of [0, 1, 2]) { $('lt' + k).classList.toggle('on', k === t); $('lt' + k).setAttribute('aria-selected', k === t); }
+  $('log').innerHTML = '';
+  renderLog();
+  $('log').scrollTop = $('log').scrollHeight;
 }
 
 function showSummary() {
@@ -6347,7 +6553,7 @@ function showSummary() {
   const defW = [0, 1].map(t => G.history.filter(h => h.win === t && h.atk !== t).length);
   $('sumBox').innerHTML = `<h2 style="color:${TEAMS[w].color}">${esc(TEAMS[w].name)} 获胜 ${G.score[w]} : ${G.score[l]}</h2>
     <div style="color:var(--mute)">${MAP_NAME} · 共 ${G.round} 回合 · 种子 ${G.seed} · ${esc(TEAMS[0].name)} 进攻 ${atkW[0]} 胜 / 防守 ${defW[0]} 胜 · ${esc(TEAMS[1].name)} 进攻 ${atkW[1]} 胜 / 防守 ${defW[1]} 胜</div>
-    <div style="color:var(--mute);margin-top:4px">${[0, 1].map(t => { const I = G.teamInfo[t]; return `${esc(TEAMS[t].name)}：防守前顶 ${I.fwd} 次（击杀 ${I.fwdKill} / 阵亡 ${I.fwdDeath} / 拿到信息 ${I.fwdInfo}）· 进攻推进拿图 ${I.space} 次 · 小拉看到人 ${I.jigInfo} 次 · 提前补位 ${I.shift} 次 · 听声定位 ${I.heard} 次<br>　沟通 ${TEAMS[t].comm} · 平均报点延迟 ${(I.dlSum / Math.max(1, I.dlN)).toFixed(2)}s · 残局支援 ${I.supp} 次（支援击杀 ${I.suppK}）`; }).join('<br>')}</div>
+    <div style="color:var(--mute);margin-top:4px">${[0, 1].map(t => { const I = G.teamInfo[t]; return `${esc(TEAMS[t].name)}：防守前顶 ${I.fwd} 次（击杀 ${I.fwdKill} / 阵亡 ${I.fwdDeath} / 拿到信息 ${I.fwdInfo}）· 进攻推进拿图 ${I.space} 次 · 小拉看到人 ${I.jigInfo} 次 · 提前补位 ${I.shift} 次 · 听声定位 ${I.heard} 次<br>　沟通 ${TEAMS[t].comm} · 处理报点平均 ${(G.players.filter(p => p.team === t).reduce((a, p) => a + procDelay(p), 0) / 5).toFixed(2)}s · 残局支援 ${I.supp} 次（支援击杀 ${I.suppK}）`; }).join('<br>')}</div>
     <div class="scroll"><table><thead><tr><th>选手</th><th>ACS</th><th>击杀</th><th>死亡</th><th>助攻</th><th>ADR</th><th>爆头率</th><th>首杀</th><th title="队友阵亡 3 秒内击杀了凶手">补枪</th><th title="自己阵亡后被队友补掉的比例">被补率</th><th title="作为架枪方的击杀-阵亡">架枪</th><th title="作为拉枪方的击杀-阵亡">拉枪</th><th title="该静步时跑动、脚步被敌人听到的次数">跑步暴露</th><th title="主动钻敌方烟 / 听声对着烟开枪">钻烟/打烟</th><th>下包/拆包</th></tr></thead><tbody>${rows}</tbody></table></div>
     <div class="row" style="margin-top:14px"><button class="btn" id="sumNew">新比赛</button><button class="btn" id="sumSame">同种子重播</button><button class="btn" id="sumClose">关闭</button></div>`;
   $('sum').classList.add('show');
@@ -6359,7 +6565,7 @@ function showSummary() {
 const randSeed = () => Math.floor(Math.random() * 900000) + 1000;
 function startMatch(seed) {
   newMatch(seed);
-  UI.lastLog = 0; UI.histN = -1; UI.sumShown = false; UI.feedKey = '';
+  UI.seen = [0, 0, 0]; UI.histN = -1; UI.sumShown = false; UI.feedKey = '';
   $('log').innerHTML = '';
   $('sum').classList.remove('show');
   $('seed').value = seed;

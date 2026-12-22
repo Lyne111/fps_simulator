@@ -97,8 +97,8 @@ main{display:grid;grid-template-columns:236px minmax(0,1fr) 236px;min-height:0}
 #banner .bt{font-size:44px;font-weight:800;text-shadow:0 3px 14px rgba(0,0,0,.6);white-space:nowrap}
 #banner .bs{font-size:20px;color:#fff;background:rgba(0,0,0,.45);display:inline-block;padding:2px 14px;border-radius:4px;margin-top:4px}
 #hint{left:10px;bottom:8px;font-size:12px;color:rgba(234,227,214,.55)}
-footer{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;padding:8px 14px;background:var(--panel);border-top:1px solid var(--line);height:192px}
-#ctl{display:flex;flex-direction:column;gap:6px;width:412px}
+footer{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;padding:8px 14px;background:var(--panel);border-top:1px solid var(--line)}
+#ctl{display:flex;flex-direction:column;gap:6px;width:510px}
 .row{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
 .btn{background:#14404a;border:1px solid #23586a;border-radius:6px;padding:5px 10px;min-height:34px;cursor:pointer;font-size:15px;font-weight:600}
 .btn:hover{background:#1a5160}
@@ -109,7 +109,8 @@ footer{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;padding:8p
 input[type=text],input[type=number]{background:#06191d;border:1px solid #23586a;border-radius:6px;color:var(--ink);padding:5px 8px;font:inherit;font-size:16px;width:96px;min-height:34px}
 label.tg{display:flex;gap:5px;align-items:center;font-size:14px;cursor:pointer;color:#cfdcd9}
 label.tg input{width:18px;height:18px;accent-color:var(--accent)}
-#right{display:grid;grid-template-rows:auto minmax(0,1fr);gap:6px;min-height:0}
+#rtop{display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px}
+#right{display:grid;grid-template-rows:auto minmax(0,1fr);gap:6px;height:0;min-height:100%}
 #hist{display:flex;gap:3px;flex-wrap:wrap;align-items:center;min-height:26px}
 .hb{width:24px;height:24px;border-radius:4px;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff;position:relative}
 .hb.half{margin-left:10px}
@@ -122,6 +123,19 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
 #log p.util{color:#9fd3ff}
 #log p.trade{color:#c9b6ff}
 #log em{font-style:normal;color:var(--mute);margin-right:6px;font-variant-numeric:tabular-nums}
+#log p.v{color:#dbe6e3}
+#log p.v b{margin-right:6px}
+#log p.v.ack,#log p.v.reply{color:#8fa5a1}
+#log p.v.call{color:#ffe0b3}
+#log p.v.round{color:var(--mute);font-weight:700;margin-top:6px;border-top:1px solid #143941;padding-top:4px}
+#log p.v.round:first-child{border-top:0;margin-top:0}
+.vt{font-size:11px;border-radius:3px;padding:0 4px;margin-right:6px;background:#23586a;color:#fff}
+.vt.dead{background:#5a2a2a}
+#ltabs{display:flex;gap:4px}
+.lt{--tc:#dbe6e3;font:inherit;font-size:14px;white-space:nowrap;color:var(--mute);background:none;border:0;border-bottom:2px solid transparent;padding:3px 10px;cursor:pointer}
+.lt.on{color:var(--tc);border-color:var(--tc);font-weight:700}
+.lt:focus-visible{outline:2px solid #fff}
+.lt.new::after{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-left:5px;vertical-align:middle}
 #sum{position:fixed;inset:0;background:rgba(3,14,17,.78);display:none;place-items:center;z-index:5;padding:16px}
 #sum.show{display:grid}
 #sumBox{background:#0d2c33;border:1px solid var(--line);border-radius:12px;padding:18px 22px;width:min(860px,100%);max-height:92vh;overflow:auto}
@@ -139,7 +153,8 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
   #stage{grid-column:1/-1;order:-1;height:64vh}
   footer{grid-template-columns:minmax(0,1fr);height:auto}
   #ctl{width:auto}
-  #log{max-height:200px}
+  #right{height:auto;min-height:0}
+  #log{height:200px}
   .ts .num{font-size:36px}.ts .tn{font-size:18px}
 }
 @media(max-width:560px){
@@ -155,7 +170,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
 <div id="app">
   <header>
     <div class="ts" id="tsL"></div>
-    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v13.4</div></div>
+    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v13.5</div></div>
     <div class="ts r" id="tsR"></div>
   </header>
   <main>
@@ -202,7 +217,10 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
       </div>
     </div>
     <div id="right">
-      <div id="hist"></div>
+      <div id="rtop">
+        <div id="ltabs" role="tablist" aria-label="文字播报"><button class="lt on" id="lt0" role="tab" aria-selected="true"></button><button class="lt" id="lt1" role="tab" aria-selected="false"></button><button class="lt" id="lt2" role="tab" aria-selected="false">解说</button></div>
+        <div id="hist"></div>
+      </div>
       <div id="log" aria-live="off"></div>
     </div>
   </footer>
