@@ -24,12 +24,19 @@ function offChance(p, site, ent, lastLine) {
 const holdLabel = (kind, site, ent) => `${kind === 'off' ? '非预瞄位架' : '预瞄位架'} ${ent === 'both' ? site + ' 点两个入口' : SITES[site].entries[ent].name}`;
 const isBurnedSpot = (team, h) => (G.burned[team] || []).some(b => G.time - b.t < 25 && D(b, h) < 2);
 // 选一个架枪位：first 不为空时和他拉开交叉角度
-function chooseHold(p, site, ent, used, first, lastLine) {
-  const offL = ((HOLDS[site].off || {})[ent] || []).filter(h => !isBurnedSpot(p.team, h));
-  const useOff = offL.length > 0 && rng() < offChance(p, site, ent, lastLine);
-  let list = useOff ? offL : HOLDS[site][ent].filter(h => !isBurnedSpot(p.team, h));
-  if (!list.length) list = HOLDS[site][ent];
-  const h = first ? pickCross(list, first, SITES[site].entries[ent].choke, used) : pickHold(list, used);
+function chooseHold(p, site, ent, used, first, lastLine, prefer, pool) {
+  const E = SITES[site].entries[ent], H = HOLDS[site];
+  const occupied = used.concat(matesOf(p).flatMap(reserved));
+  const free = h => !isBurnedSpot(p.team, h) && occupied.every(u => D(u, h) > 2.5);
+  const off = pool ? [] : H.off[ent].filter(free);
+  const useOff = off.length && rng() < offChance(p, site, ent, lastLine);
+  const list = (pool || (useOff ? off : H[ent])).filter(free);
+  if (!list.length) return null;
+  const direct = prefer || (p.util.molly && (h => [E.choke, E.defSmoke].some(q => mollyRoute(h, q)?.mode === 'direct')));
+  const score = h => (coverScore(h.x | 0, h.y | 0) > 0 ? 5 : 0) + halfToward(h, E.choke) * 0.2 +
+    (direct && direct(h) ? 1 : 0) + (first && D(first, h) >= 4 && Math.abs(adiff(ang(E.choke, first), ang(E.choke, h))) >= 1.05 ? 2 : 0);
+  const h = list.map(h => ({ h, s: score(h) })).sort((a,b) => b.s - a.s)[0].h;
+  used.push(h);
   return { h, kind: useOff ? 'off' : 'pre' };
 }
 // ---- 周旋 ----
@@ -98,7 +105,7 @@ function holdTick(team) {
     b.clear += 0.25;
     if (b.clear < 0.4) continue;
     if (!b.lost) { b.lost = true; G.v12.burnLost++; }
-    if (!ZX_ON || p.task?.noZx || p.coldAngle || p.reBack || p.bolt || p.split || p.act || p.hide || (p.zxN || 0) >= 4 || G.time - (p.zxT || -9) < 3 || !holderOf(p) && !(p.task && p.task.hold)) continue;
+    if (!ZX_ON || G.time - p.reposT < 6 || p.task?.noZx || p.coldAngle || p.reBack || p.bolt || p.split || p.act || p.hide || (p.zxN || 0) >= 4 || G.time - (p.zxT || -9) < 3 || !holderOf(p) && !(p.task && p.task.hold)) continue;
     if (zxMustStay(p, b)) continue;
     const r = nextHoldSpot(p, b);
     if (!r) { G.v12.zxFail++; p.zxT = G.time; continue; }
@@ -106,7 +113,7 @@ function holdTick(team) {
     const near = D(p, e) < 12;
     if (!issue(p, goTask(c, e, team === G.atk ? '周旋 · 换枪位（守包）' : '周旋 · 换枪位', near ? 'walk' : 'run', { hold: true, ent: c.ent, quiet: near, quietR: 12 }), 'zx')) continue;
     (G.burned[team] = G.burned[team] || []).push({ x: b.at.x, y: b.at.y, t: G.time });
-    p.zxN = (p.zxN || 0) + 1; p.zxT = G.time; p.burn = null; G.v12.zx++;
+    p.zxN = (p.zxN || 0) + 1; p.zxT = p.reposT = G.time; p.burn = null; G.v12.zx++;
     log(`${p.name} 位置暴露了，不再原地拉，${near ? '静步' : ''}换到 ${zoneName(c.x, c.y)} 的${c.kind === 'off' ? '非预瞄位' : '预瞄位'}继续架`, 'call', team);
   }
 }
@@ -174,7 +181,9 @@ function pairTick(br, team, ps) {
       const mover = two.find(p => p !== anchor);
       if (!free.includes(mover)) continue;
       const first = anchor.task ? anchor.task.pos : anchor;
-      const { h, kind } = chooseHold(mover, site, ent, used.concat([first]), first, false);
+      const choice = chooseHold(mover, site, ent, used.concat([first]), first, false);
+      if (!choice) continue;
+      const { h, kind } = choice;
       if (!issue(mover, goTask(h, h.aim, `交叉枪线 ${S.entries[ent].name}`, 'run', { ent, hold: true }), 'pair')) continue;
       log(`对方只从 ${S.entries[ent].name} 来：${names} 交叉枪线守前点（${mover.name} 换到${kind === 'off' ? '非预瞄' : ''}交叉位）`, 'call', team);
     } else if (mode === 'split') {

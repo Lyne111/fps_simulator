@@ -1,7 +1,7 @@
 // ======================= v13.4 动态防守：阵型变了，每个人看的位置跟着变 =======================
 // 听到一路至少 2 串脚步 → 指挥先往那个点加一个人（不是全队回防）；看到 2 人以上、或 3 人以上且那边打起来了才集合回防。
 // 每次人数变化（调人 / 阵亡 / 回补）后，按 A-中-B 的人数重新分工：
-//   某点 3 人：两人在动静大的入口交叉枪线，一人看另一个入口；2 人：一人看一个入口；1 人：退到能同时看两个入口的后点。
+//   某点 3 人：两人在动静大的入口交叉枪线，一人看另一个入口；2 人：一人看一个入口；1 人：贴硬角架一条听一条。
 //   中路有人：专心架中路。中路没人：有 2 人以上的点，看连廊的人改架"过点"（中路进连廊必经的地方）。
 // 规则只看人数和入口，具体站位来自 HOLDS（按地图自动生成），所以换地图不用改这里。
 const ADD_QUIET = 12; // 加人之后那边安静这么久，就把人调回去
@@ -56,8 +56,7 @@ function reinforceTick(br, team, ps) {
 
 // ---- 重新分工 ----
 function crossHold(p, site, used) {
-  const L = HOLDS[site].cross.filter(h => !isBurnedSpot(p.team, h) && used.every(u => D(u, h) > 2));
-  return L[0] || null;
+  return chooseHold(p, site, 'link', used, null, false, null, HOLDS[site].cross)?.h;
 }
 // 某个点现在该有哪些分工；busyEnt 是动静更大的入口，多出来的人去那里交叉
 function slotsOf(team, site, n) {
@@ -105,8 +104,8 @@ function posture(br, team, ps, why, f0, v) {
       p.order = { r: G.round, site, ent: e, cross, at: G.time + delay(p), go: !!v && v.id === p.id };
       if (cross) crossers.push(p);
       const E = e === 'both' ? null : S.entries[e].name;
-      notes.push(e === 'both' ? `${p.name} 后点独守 ${site}` : cross ? `${p.name} 架 ${E}过点` : `${p.name} ${mem.length >= 3 && e !== 'link' ? '交叉架' : '看'} ${E}`);
-      const what = e === 'both' ? `守${site}后点` : cross ? `架${E}过点` : `${mem.length >= 3 && e !== 'link' ? '交叉架' : '看'}${E}`;
+      notes.push(e === 'both' ? `${p.name} 独守 ${site}` : cross ? `${p.name} 架 ${E}过点` : `${p.name} ${mem.length >= 3 && e !== 'link' ? '交叉架' : '看'} ${E}`);
+      const what = e === 'both' ? `独守${site}` : cross ? `架${E}过点` : `${mem.length >= 3 && e !== 'link' ? '交叉架' : '看'}${E}`;
       if (v && v.id === p.id) own = what; else talk.push(vn(p) + what);
     }
   }
@@ -163,7 +162,9 @@ function orderTick(br, team, ps) {
       if (x) { assigned = issue(p, goTask(x, x.aim, `架过点 ${E.name}`, 'run', { ent: 'link', cross: true }), 'posture'); if (assigned) G.v13.cross++; }
       else {
         const m = ps.find(q => q !== p && br.area[q.id] === o.site && entOf(q.task, o.site) === o.ent);
-        const { h, kind } = chooseHold(p, o.site, o.ent, used, m ? m.task.pos : null, false);
+        const choice = chooseHold(p, o.site, o.ent, used, m?.task?.pos, false);
+        if (!choice) continue;
+        const { h, kind } = choice;
         assigned = issue(p, goTask(h, h.aim, `${m ? '交叉枪线 · ' : ''}${holdLabel(kind, o.site, o.ent)}`, 'run', { ent: o.ent }), 'posture');
       }
     }

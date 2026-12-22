@@ -1,6 +1,27 @@
 // ======================= 个人 AI =======================
 // task: { kind:'go'|'plant'|'defuse'|'pickup', pos, aim, mode:'run'|'walk'|'auto', label, entry }
 // 非交火的站位任务：到了要站着等的点，挪到附近的掩体边（看住任务的瞄准方向，以及 watch 里的其他入口）
+function spaceDefense(p, t) {
+  // 集合时分开站位，保留拆包者的操作空间。待接令的位置同样不能占用。
+  if (p.team !== G.atk && t?.kind === 'go') {
+    const occupied = matesOf(p).flatMap(reserved);
+    if (G.planted) occupied.push(G.spike);
+    const free = q => occupied.every(v => D(q, v) > 1.6);
+    if (!free(t.pos)) {
+      const a = t.pos, candidates = [];
+      for (let y = (a.y | 0) - 5; y <= (a.y | 0) + 5; y++)
+        for (let x = (a.x | 0) - 5; x <= (a.x | 0) + 5; x++) {
+          const q = P(x + 0.5, y + 0.5);
+          if (!walk(x, y) || !free(q) || !losGrid(q.x, q.y, a.x, a.y)) continue;
+          const hard = coverScore(x, y) > 0;
+          if (t.solo && !hard) continue;
+          const sees = !t.aim || losGrid(q.x, q.y, t.aim.x, t.aim.y);
+          candidates.push({ q, cost: D(q, a) + (sees ? 0 : 3) + (hard ? 0 : 1) });
+        }
+      t.pos = candidates.sort((a, b) => a.cost - b.cost)[0]?.q || a;
+    }
+  }
+}
 function setTask(p, t) {
   if (p.blastEsc && !(t && t.blast)) return; // 正在撤出爆炸范围
   if (p.saving && !t?.blast && !(t && t.save)) return; // 决定保枪的人不再接别的任务
@@ -10,6 +31,7 @@ function setTask(p, t) {
     const q = coverSpot(t.pos, watch, p.team);
     if (q !== t.pos) { t.pos = q; t.covered = true; }
   }
+  spaceDefense(p, t);
   if (t && t.kind === 'go') {
     if (t.hold === undefined && t.ent) t.hold = true; // 守某个入口的任务都算架枪
     if (t.hold) { t.hk = t.hk || (OFF_TILES.has((t.pos.y | 0) * MW + (t.pos.x | 0)) ? 'off' : 'pre'); G.v12.hold[t.hk]++; }
@@ -62,6 +84,7 @@ function ownsTask(p) {
     case 'hunt': return !!p.hunting;
     case 'save': return p.saving;
     case 'fwd': return br.fwd && br.fwd.state !== 'done';
+    case 'gamble': return br.gamble?.state === 'go' && G.time < br.gamble.until;
     case 'space': return br.space && br.space.st !== 'done' && br.phase === 'control';
     case 'cmd': case 'reset': return !!cmdOf(br);
     case 'switch': return br.phase === 'gather';
@@ -79,6 +102,9 @@ function canIssue(p, src, pos) {
 }
 function issue(p, t, src, { delay = 0 } = {}) {
   if (!canIssue(p, src, t.pos) || (!t.blast && ((p.saving && !t.save) || (p.hunting && !t.hunt)))) return false;
+  const reposition = src === 'lane' || src === 'zx' || src === 'repos';
+  if (reposition && G.time - p.lastReposition < 6) return false;
+  if (reposition) p.lastReposition = G.time;
   const rank = RANK[src];
   if (p.own?.rank === 2 && rank > 2) cancelPlay(p);
   if (src === 'interrupt') t.interrupt = true;
@@ -95,7 +121,7 @@ function directOrder(p, t, src) {
 function acceptOrder(p, now) {
   if (!p.next || now < p.next.at) return;
   if (p.planting || p.defusing || p.blastEsc || p.saving || p.hunting ||
-      (p.own.src === 'plant' && G.spike.carrier !== p.id)) {
+      (p.own?.src === 'plant' && G.spike.carrier !== p.id)) {
     p.next = p.own = null;
     return;
   }
@@ -236,6 +262,7 @@ function stepMove(p, pos, speed) {
   if (!p.path?.length && p.task?.retakeCover && D(p, pos) < 2) {
     // 包旁的预设掩护点不可达时留在本侧，给拆包手让出过道。
     p.task.pos = P(p.x, p.y);
+    spaceDefense(p, p.task);
     return true;
   }
   if (!p.path || !p.path.length) return false;
@@ -295,6 +322,7 @@ function stepMove(p, pos, speed) {
     const a = ang(p, G.spike);
     const q = sideStep(p, a, 1, 1.5) || sideStep(p, a, -1, 1.5);
     p.task.pos = q || P(p.x, p.y);
+    spaceDefense(p, p.task);
     p.spaceNext = G.time + 1.5;
     p.path = null;
     return true;
@@ -443,7 +471,7 @@ function reBackOn(p, now) {
     // 已退到硬角：命令结束前守住这条线，避免旧任务把人拉回枪口。
     L.until = Math.max(L.until, now + 0.3);
   }
-  if (now >= L.until || (L.kind !== 'low' && L.kind !== 'stall' && !(p.reloadUntil > now) && !p.dry) ||
+  if (now >= L.until || (L.kind === 'stall' && !stalled(p)) || (L.kind !== 'low' && L.kind !== 'stall' && !(p.reloadUntil > now) && !p.dry) ||
       p.pick || p.planting || p.defusing || p.saving || p.blastEsc || (L.kind === 'low' && p.task?.interrupt) || mollyUrgent(p) ||
       p.utilReq.some(u => u.at === G.spike && now >= u.time)) {
     p.reBack = null;

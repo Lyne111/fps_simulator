@@ -40,10 +40,10 @@ function trackMove(team, by, id, z, seen) {
     if (d >= best || (v.z !== z && !losGrid(pos.x,pos.y,v.x,v.y))) continue;
     best = d; key = k;
   }
-  const oz = T.get(key)?.z ?? -1;
+  const prevIdZ = seen ? T.get(id)?.z ?? -1 : -1, prevKeyZ = T.get(key)?.z ?? -1;
   if (seen && key !== id) T.delete(key);
   T.set(seen ? id : key ?? Symbol(), { x: pos.x, y: pos.y, z, t: G.time, seen });
-  if (oz >= 0 && oz !== z) { const c = trackCount(team, by, oz); boardPush(team, oz, c.n, false, c.ids, c.src, by); }
+  for (const oz of new Set([prevIdZ, prevKeyZ])) if (oz >= 0 && oz !== z) { const c = trackCount(team, by, oz); boardPush(team, oz, c.n, false, c.ids, c.src, by); }
 }
 function trackCount(team, by, z) {
   const ids = []; let n = 0;

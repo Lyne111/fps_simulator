@@ -21,6 +21,11 @@ function canMove(br, p, to, prio, evSite = to) {
 function moveArea(br, p, to, prio, evSite = to) {
   if ((prio <= 1 && !canIssue(p, 'posture', null)) || !canMove(br, p, to, prio, evSite)) return false;
   if (br.area[p.id] === to) return true;
+  if (prio <= 1 && p.own?.src !== 'gamble') {
+    const goal = to === 'mid' ? MID.choke : nearestRetake(p, to);
+    if (!directOrder(p, goTask(goal, to === 'mid' ? MID.choke : SITES[to].center, '补防 ' + to, 'run', { mute: true }), 'posture')) return false;
+  }
+  if (br.area[p.id] == null) { br.area[p.id] = to; return true; }
   const c = p.cm;
   if (c && c.r === G.round && G.time - c.t < COMMIT_T && prio <= c.prio) G.v13.turn++;
   p.cm = { r: G.round, t: G.time, prio };

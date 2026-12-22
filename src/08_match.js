@@ -51,7 +51,7 @@ function startRound() {
   Object.assign(G.rinfo, { strafeBursts: 0, slicePeeks: 0, soundMasks: 0, antiFlashPlays: 0, opBaits: 0 });
   G.lastExit = [-9, -9]; G.utilLog = [];
   G.board = [mkBoard(), mkBoard()]; G.call = [null, null]; G.callUrgent = [[], []]; pickIgl(); voiceRound();
-  for (const p of G.players) { p.pushFrom = 0; p.pushUntil = 0; p.pushGo = false; p.diveUntil = 0; }
+  for (const p of G.players) { p.lastReposition = -99; p.pushFrom = 0; p.pushUntil = 0; p.pushGo = false; p.diveUntil = 0; }
   G.spike = { state: 'none' };
   const aS = shuffle(ATK_SPAWN.slice()), dS = shuffle(DEF_SPAWN.slice());
   for (const p of G.players) {
@@ -288,11 +288,11 @@ function checkEnd() {
 
 const MULTI = [0, 150, 280, 390, 480, 560];
 function endRound(win, reason) {
+  if (G.phase !== 'live') return;
   for (const site of ['A','B']) {
     const n = G.intel[G.atk].stack[site], mem = G.mem[G.atk].defStack;
     if (n) mem[site] = mem[site] * 0.6 + (n - 2) * 0.4;
   }
-  if (G.phase !== 'live') return;
   if (reason === 'time') {
     const left = alive(G.atk), saving = left.filter(p => p.saving).length;
     G.rinfo[saving === left.length ? 'toSave' : saving ? 'toMix' : 'toTempo']++;
