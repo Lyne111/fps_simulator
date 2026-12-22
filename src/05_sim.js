@@ -176,7 +176,7 @@ function hitChance(p, t, d, w) {
   if (t.speed > 2.4) pc *= 0.9;
   if (t.jiggle && G.time < t.jiggle.until) pc *= 0.45; // 小拉：一闪而过很难打中
   if (t.dashUntil > G.time) pc *= 0.6;
-  if (coverBetween(p, t)) pc *= 0.62;
+  if (coverBetween(p, t)) pc *= 0.8; // v14 软掩体：只是稍微难打一点
   if (G.time < p.blindUntil) pc *= 0.08;
   if (p.stillT > 0.8) pc *= 1.12;                                  // 站定架枪，准星更稳
   else if (p.stillT < 0.2) pc *= 0.7 + 0.28 * (p.st.stop / 100);  // 刚急停：急停越好越准
@@ -211,7 +211,6 @@ function fire(p, t) {
     let hs = 0.1 + 0.32 * a;
     if (p.spray === 0) hs *= 1.25;
     if (p.spray > 3) hs *= 0.6;
-    if (coverBetween(p, t)) hs *= 1.6;
     head = rng() < clamp(hs, 0, 0.8);
     let dmg = head ? w.head : w.body;
     if (d > w.eff * 1.2) dmg = Math.round(dmg * w.falloff);

@@ -573,7 +573,7 @@ function ppCands(spike, site) {
       const c = P(x + 0.5, y + 0.5), d = D(c, spike);
       if (d < 4 || d > 17 || !losGrid(c.x, c.y, spike.x, spike.y)) continue;
       const cs = coverScore(x, y);
-      if (cs > 5) continue;
+      if (crowdScore(x, y) > 5) continue;
       const sees = S.retake.map((rp, i) => D(c, rp) < 24 && losGrid(c.x, c.y, rp.x, rp.y) ? i : -1).filter(i => i >= 0);
       out.push({ x: c.x, y: c.y, d, cs, sees, dr: S.retake.map(rp => D(c, rp)) });
     }

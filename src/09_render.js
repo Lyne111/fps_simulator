@@ -18,7 +18,7 @@ function unIso(X, Y) {
 const R = {
   cv: null, ctx: null, dpr: 1, w: 0, h: 0,
   cam: { x: 80, y: 470, z: 0.6 }, fit: null, follow: -1,
-  cones: true, labels: true, floor: null, diag: null, drag: null, view: -1, zonePaths: null,
+  cones: true, labels: true, spots: false, mouse: null, floor: null, diag: null, drag: null, view: -1, zonePaths: null,
   yawT: 0, diagYaw: null, atFit: true, lastT: 0,
   dir: { on: true, shot: null, since: 0, label: '', slowK: 1, tgt: null, nextT: 0 },
 };
@@ -153,7 +153,9 @@ function initRender(canvas) {
     R.drag = { x: e.clientX, y: e.clientY, cx: R.cam.x, cy: R.cam.y, moved: false, rot: e.button === 2, yaw: R.yawT };
     canvas.setPointerCapture(e.pointerId);
   });
+  canvas.addEventListener('pointerleave', () => { R.mouse = null; });
   canvas.addEventListener('pointermove', e => {
+    const mr = canvas.getBoundingClientRect(); R.mouse = [e.clientX - mr.left, e.clientY - mr.top];
     if (!R.drag) return;
     const dx = e.clientX - R.drag.x, dy = e.clientY - R.drag.y;
     if (Math.abs(dx) + Math.abs(dy) > 3 && !R.drag.moved) { R.drag.moved = true; if (!R.drag.rot) { R.follow = -1; R.atFit = false; setDirector(false); } }
@@ -210,6 +212,37 @@ function pickAt(e) {
   R.follow = best === R.follow ? -1 : best;
   if (R.follow >= 0) setDirector(false);
   if (typeof onSelect === 'function') onSelect(R.follow);
+}
+
+// v14 站位图：防守架点按前点 / 后点 / 过点 / 裸位画出来，给人核对用。鼠标指着看坐标，放大后全部显示坐标
+const TIER_UI = { front: ['前点', '#ff8a2b'], back: ['后点', '#3fa2ff'], cross: ['过点', '#ffffff'], bare: ['裸位', '#8d8d8d'] };
+function drawSpots(g) {
+  const all = new Map(); // 同一格有多种用途时，前点 / 后点优先于过点
+  const add = (h, use) => { const k = h.x + ',' + h.y, o = all.get(k); if (o) o.use.push(use); else all.set(k, { h, use: [use] }); };
+  for (const k of ['A', 'B']) {
+    const H = HOLDS[k], E = SITES[k].entries;
+    for (const e of ['main', 'link']) { for (const h of H[e]) add(h, '架' + E[e].name); for (const h of H.off[e]) add(h, '非预瞄架' + E[e].name); }
+    for (const h of H.both.deep) add(h, '独守' + k + '点');
+    for (const h of H.cross) add(h, '架' + E.link.name + '过点');
+  }
+  for (const h of HOLDS.mid) add(h, '架中路');
+  let hov = null, bd = 14;
+  const big = R.cam.z > R.fit.z * 1.6;
+  g.textAlign = 'center'; g.font = '700 11px system-ui, sans-serif';
+  for (const o of all.values()) {
+    const [x, y] = toScreen(o.h.x, o.h.y, 0.05), r = big ? 7 : 5;
+    o.x = x; o.y = y;
+    if (R.mouse) { const d = Math.hypot(x - R.mouse[0], y - R.mouse[1]); if (d < bd) { bd = d; hov = o; } }
+    g.fillStyle = TIER_UI[o.h.tier][1]; g.strokeStyle = 'rgba(20,14,10,0.85)'; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y); g.closePath(); g.fill(); g.stroke();
+  }
+  const tag = (x, y, txt) => { const w = g.measureText(txt).width + 10; g.fillStyle = 'rgba(20,14,10,0.85)'; g.fillRect(x - w / 2, y - 12, w, 16); g.fillStyle = '#fff'; g.fillText(txt, x, y); };
+  if (big) for (const o of all.values()) if (o !== hov) tag(o.x, o.y - 12, `${o.h.x}, ${o.h.y}`);
+  if (hov) tag(clamp(hov.x, 130, R.w - 130), hov.y - 14, `${TIER_UI[hov.h.tier][0]} (${hov.h.x}, ${hov.h.y}) · ${hov.use.join('、')}${hov.h.front === undefined ? '' : ` · 看得到前半点 ${Math.round(hov.h.front * 100)}%`}`);
+  g.textAlign = 'left'; g.font = '600 12px system-ui, sans-serif';
+  let lx = 14; const ly = R.h - 42;
+  g.fillStyle = 'rgba(20,14,10,0.7)'; g.fillRect(6, ly - 14, 4 * 58 + 8, 22);
+  for (const k in TIER_UI) { g.fillStyle = TIER_UI[k][1]; g.fillRect(lx, ly - 8, 10, 10); g.fillStyle = '#fff'; g.fillText(TIER_UI[k][0], lx + 15, ly + 2); lx += 58; }
 }
 
 function teamCol(t) { return TEAMS[t].color; }
@@ -681,6 +714,7 @@ function renderFrame() {
       g.beginPath(); g.arc(sx, top - 20, 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k); g.stroke();
     }
   }
+  if (R.spots) drawSpots(g);
   // 导播状态
   if (R.dir.on && R.follow < 0 && G.phase === 'live') {
     const slow = R.dir.slowK < 1;

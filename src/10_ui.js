@@ -279,6 +279,7 @@ function boot(saved) {
   $('go').onclick = () => { const s = parseInt($('seed').value, 10); startMatch(Number.isFinite(s) ? s : randSeed()); };
   $('cones').onchange = e => { R.cones = e.target.checked; };
   $('labels').onchange = e => { R.labels = e.target.checked; };
+  $('spots').onchange = e => { R.spots = e.target.checked; };
   $('fit').onclick = () => resetCam();
   $('rotL').onclick = () => rotateBy(-1);
   $('rotR').onclick = () => rotateBy(1);
@@ -297,9 +298,10 @@ function boot(saved) {
   });
   if (saved.cones === false) { R.cones = false; $('cones').checked = false; }
   if (saved.labels === false) { R.labels = false; $('labels').checked = false; }
+  if (saved.spots) { R.spots = true; $('spots').checked = true; }
   setSpeed(saved.speed || 2);
   startMatch(G.seed);
-  window.claude?.hot?.snapshot?.(() => ({ map: MAP_ID, seed: G.seed, speed: UI.speed, cones: R.cones, labels: R.labels, view: R.view, director: R.dir.on }));
+  window.claude?.hot?.snapshot?.(() => ({ map: MAP_ID, seed: G.seed, speed: UI.speed, cones: R.cones, labels: R.labels, spots: R.spots, view: R.view, director: R.dir.on }));
   let last = performance.now();
   UI.acc = 0;
   const frame = t => {

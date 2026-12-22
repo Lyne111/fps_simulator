@@ -166,7 +166,6 @@ function splitSpot(p, tgt, foes) {
     for (const f of foes) if (losGrid(q.x, q.y, f.x, f.y) && !smokeBlocks(q.x, q.y, f.x, f.y)) { n++; if (f === tgt) seeT = true; }
     // 最好：只剩目标一个人；其次：谁都看不到（退回去再单拉）
     let sc = n === 1 && seeT ? 10 : n === 0 ? 6 : -n * 3;
-    if (seeT && coverBetween(tgt, q)) sc += 1.5;
     sc -= D(p, q) * 3;
     if (sc > bs) { bs = sc; best = { q, n, seeT }; }
   }
