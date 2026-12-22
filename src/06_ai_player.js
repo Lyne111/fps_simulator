@@ -787,6 +787,35 @@ function mollyEdge(p, at, direct = false) {
   }
   return bank.sort((a, b) => D(p, a) - D(p, b)).slice(0, 6).find(q => legalMolly(p, q)) || null;
 }
+function splitAllowed(p, free) {
+  return free && !mollyUrgent(p) && !p.task?.interrupt && tempoFor(p) < 2 &&
+    !(p.task?.kind === 'defuse' && spikeLeft() < 11);
+}
+function splitTick(p, now, free) {
+  const s = p.split;
+  if (!s) return;
+  if (!byId(s.id)?.alive || !splitAllowed(p, free)) { p.split = null; return; }
+  if (!s.done) {
+    if (D(p, s.q) >= 0.25 && now <= s.until) {
+      s.stallT = D2(p.x, p.y, s.lastX, s.lastY) < 0.04 ? s.stallT + DT : 0;
+      s.lastX = p.x; s.lastY = p.y;
+      if (s.stallT > 0.35) { p.split = null; p.splitT = now + 0.9; }
+      return;
+    }
+    s.done = true;
+    if (lineEnemies(p).filter(f => losGrid(p.x, p.y, f.x, f.y)).length <= 1) G.v10.splitOK++;
+    if (!s.out) { p.split = null; return; }
+    s.settleUntil = now + (p.peekRe?.n >= 2 ? 1.4 : 0.45 + 0.45 * (1 - p.st.aggr / 100));
+  }
+  p.coldAngle = null;
+  if (now >= s.settleUntil || matesOf(p).some(m => m.spot[s.id]?.vis) ||
+      p.utilReq.some(u => u.type === 'flash' && now >= u.time)) {
+    // 队友接手后立即恢复任务，但原本的退守窗内不重复收身。
+    p.splitT = Math.max(p.splitT, s.settleUntil);
+    p.split = null;
+  }
+}
+
 function playerUpdate(p) {
   if (!p.alive) return;
   const now = G.time;
@@ -831,6 +860,9 @@ function playerUpdate(p) {
       (tgt && (tgt.tagUntil - now > 0.16 || D(p, tgt) <= 11 || visibleEnemyCount(p) > 1))) {
     p.strafeDir = 0; p.strafeUntil = 0;
   }
+  const tr = !p.task?.interrupt && p.trade && now < p.trade.until && byId(p.trade.id).alive && !p.saving ? p.trade : null;
+  splitTick(p, now, free);
+  if (!free || tr || p.jig || now >= p.coldAngle?.until) p.coldAngle = null;
   if (blind) p.tgtId = -1;
   let wantAim = null, moveTo = null, mode = 'run', moveDir = null, taskMove = false;
 
@@ -872,11 +904,7 @@ function playerUpdate(p) {
         p.intent = '疾冲进点';
       } else {
         // 一打多：能看到我的枪线 ≥ 2 条 → 挪到只剩当前目标能看到我的位置（或先退出所有枪线）
-        if (p.split && (now > p.split.until || D(p, p.split.q) < 0.3)) {
-          if (!p.split.done) { p.split.done = true; const n = lineEnemies(p).filter(f => losGrid(p.x, p.y, f.x, f.y)).length; if (n <= 1) G.v10.splitOK++; }
-          if (now > p.split.until) p.split = null;
-        }
-        if (!p.split && now > (p.splitT || 0)) {
+        if (!p.split && !p.jig && now > p.splitT && splitAllowed(p, free)) {
           p.splitT = now + 0.4;
           const foes = lineEnemies(p);
           // 真被交叉：至少两个敌人正看着我（只是知道位置不算）
@@ -884,16 +912,22 @@ function playerUpdate(p) {
           if (foes.length >= 2 && watching >= 2) {
             const s = splitSpot(p, tgt, foes);
             if (s) {
-              // 执行偏差：急停差的人走位不精确，可能仍被两条枪线看到
-              const dev = 0.6 * (1 - p.st.stop / 100), a = rr(0, Math.PI * 2);
-              let q = P(s.q.x + Math.cos(a) * dev * rng(), s.q.y + Math.sin(a) * dev * rng());
-              if (!walkP(q.x, q.y) || !clearLine(p.x, p.y, q.x, q.y)) q = s.q;
-              p.split = { q, until: now + 0.25 + D(p, q) / RULES.runSpeed * 1.3, done: false, out: s.n === 0 };
-              G.v10.split++;
+              const n = p.peekRe?.id === tgt.id && now - p.peekRe.t < 5 ? p.peekRe.n + 1 : 1;
+              p.peekRe = { id: tgt.id, n, t: now };
+              if (n < 3) {
+                // 执行偏差：急停差的人走位不精确，可能仍被两条枪线看到
+                const dev = 0.6 * (1 - p.st.stop / 100), a = rr(0, Math.PI * 2);
+                let q = P(s.q.x + Math.cos(a) * dev * rng(), s.q.y + Math.sin(a) * dev * rng());
+                if (!walkP(q.x, q.y) || !clearLine(p.x, p.y, q.x, q.y)) q = s.q;
+                p.split = { q, until: now + 0.25 + D(p, q) / RULES.runSpeed * 1.3, done: false, out: s.n === 0,
+                  id: tgt.id, settleUntil: 0, stallT: 0, lastX: p.x, lastY: p.y, aimPos: P(tgt.x, tgt.y) };
+                G.v10.split++;
+              }
             }
           }
         }
         if (p.split && !p.split.done) { moveTo = p.split.q; mode = 'run'; p.intent = p.split.out ? '退出枪线，准备单拉' : `拆枪线 · 单打 ${tgt.name}`; }
+        else if (p.peekRe?.id === tgt.id && p.peekRe.n >= 3 && now - p.peekRe.t < 5) p.intent = '硬拉对枪';
         else p.intent = `交火 ${tgt.name}`;
       }
     }
@@ -953,6 +987,15 @@ function playerUpdate(p) {
         const e = openThreat(p, 22) || p.lastEnemy;
         if (e) wantAim = losGrid(p.x, p.y, e.x, e.y) ? ang(p, e) : edgeOf(p, e).a;
         p.intent = p.dry ? '没子弹撤退' : L.kind === 'low' ? '残血撤退' : '换弹撤退';
+      } else if (p.split && (!p.split.done || !tr)) {
+        const s = p.split;
+        wantAim = edgeOf(p, p.lastEnemy || s.aimPos || byId(s.id)).a;
+        moveTo = null;
+        if (!s.done) {
+          if (clearLine(p.x, p.y, s.q.x, s.q.y)) micro = s.q;
+          else moveTo = s.q;
+          mode = 'run'; p.intent = '退出枪线（收尾）';
+        } else p.intent = '收身架回拉角';
       } else if (p.strafeDir) {
         micro = p.strafeTo; p.intent = '收身重置'; wantAim = ang(p, p.lastEnemy);
       } else if (p.bf && now < p.bf.until) {
@@ -1039,15 +1082,16 @@ function playerUpdate(p) {
           }
         }
         // 补枪 / 追击
-        const tr = !p.task?.interrupt && p.trade && now < p.trade.until && byId(p.trade.id).alive && !p.saving ? p.trade : null;
+
         let holdStill = false;
         if (op || (p.opPlay && !p.opPlay.swing)) {
           wantAim = p.opPlay.a;
           p.intent = '听狙声';
         } else if (free && p.coldAngle && now < p.coldAngle.until && !tr && !p.jig &&
-                   !losGrid(p.x, p.y, p.coldAngle.x, p.coldAngle.y)) {
+                   (p.coldAngle.latched || !losGrid(p.x, p.y, p.coldAngle.x, p.coldAngle.y))) {
+          p.coldAngle.latched = true;
           wantAim = edgeOf(p, p.coldAngle).a;
-          p.intent = '收身等道具';
+          p.intent = p.utilReq.length ? '收身等道具' : '收身架回拉角';
           p.chase = null;
         } else if (tr && tr.act === 'swing') {
           if (tr.sw === undefined) { tr.sw = wideSwing(p, tr); if (tr.sw) G.v10.swing++; }

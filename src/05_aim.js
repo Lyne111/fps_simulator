@@ -183,8 +183,8 @@ function lineEnemies(p) {
     if (!e.alive || e.team === p.team) continue;
     const sp = p.spot[e.id];
     if (sp && sp.vis) { out.push(e); continue; }
-    const c = G.intel[p.team].c.get(e.id);
-    if (c && G.time - c.t < 2 && D(c, e) < 2.5 && losGrid(p.x, p.y, c.x, c.y)) out.push(P(c.x, c.y));
+    const c = knownBy(G.intel[p.team].c.get(e.id), p);
+    if (c && c.src !== 'heard' && G.time - c.t < 2 && losGrid(p.x, p.y, c.x, c.y)) out.push(P(c.x, c.y));
   }
   return out;
 }
