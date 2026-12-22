@@ -4,9 +4,9 @@
 const SRC_NAME = { seen: '看到', recon: '侦察', wire: '绊线', shot: '击杀提示', heard: '脚步' };
 // ---- v13.3 换防区的承诺 ----
 // 决定去哪个点就执行下去：10 秒内，同级或更低的规则不能再改他的防区，更高级的可以。
-// 级别：3 快攻 / 指挥确认的集合回防 / 对面都对上了；2 个人自己判断；1 提前补位、单人补防；0 补看空路
+// 级别：3 快攻 / 指挥确认的集合回防 / 对面都对上了；2 个人自己判断；1 加一人、调回来；0 补没人守的点
 // 例外（真被假打骗了）：要回的那一侧，在他动身之后又出现 2 人以上的新证据，而且比现在这边多 → 允许掉头。evSite 是证据所在的点
-// 补看空路不算什么大事：回防过来的人（2 级以上）20 秒内不会被它拉走，免得刚到又跑回去
+// 补没人守的点不算什么大事：回防过来的人（2 级以上）20 秒内不会被它拉走，免得刚到又跑回去
 const COMMIT_T = 10, COMMIT_LANE = 20;
 function canMove(br, p, to, prio, evSite = to) {
   const c = p.cm;
@@ -59,6 +59,8 @@ function selfReadTick(br, team) {
 // 证据都是自己已经收到的（都有延迟）：报点（看到 / 脚步）、那边队友正在交火、那边刚有队友阵亡（击杀提示）。
 // 自己这边没动静才走；自己这个点至少留一个人（哨卫优先留下），中路的人先走。
 const selfThreat = (team, p, site) => siteEvidence(infoOf(team, p), site);
+// v13.4 确认进攻：看到 2 人以上，或 3 人以上且那边有队友在交火 / 刚阵亡（指挥和个人共用）
+const attackSure = t => t.seen >= 2 || (t.seen + t.heard >= 3 && t.fight + t.died > 0);
 function selfRotateTick(br, team) {
   const ps = alive(team).filter(p => !p.saving && !p.hunting && !p.blastEsc && !p.defusing && !canSeeAnyEnemy(p) && G.time - p.lastShotT > 1.5 && G.time - (p.selfRead || -99) > 6)
     .sort((a, b) => (br.area[a.id] !== 'mid') - (br.area[b.id] !== 'mid') || (a.role === 'sent') - (b.role === 'sent'));
@@ -67,9 +69,7 @@ function selfRotateTick(br, team) {
     for (const site of ['A', 'B']) {
       if (own === site || inSiteArea(p, site) || (p.task && inSiteArea(p.task.pos, site))) continue;
       const t = selfThreat(team, p, site);
-      // 大举进攻：3 人以上，或 2 人看到 + 队友在交火 / 刚阵亡
-      const big = t.v >= 3 || (t.seen >= 2 && (t.fight || t.died)) || (t.v >= 2 && t.fight + t.died >= 2);
-      if (!big) continue;
+      if (!attackSure(t)) continue; // 只听到脚步：等指挥安排，不自己离开
       if (own === 'A' || own === 'B') {
         if (selfThreat(team, p, own).v >= 1) continue; // 自己这边也有动静，不走
         const stay = alive(team).filter(m => m !== p && br.area[m.id] === own).length;

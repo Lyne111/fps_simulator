@@ -27,7 +27,9 @@ function ensurePath(p, pos) {
     if (NAV_TEAM >= 0 && p.path && G.smokes.some(sm => sm.on && sm.team !== p.team)) {
       NAV_TEAM = -1;
       const direct = findPath(p, pos, expW);
-      if (direct && direct.some(q => enemySmokeAt(q.x, q.y, p.team)) && pathLenP(p.path) > pathLenP(direct) + 10) p.path = direct;
+      // 绕路多花的时间比等烟散还长，也不绕（不然绕到一半烟散了又掉头）
+      const sm = direct && direct.map(q => enemySmokeAt(q.x, q.y, p.team)).find(Boolean);
+      if (sm) { const more = pathLenP(p.path) - pathLenP(direct); if (more > 10 || more / RULES.runSpeed > sm.t1 - G.time) p.path = direct; }
       NAV_TEAM = p.team;
     }
     // 钻烟：胆大心细的人偶尔直接静步穿过挡路的敌方烟
@@ -56,7 +58,9 @@ function stepMove(p, pos, speed) {
   if (!p.path || !p.path.length) return false;
   if (!inEnemyMolly(p) && !mollyUrgent(p)) {
     const n = p.path[0], dn = Math.max(0.01, D(p, n));
-    const ahead = P(p.x + (n.x - p.x) * Math.min(1, 0.7 / dn), p.y + (n.y - p.y) * Math.min(1, 0.7 / dn));
+    // 沿路线往前看 0.7 格；下一个路径点很近时接着看再下一个，免得走进火里又退出来，来回折腾
+    const m = dn < 0.7 && p.path[1], dm = m ? Math.max(0.01, D(n, m)) : 0, k = m ? Math.min(1, (0.7 - dn) / dm) : 0;
+    const ahead = m ? P(lerp(n.x, m.x, k), lerp(n.y, m.y, k)) : P(p.x + (n.x - p.x) * Math.min(1, 0.7 / dn), p.y + (n.y - p.y) * Math.min(1, 0.7 / dn));
     if (inEnemyMolly({ x: ahead.x, y: ahead.y, team: p.team })) { p.waitSmokeT = G.time; p.intent = '等燃烧烧完'; return true; }
   }
   // 尊重烟：路线要进敌方烟、又没理由穿烟 → 在烟边停下等
@@ -65,6 +69,8 @@ function stepMove(p, pos, speed) {
     const ahead = P(p.x + (n.x - p.x) * Math.min(1, 0.8 / Math.max(0.01, D(p, n))), p.y + (n.y - p.y) * Math.min(1, 0.8 / Math.max(0.01, D(p, n))));
     if (enemySmokeAt(ahead.x, ahead.y, p.team)) { p.waitSmokeT = G.time; p.intent = '等烟散'; return true; }
   }
+  // 和队友挤在同一个路径点上：离它够近、又能直接走到下一个点，就算走过了（不然两人绕着这个点一直打转）
+  while (p.path.length > 1 && D(p, p.path[0]) < 0.6 && G.players.some(q => q !== p && q.alive && q.team === p.team && D(q, p) < 0.7) && clearLine(p.x, p.y, p.path[1].x, p.path[1].y)) p.path.shift();
   let rem = speed * DT;
   while (rem > 0 && p.path.length) {
     const n = p.path[0], d = D(p, n);
@@ -394,6 +400,8 @@ function playerUpdate(p) {
         const a = ang(molly, p);
         let q = P(molly.x + Math.cos(a) * (molly.r + 1.2), molly.y + Math.sin(a) * (molly.r + 1.2));
         if (!walkP(q.x, q.y)) q = p.trail.length ? p.trail[0] : q;
+        // 选好往哪边躲就躲到底，不左右摇摆
+        if (p.mollyOut && p.mollyOut.m === molly && G.time - p.mollyOut.t < 2) q = p.mollyOut.q; else p.mollyOut = { m: molly, q, t: G.time };
         moveTo = q; mode = 'run'; p.intent = '躲避燃烧';
       } else if (blind) {
         p.intent = '被闪，往掩体挪';

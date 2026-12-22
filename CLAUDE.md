@@ -53,6 +53,7 @@ node tools/duel2.js 300           # 对枪场景表（校准架枪优势）
   - 自动把目标挪到附近的掩体位（`noCover: true` 可以关掉）；
   - 拦截保枪（`save`）、搜人（`hunt`）、撤离爆炸范围（`blast`）期间的其他任务。
   - 守方换防区一律用 `moveArea(br, p, to, prio)`（`07_selfread.js`），不要直接写 `br.area`；返回 `false` 表示他刚承诺去别处，这时不要下任务、不要写日志。
+  - v13.4 守方谁看哪里由 `posture`（`07_posture.js`）按 A-中-B 人数统一安排：调人的规则只用 `moveArea` 改防区，分工交给它；它给出 `p.order`，等指挥的话传到了才由 `orderTick` 下任务。只有脚步时加一个人（`reinforceTick`），`attackSure` 成立才集合回防。
   - 任务的 `label` 会显示在选手卡和日志里，要写成观众看得懂的中文。
 - **情报**：
   - `reportContact(team, e, src)` 记录情报，来源有 `seen`、`heard`、`shot`、`recon`、`wire`；
@@ -65,7 +66,7 @@ node tools/duel2.js 300           # 对枪场景表（校准架枪优势）
   - 反应时间在 `05_sim.js` 的 `reactionTime`，架枪优势、非预瞄位、已知位置都在这里计算。
 - **地图**：
   - 在 `03_map.js` 里定义（矩形墙块、包点、入口 `entries.main/link`、回防点等）；
-  - 架点、非预瞄位、预瞄点集合（`HOLDS`、`CLEAR_PTS`）在 `04_nav.js` 的 `buildNav` 里自动生成；
+  - 架点、非预瞄位、预瞄点集合（`HOLDS`，含过点架位 `HOLDS[点].cross`、`CLEAR_PTS`）在 `04_nav.js` 的 `buildNav` 里自动生成；
   - 改地图后要检查参考点都能站人、所有地面都能走到。
 - **日志**：调用 `log(msg, kind, team)`，用中文写清楚"谁、因为什么、做了什么"。用户主要靠日志理解 AI 的决策。
 
