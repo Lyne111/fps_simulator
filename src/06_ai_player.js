@@ -54,6 +54,20 @@ function mollyUrgent(p) {
 }
 // 在燃烧区内直接选可走的出口。常规 clearLine 会排除着火的起点。
 function escapeFire(p, fire) {
+  // 急攻反复擦到火边，下一格仍在火内时，沿现有路线检查最近的安全出口。
+  if (p.escape?.fire === fire && mollyUrgent(p) &&
+      (p.escape.route === p.path || (p.stuckT > 1 && p.excursion < 0.75)) &&
+      p.pathGoal && p.task?.pos && D(p.pathGoal, p.task.pos) < 0.6 && p.path?.length) {
+    let len = 0, prev = p;
+    for (const q of p.path) {
+      len += D(prev, q); prev = q;
+      if (len > RULES.runSpeed * 1.3) break;
+      if (!inEnemyMolly({ ...q, team: p.team }) && D(q, p.task.pos) < D(p, p.task.pos)) {
+        p.escape.route = p.path;
+        return p.task.pos;
+      }
+    }
+  }
   // 急攻时反复擦过同一片火的边缘，若前方相邻拐点已出火，沿原路脱离。
   // 只沿用当前路径的下一段，不直接朝任务终点移动。
   const next = p.path?.[0];
@@ -112,6 +126,12 @@ function stepMove(p, pos, speed) {
     return true;
   }
   if (!p.path || !p.path.length) return false;
+  // 收到突烟时刻后，若绕烟路线仍在把人带离包点，先回到入口；到点前仍不穿烟。
+  if (p.task?.execute && pos === p.task.pos && G.time < p.pushFrom && !smokeOK(p) &&
+      D(p, pos) > D(p.lastPos, pos) + 1.5 && D(p.path[0], pos) > D(p, pos)) {
+    const direct = findPath(p, pos);
+    if (direct?.length && pathLenP(direct) + 3 < pathLenP(p.path)) p.path = direct;
+  }
   // 三人堵在同一个拐角，后排短停让前排先走。补枪和强拆照常通过。
   // 捡枪时外层不执行让路，这里也不让，否则每帧重设让路会原地僵住。
   if (p.stuckT > 2 && p.excursion < 0.3 && p.task?.kind === 'go' && !p.task.interrupt && !p.pick &&
@@ -322,13 +342,13 @@ function aimOf(p) {
   const L = p.aimLease;
   return G.time < L?.until ? (L.pt ? ang(p, L.pt) : L.a) : p.aim;
 }
-function leaseAim(p, key, rank, pt, a) {
+function leaseAim(p, key, rank, pt, a, urgent = false) {
   const now = G.time, L = p.aimLease;
   const id = rank >= 2 ? Number(key.split(':')[1]) : -1;
   // 同一墙后报点在两条墙边之间跳变时，暂时保持已选角度。
   if (now < L?.until && key === L.key && !pt && !L.pt && rank === 3 &&
       Math.abs(adiff(L.a, a)) > 0.45 && rayHit(p.x, p.y, L.a, 0.9) >= 0.9) return L.a;
-  if (now < L?.until && key !== L.key && rank <= L.rank) {
+  if (!urgent && now < L?.until && key !== L.key && rank <= L.rank) {
     const calls = contactsFor(p, 6);
     const valid = calls.some(c => c.id === L.id && D(p, c) < 24);
     const c = calls.find(c => c.id === id);
@@ -348,10 +368,11 @@ function idleAim(p, moveDir, arrived, preLabel) {
     return a;
   };
   if (!calls.length || main == null || p.jig || G.time - p.lastHitT < 1.3) return takeMain();
-  const nearby = matesOf(p).filter(m => D(m, p) < 5 && !m.planting && !m.defusing);
+  const nearby = matesOf(p).filter(m => D(m, p) < 5 && m.tgtId < 0 && availableToCover(m, G.time));
   const covered = a => nearby.some(m => Math.abs(adiff(aimOf(m), a)) < 0.48);
   // 同时到位时只让一人转头，避免两人跟着彼此的准星来回换边。
   const keeper = nearby.some(m => Math.abs(adiff(aimOf(m), main)) < 0.48 &&
+    Math.abs(adiff(m.aim, main)) < 0.65 &&
     (m.stillT > p.stillT + 0.15 || (Math.abs(m.stillT - p.stillT) <= 0.15 && m.id < p.id)));
   if (!keeper) return takeMain();
   // 不因墙后的旧报点放掉已经通视的近角。
@@ -366,6 +387,43 @@ function idleAim(p, moveDir, arrived, preLabel) {
     if (!covered(side) && Math.abs(adiff(main, side)) > 0.65 && rayHit(p.x, p.y, side, 0.9) >= 0.9) return leaseAim(p, 'side:' + c.id, 2, open ? c : null, side);
   }
   return takeMain();
+}
+function availableToCover(m, now) {
+  return !m.planting && !m.defusing && !m.dodge && now >= m.blindUntil && !m.reBack &&
+    !m.throwPrep && !(now < m.bolt?.until) && !(m.bf?.until > now);
+}
+function coveringClaim(p, threat, claim, now) {
+  const m = claim && byId(claim.owner);
+  return m?.alive && m !== p && D(p, m) < 5 && now < claim.until && m.tgtId < 0 &&
+    availableToCover(m, now) && losGrid(m.x, m.y, threat.x, threat.y) &&
+    (Math.abs(adiff(m.aim, ang(m, threat))) < 0.58 ||
+      (m.aimLease?.key === 'open:' + threat.id && now - claim.t0 < 0.25));
+}
+// 两个无人照看的报点能同时纳入视野时，兼顾两侧，避免只盯着最近的烟中脚步。
+function coverAngle(p, threat) {
+  const axis = ang(p, threat);
+  let lo = 0, hi = 0;
+  for (const c of contactsFor(p, 2.5)) {
+    if (c.id === threat.id || D(p, c) >= 22 || !losGrid(p.x, p.y, c.x, c.y)) continue;
+    const da = adiff(axis, ang(p, c));
+    if (Math.abs(da) < FOV_HALF || Math.abs(da) > 1.9 * FOV_HALF) continue;
+    if (coveringClaim(p, c, G.aimClaim[p.team].get(c.id), G.time)) continue;
+    if (Math.max(hi, da) - Math.min(lo, da) < 1.9 * FOV_HALF) {
+      hi = Math.max(hi, da); lo = Math.min(lo, da);
+    }
+  }
+  return axis + (hi || lo) * 0.5;
+}
+// 多条通视枪线优先接管没人看的方向，单人时保持最近威胁优先。
+function teamThreat(p) {
+  const calls = contactsFor(p, 2.5);
+  const nearest = openThreat(p, 22, calls);
+  if (!nearest || calls.length < 2) return nearest;
+  const nearby = matesOf(p).filter(m => D(p, m) < 5 && m.tgtId < 0 && availableToCover(m, G.time));
+  const covered = c => coveringClaim(p, c, G.aimClaim[p.team].get(c.id), G.time) ||
+    nearby.some(m => Math.abs(adiff(m.aim, ang(m, c))) < 0.58 && losGrid(m.x, m.y, c.x, c.y));
+  if (!covered(nearest)) return nearest;
+  return openThreat(p, 22, calls.filter(c => c !== nearest && !covered(c))) || nearest;
 }
 // 最近一个已通视的新鲜报点（2.5 秒内），只读本队报点。
 function openThreat(p, maxD, calls = contactsFor(p, 2.5)) {
@@ -1299,7 +1357,7 @@ function playerUpdate(p) {
     masked = true; mode = 'run'; p.intent = '借声过点';
   }
   // 已收到的通视报点若无人照看，回撤、回防或等烟时先转向来敌。
-  const threat = !tgt && !blind && openThreat(p, 22);
+  const threat = !tgt && !blind && teamThreat(p);
   const alert = threat && Math.abs(adiff(p.aim, ang(p, threat))) > FOV_HALF;
   // 换向时避免沿刚走过的枪线立即折返。先稳住准星，再按最新任务走。
   if (moveTo && !tgt && !alert && free && microGate(p, 'turn') && !(p.trade?.until > now) && !p.jig && !(p.bolt?.until > now) &&
@@ -1404,12 +1462,10 @@ function playerUpdate(p) {
 
   // ---- 转向 ----
   if (threat && !p.dodge && !p.planting && !p.defusing && !(p.bf?.until > now) && !op && !p.reBack) {
-    const claims = G.aimClaim[p.team], claim = claims.get(threat.id);
-    const m = claim && byId(claim.owner);
-    if (!(m?.alive && m !== p && D(p, m) < 5 && now < claim.until && now >= m.blindUntil && m.tgtId < 0)) {
-      claims.set(threat.id, { owner: p.id, until: now + 0.8 });
-      wantAim = leaseAim(p, 'open:' + threat.id, 4, threat, ang(p, threat));
+    if (!coveringClaim(p, threat, G.aimClaim[p.team].get(threat.id), now)) {
+      wantAim = leaseAim(p, 'open:' + threat.id, 4, threat, ang(p, threat), alert);
       turningToCall = p.aimLease?.key === 'open:' + threat.id;
+      if (turningToCall && !alert) wantAim = coverAngle(p, threat);
     }
   }
   // 换弹撤退时短暂丢失视野，继续盯着刚交火的方向，避免与任务角逐帧抢占。
@@ -1426,12 +1482,31 @@ function playerUpdate(p) {
     p.throwPrep = null;
     if (!tgt && !alert && !p.dodge && !blind && now < p.throwHoldUntil) { turningToCall = false; wantAim = p.aim; }
   }
+  // 最终准星归属确定后才认领。续期保留首次接管时间，避免反复获得转身宽限。
+  const claims = G.aimClaim[p.team];
+  for (const [id, claim] of claims) {
+    if (claim.owner === p.id && (!turningToCall || id !== threat.id)) claims.delete(id);
+  }
+  if (turningToCall) {
+    const old = claims.get(threat.id);
+    const t0 = old?.owner === p.id && now < old.until ? old.t0 : now;
+    claims.set(threat.id, { owner: p.id, t0, until: now + 0.8 });
+  }
   const moving = moved && dist > 1e-4;
   const waitStop = G.time - (p.waitSmokeT || -9) < DT * 2;
   if (wantAim === null) {
     wantAim = idleAim(p, moving ? moveDir : null, !moveTo || waitStop, preLabel);
   } else if (turningToCall && !(now < p.bolt?.until) && !p.split) p.intent = '转向报点';
-  p.aim += clamp(adiff(p.aim, wantAim), -rate * DT, rate * DT);
+  // 搜点换边后给准星留出辨认时间。实战跟瞄、紧急转身、背闪和投掷可立即打断。
+  const delta = adiff(p.aim, wantAim), dir = Math.sign(delta);
+  const urgent = tgt || alert || turningToCall || p.dodge || p.throwPrep || now < p.bf?.until;
+  if (Math.abs(delta) > 0.06) {
+    if (!urgent && now < p.scanUntil && dir !== p.scanDir) return;
+    if (dir !== p.scanDir || tgt || alert) {
+      p.scanDir = dir; p.scanUntil = now + (p.stillT > 0.15 ? 0.45 : 0.36);
+    }
+  }
+  p.aim += clamp(delta, -rate * DT, rate * DT);
 }
 
 function defuseCommit(p) {

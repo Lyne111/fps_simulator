@@ -448,23 +448,30 @@ function layoutTags(g, V, shown) {
     const h = (foe ? 13 : 21) + extra, stepY = Math.max(22, h + 3);
     const y0 = ay - 25 * R.cam.z - 24 + h / 2 - extra;
     let label = p.name + suffix, w = width(label);
-    function slots() {
+    function slots(overflow = false) {
       const up = -Math.round(stepY * 0.45);
-      return [[0, 0], [0, -stepY], [-w / 2 - 8, up], [w / 2 + 8, up], [0, -2 * stepY], [0, Math.round(stepY * 0.95)]]
-        .map(([dx, dy]) => ({ x: clamp(ax + dx, 4 + w / 2, R.w - 4 - w / 2),
+      const offsets = [[0, 0], [0, -stepY], [-w / 2 - 8, up], [w / 2 + 8, up], [0, -2 * stepY], [0, Math.round(stepY * 0.95)]];
+      // 六个常规位置都被占满时，沿相邻两列排开拥挤的姓名框。
+      if (overflow) for (const dy of [0, -stepY, stepY, -2 * stepY])
+        offsets.push([-w - 6, dy], [w + 6, dy]);
+      return offsets.map(([dx, dy]) => ({ x: clamp(ax + dx, 4 + w / 2, R.w - 4 - w / 2),
           y: clamp(y0 + dy, 14 + h / 2, R.h - 6 - h / 2) }));
     }
     const free = q => !boxes.some(b => Math.abs(b.x - q.x) < (w + b.w) / 2 + 1 && Math.abs(b.y - q.y) < (h + b.h) / 2 + 1);
     const key = (tier === 3 ? 'g' : 'p') + p.id, prev = R.tagSlot.get(key);
-    let candidates = slots(), slot = prev?.slot ?? 0, freeN = 0;
-    if (!free(candidates[slot])) slot = candidates.findIndex(free);
+    let slot = prev?.slot ?? 0, freeN = 0, candidates = slots(slot >= 6);
+    if (!free(candidates[slot])) slot = candidates.findIndex((q, i) => i < 6 && free(q));
     else if (slot && free(candidates[0])) {
       freeN = prev.freeN + 1;
       if (freeN >= 12) { slot = 0; freeN = 0; }
     }
     if (slot < 0 && tier >= 2) {
-      item.alpha *= 0.55; label = p.name.slice(0, 2) + (tier === 3 ? '' : suffix);
-      w = width(label); candidates = slots(); slot = candidates.findIndex(free);
+      const short = Array.from(p.name).slice(0, /^[\x00-\x7f]+$/.test(p.name) ? 3 : 2).join('');
+      item.alpha *= 0.55; label = short + (tier === 3 ? '' : suffix);
+      w = width(label);
+    }
+    if (slot < 0) {
+      candidates = slots(true); slot = candidates.findIndex(free);
     }
     slot = Math.max(0, slot);
     R.tagSlot.set(key, { slot, freeN });
@@ -476,11 +483,23 @@ function layoutTags(g, V, shown) {
 function drawTags(g, tags) {
   const now = G.time;
   g.save(); g.font = TAG_FONT; g.textAlign = 'center';
+  // 引线也避开沿途其他人的半透明标签。
+  g.save();
+  for (const b of tags) {
+    g.beginPath(); g.rect(0, 0, R.w, R.h);
+    g.rect(b.x - b.w / 2, b.y - b.h / 2, b.w, b.h);
+    g.clip('evenodd');
+  }
   for (const b of tags) {
     if (Math.hypot(b.x - b.ax, b.y - b.y0) <= 6) continue;
     g.strokeStyle = '#18242e88'; g.lineWidth = 1; g.globalAlpha = b.alpha;
-    g.beginPath(); g.moveTo(b.x, b.y); g.lineTo(b.ax, b.y0 + b.h / 2 + 3); g.stroke();
+    const ay = b.y0 + b.h / 2 + 3;
+    const x = clamp(b.ax, b.x - b.w / 2, b.x + b.w / 2);
+    const y = clamp(ay, b.y - b.h / 2, b.y + b.h / 2);
+    if (x === b.ax && y === ay) continue;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(b.ax, ay); g.stroke();
   }
+  g.restore();
   for (let i = tags.length - 1; i >= 0; i--) {
     const { p, x: sx, y, w, h, label, foe, alpha, tier, extra, suffix } = tags[i];
     const top = y - h / 2 + extra + 10;

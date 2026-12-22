@@ -30,7 +30,7 @@ function resetPlayer(p, pos, facing) {
     utilReq: [], aimFix: null, throwPrep: null, throwHoldUntil: 0, planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, dashUntil: 0,
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9, tagUntil: 0, punchUntil: 0, defuseHeard: -99, bf: null, tapReport: -99, tapBurst: -99, escortUntil: 0, escortBudget: 0, escortStart: 0, waitTick: -1, waitKind: null, baitClear: null, rally: null, rallyFrom: null, throwType: null,
-    escape: null,
+    escape: null, scanDir: 0, scanUntil: 0,
     silent: false, switchUntil: 0, bolt: null, dodge: null, baitEnd: 0, tradeEnd: 0, pickupEnd: 0,
     excursion: 0, stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
     aimLease: null, peekRe: null, split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false,
@@ -362,7 +362,8 @@ function tradeEstimate(m, src, t, wname) {
     P(src.x + e * shotHash(src.id, m.id, G.round, tick), src.y + e * shotHash(m.id, src.id, G.round, tick));
   // 从阵亡点沿估计方向截到第一堵墙前，避免补枪者对墙后位置大拉。
   const a = ang(t, noisy);
-  const d = clamp(D(t, noisy), 1.5, Math.max(1.5, rayHit(t.x, t.y, a, 24) - 0.35));
+  const maxD = Math.max(0.3, rayHit(t.x, t.y, a, 24) - 0.35);
+  const d = clamp(D(t, noisy), Math.min(1.5, maxD), maxD);
   return P(t.x + d * Math.cos(a), t.y + d * Math.sin(a));
 }
 function kill(t, src, head, wname) {
