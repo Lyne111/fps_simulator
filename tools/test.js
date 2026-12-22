@@ -123,7 +123,7 @@ console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回�
     console.log(`v12.1 保活等队友 ${v.wait || 0} 次  打烟 ${v.bfN || 0} 次  前顶先给补枪角度 ${v.fwdSetup || 0} 次（到位顶出 ${v.fwdSetupGo || 0}）`);
     console.log(`v12 周旋 暴露后断开视线 ${v.burnLost} 次  换枪位 ${v.zx}（找不到位置 ${v.zxFail}）  原地再拉被打死 ${v.repeekD}  两人守点 交叉 ${v.pair.cross}（守方胜 ${pc(v.pairR.cross[1], v.pairR.cross[0])}） 各守 ${v.pair.split}（${pc(v.pairR.split[1], v.pairR.split[0])}） 推一边 ${v.pair.push}（${pc(v.pairR.push[1], v.pairR.push[0])}） 退后点 ${v.pair.fall}（${pc(v.pairR.fall[1], v.pairR.fall[0])}）`); }
 { const v = res.v13, M = res.matches.length, f = x => (x / M).toFixed(1);
-  console.log(`v13 报点/场 至少 ${f(v.rep.least)} 确切 ${f(v.rep.exact)} 没人 ${f(v.rep.empty)}  指挥整理 ${f(v.igl)}  指挥人数核对→全员转点 ${v.acc}  个人自己对上→直接回防 ${v.self}  看的位置没人→去支援 ${v.selfSup}  自己判断大举进攻→先回防 ${v.selfRot || 0}`); }
+  console.log(`v13 报点/场 至少 ${f(v.rep.least)} 确切 ${f(v.rep.exact)} 没人 ${f(v.rep.empty)}  指挥整理 ${f(v.igl)}  指挥人数核对→全员转点 ${v.acc}  个人自己对上→直接回防 ${v.self}  看的位置没人→去支援 ${v.selfSup}  自己判断大举进攻→先回防 ${v.selfRot}  换防区被承诺拦下 ${v.held} 发现被骗掉头 ${v.turn}`); }
 { const v = res.v10, M = res.matches.length, ex = v.expo, en = ex.reduce((a, b) => a + b, 0);
   console.log(`v10 首次看到敌人准星在位 移动方 ${pct(v.movOn, v.movN)}（${v.movN}） 站定方 ${pct(v.holdOn, v.holdN)}（${v.holdN}）  阵亡时枪线 0:${pct(ex[0], en)} 1:${pct(ex[1], en)} 2:${pct(ex[2], en)} 3+:${pct(ex[3], en)}  一打多 击杀 ${v.multiK} 阵亡 ${v.multiD}`);
   console.log(`v10 预瞄 平滑 ${v.smooth} 分段 ${v.seg}（停顿 ${v.segStop}） 大拉补枪 ${v.swing}  拆枪线 ${v.split}（拆开 ${v.splitOK}）  每场耗时 ${(res.ms / M / 1000).toFixed(1)}s`); }

@@ -2,6 +2,32 @@
 // 击杀提示、队友交火、看到/听到的报点，这些自己收到了就能推出结论，马上行动。
 // 典型场景：3v3，B 点两名队友和进攻方三人交火，A 点的最后一人从击杀提示和交火报点知道对面三个人都在 B → 直接回防。
 const SRC_NAME = { seen: '看到', recon: '侦察', wire: '绊线', shot: '击杀提示', heard: '脚步' };
+// ---- v13.3 换防区的承诺 ----
+// 决定去哪个点就执行下去：10 秒内，同级或更低的规则不能再改他的防区，更高级的可以。
+// 级别：3 快攻 / 指挥确认的集合回防 / 对面都对上了；2 个人自己判断；1 提前补位、单人补防；0 补看空路
+// 例外（真被假打骗了）：要回的那一侧，在他动身之后又出现 2 人以上的新证据，而且比现在这边多 → 允许掉头。evSite 是证据所在的点
+// 补看空路不算什么大事：回防过来的人（2 级以上）20 秒内不会被它拉走，免得刚到又跑回去
+const COMMIT_T = 10, COMMIT_LANE = 20;
+function canMove(br, p, to, prio, evSite = to) {
+  const c = p.cm;
+  if (br.area[p.id] === to || !c || c.r !== G.round || G.time - c.t >= (prio === 0 && c.prio >= 2 ? COMMIT_LANE : COMMIT_T) || prio > c.prio) return true;
+  if (prio > 0 && (evSite === 'A' || evSite === 'B')) {
+    const I = infoOf(p.team, p), a = siteEvidence(I, evSite, c.t), b = siteEvidence(I, other(evSite));
+    if (a.seen + a.heard >= 2 && a.seen + a.heard > b.seen + b.heard) return true;
+  }
+  if (!c.held) { c.held = true; G.v13.held++; } // 同一次承诺只计一次
+  return false;
+}
+function moveArea(br, p, to, prio, evSite = to) {
+  if (!canMove(br, p, to, prio, evSite)) return false;
+  if (br.area[p.id] === to) return true;
+  const c = p.cm;
+  if (c && c.r === G.round && G.time - c.t < COMMIT_T && prio <= c.prio) G.v13.turn++;
+  p.cm = { r: G.round, t: G.time, prio };
+  br.area[p.id] = to;
+  return true;
+}
+
 function selfReadTick(br, team) {
   if (G.phase !== 'live' || G.spike.state === 'planted' || br.retake) return;
   for (const p of alive(team)) {
@@ -14,8 +40,8 @@ function selfReadTick(br, team) {
     // 对面按时间算还能回到这边就不动（和指挥的判断一样）
     const here = inSiteArea(p, other(os)) ? SITES[other(os)].center : P(p.x, p.y);
     if (!acc.pts.every(c => travelDist(c, here) / RULES.runSpeed > G.time - c.t + 4)) continue;
+    if (!moveArea(br, p, os, 2)) continue;
     p.selfRead = G.time; p.laneT = G.time;
-    br.area[p.id] = os;
     setTask(p, goTask(nearestRetake(p, os), S.center, `回防 ${os}（自己判断）`, 'run'));
     const prev = br.push && br.push.site === os && !br.push.done ? br.push : null;
     br.push = { site: os, ids: [...new Set([...(prev ? prev.ids : []), p.id])], t0: prev ? prev.t0 : G.time };
@@ -30,21 +56,9 @@ function selfReadTick(br, team) {
 }
 
 // v13.2 自己看出另一个点被大举进攻：不等指挥整理，先动身。
-// 证据都是自己已经收到的：报点（看到 / 脚步）、那边队友正在交火、那边刚有队友阵亡（击杀提示）。
+// 证据都是自己已经收到的（都有延迟）：报点（看到 / 脚步）、那边队友正在交火、那边刚有队友阵亡（击杀提示）。
 // 自己这边没动静才走；自己这个点至少留一个人（哨卫优先留下），中路的人先走。
-function selfThreat(team, p, site) {
-  const S = SITES[site];
-  let seen = 0, heard = 0;
-  for (const c of boardView(team, p).values()) {
-    if (!claimFresh(c) || !S.approach.includes(ZONES[c.z].k)) continue;
-    const id = c.src === 'heard' ? 0 : Math.max(c.ids.length, c.exact ? c.n : 0);
-    seen += id; heard += Math.max(0, c.n - id);
-  }
-  let fight = 0, died = 0;
-  for (const m of alive(team)) if (m !== p && inSiteArea(m, site) && (canSeeAnyEnemy(m) || G.time - m.lastShotT < 1.5)) fight++;
-  for (const k of G.kills) if (k.vt === team && G.time - k.t < 4 && inSiteArea(byId(k.v), site)) died++;
-  return { seen, heard, fight, died, v: seen + heard * 0.7 };
-}
+const selfThreat = (team, p, site) => siteEvidence(infoOf(team, p), site);
 function selfRotateTick(br, team) {
   const ps = alive(team).filter(p => !p.saving && !p.hunting && !p.blastEsc && !p.defusing && !canSeeAnyEnemy(p) && G.time - p.lastShotT > 1.5 && G.time - (p.selfRead || -99) > 6)
     .sort((a, b) => (br.area[a.id] !== 'mid') - (br.area[b.id] !== 'mid') || (a.role === 'sent') - (b.role === 'sent'));
@@ -61,12 +75,12 @@ function selfRotateTick(br, team) {
         const stay = alive(team).filter(m => m !== p && br.area[m.id] === own).length;
         if (!stay) continue; // 自己是这个点最后一个人，留下
       }
+      if (!moveArea(br, p, site, 2)) continue;
       p.selfRead = G.time; p.laneT = G.time;
-      br.area[p.id] = site;
       setTask(p, goTask(nearestRetake(p, site), SITES[site].center, `回防 ${site}（自己判断）`, 'run'));
       const prev = br.push && br.push.site === site && !br.push.done ? br.push : null;
       br.push = { site, ids: [...new Set([...(prev ? prev.ids : []), p.id])], t0: prev ? prev.t0 : G.time };
-      G.v13.selfRot = (G.v13.selfRot || 0) + 1;
+      G.v13.selfRot++;
       const why = [t.seen && `看到 ${t.seen} 人`, t.heard && `脚步 ${t.heard} 人`, t.fight && `${t.fight} 名队友在交火`, t.died && `${t.died} 名队友阵亡`].filter(Boolean).join('、');
       log(`${p.name} 自己判断 ${site} 点被大举进攻（${why}）→ 不等指挥，先去回防`, 'call', team);
       break;

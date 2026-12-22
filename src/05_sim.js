@@ -31,7 +31,7 @@ function resetPlayer(p, pos, facing) {
 }
 
 // ---------- 情报 ----------
-function mkIntel() { return { c: new Map(), checked: new Map() }; }
+function mkIntel() { return { c: new Map(), checked: new Map(), ident: new Map() }; }
 // 报点延迟（团队 → 个人）：人越多、沟通越差越慢；侦察/绊线是小地图上直接显示的，没有延迟
 function commBase(team) {
   const n = alive(team).length;
@@ -54,6 +54,11 @@ function reportContact(team, e, src, dist = 0, by = -1) {
   // v13 听到的脚步认不出是谁（anon）：位置能用，身份不能用
   I.c.set(e.id, { id: e.id, x: nx, y: ny, t: G.time, src, by, dl, anon: src === 'heard', run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, prev: keep ? { ...keep, prev: null } : null });
   if (src === 'heard') boardHeard(team, e, nx, ny, by);
+  else { // v13.3 认出来的人单独记，后来的脚步不会把它盖掉（留几条旧的，新的还没传到队友那里时先用旧的）
+    let l = I.ident.get(e.id); if (!l) I.ident.set(e.id, l = []);
+    const o = l[l.length - 1];
+    if (!o || o.by !== by || o.src !== src || G.time - o.t >= 0.25) { l.push({ x: nx, y: ny, t: G.time, src, by, dl }); if (l.length > 24) l.shift(); }
+  }
   if (e.saving && src === 'seen' && G.phase === 'live') noteSaver(team, e, src);
 }
 // 某个人眼里的这条情报（自己报的立刻知道，队友报的要等延迟）

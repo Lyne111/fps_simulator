@@ -52,13 +52,16 @@ node tools/duel2.js 300           # 对枪场景表（校准架枪优势）
 - **任务**：团队 AI 通过 `setTask(p, goTask(pos, aim, label, mode, extra))` 给选手下任务。`setTask` 会：
   - 自动把目标挪到附近的掩体位（`noCover: true` 可以关掉）；
   - 拦截保枪（`save`）、搜人（`hunt`）、撤离爆炸范围（`blast`）期间的其他任务。
+  - 守方换防区一律用 `moveArea(br, p, to, prio)`（`07_selfread.js`），不要直接写 `br.area`；返回 `false` 表示他刚承诺去别处，这时不要下任务、不要写日志。
   - 任务的 `label` 会显示在选手卡和日志里，要写成观众看得懂的中文。
 - **情报**：
   - `reportContact(team, e, src)` 记录情报，来源有 `seen`、`heard`、`shot`、`recon`、`wire`；
   - `contactsOf(team, maxAge)` 是队伍层面的情报；
   - `knownBy(c, p)` 是"这个人此刻知道没有"，队友报点有延迟；
   - 听到的脚步（`heard`）标 `anon: true`：位置能用，身份不能用（人数核对、察觉保枪都跳过它）；
-  - v13 报点板（`05_board.js`）：`boardView(team, p)` 是某人眼里各区域的人数结论（至少 k / 就 k 个 / 没人），`G.call[team]` 是指挥定期整理的快照，团队决策用 `callThreat`；`accountFor(team, p)` 核对对面存活人数是否都已定位；
+  - v13 报点板（`05_board.js`）：`boardView(team, p)` 是某人眼里各区域的人数结论（至少 k / 就 k 个 / 没人），`G.call[team]` 是指挥定期整理的快照，团队决策用 `callThreat`；`accountFor(team, p)` 核对对面存活人数是否都已定位（`p` 为空 = 指挥的快照）；
+  - 要知道"某个点有几个人"只用 `siteEvidence(infoOf(team, p), site)`，不要自己把各区域人数相加（同一个人会算两次）；`infoOf` 里的报点、认出来的人、队友交火/阵亡都已经过了延迟，不要直接读队友的当前状态；
+  - 认出来的敌人存在 `G.intel[team].ident`，脚步不会覆盖它；
   - 反应时间在 `05_sim.js` 的 `reactionTime`，架枪优势、非预瞄位、已知位置都在这里计算。
 - **地图**：
   - 在 `03_map.js` 里定义（矩形墙块、包点、入口 `entries.main/link`、回防点等）；
