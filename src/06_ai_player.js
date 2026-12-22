@@ -245,6 +245,18 @@ function pauseRetreat(p, now) {
   p.reBackNext = now + RB_REARM;
   return null;
 }
+function endJig(p, now) { p.jig = null; p.jiggle = null; p.nextJig = Math.max(p.nextJig || 0, now + rr(14, 20)); }
+function jigFall(p, tgt, now) {
+  const J = p.jig, rec = (G.brains[p.team].probe ||= {})[J.key] ||= { t: now };
+  rec.seen = true; if (tgt.weapon === 'longbow') rec.op = true;
+  if (!J.fall) {
+    const q = [J.pre, J.back].filter(q => bodyHidden(q, tgt) && clearLine(p.x, p.y, q.x, q.y)).sort((a, b) => D(p, a) - D(p, b))[0] || retreatPoint(p, tgt);
+    if (!q || losGrid(q.x, q.y, tgt.x, tgt.y) || D(p, q) > 2.4) { endJig(p, now); return false; }
+    J.fall = P(q.x, q.y); J.fallT = now;
+  }
+  if (now - J.fallT > 1.1 || losGrid(J.fall.x, J.fall.y, tgt.x, tgt.y)) { endJig(p, now); return false; }
+  return true;
+}
 // 跨越视野边缘时继续退往同一处，最多重选两次。
 function lockRetreat(p, tgt, now, kind) {
   if (now < p.reBackNext) return null;
@@ -258,6 +270,16 @@ function lockRetreat(p, tgt, now, kind) {
   const left = kind === 'reload' ? Math.max(0, p.reloadUntil - now) + 0.6 : kind === 'dry' ? RB_DRY : RB_LOW;
   p.reBack = q ? { pos: q, id: tgt.id, until: now + Math.min(RB_MAX, left), n: L ? L.n + 1 : 0, kind } : null;
   return q;
+}
+// 硬角：q 附近能断开 to 的可走格，直线可达
+function nearHard(q, to, r) {
+  let best = null, bd = r;
+  for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+    const x = Math.floor(q.x) + dx + 0.5, y = Math.floor(q.y) + dy + 0.5, d = Math.hypot(x - q.x, y - q.y);
+    if (d >= bd || !walkP(x, y) || losGrid(x, y, to.x, to.y) || !clearLine(q.x, q.y, x, y)) continue;
+    bd = d; best = P(x, y);
+  }
+  return best;
 }
 function reBackOn(p, now) {
   const L = p.reBack;
@@ -992,11 +1014,10 @@ function playerUpdate(p) {
       } else if (reloading || (p.hp < 35 && nVis >= 2 && !p.task?.interrupt)) {
         moveTo = lockRetreat(p, tgt, now, p.dry ? 'dry' : reloading ? 'reload' : 'low'); mode = 'run';
         p.intent = p.dry ? '没子弹撤退' : reloading ? '换弹撤退' : '残血撤退';
-      } else if (p.jig && D(p, tgt) > 5) {
+      } else if (p.jig && jigFall(p, tgt, now)) {
         // 小拉看到人：报点然后收回，不硬对枪
         if (!p.jig.seen) { p.jig.seen = true; if (!p.jig.info) { p.jig.info = true; G.rinfo.jigInfo++; } p.jig.peekUntil = 0; log(`${p.name} 小拉看到 ${tgt.name}（${zoneName(tgt.x, tgt.y)}）`, 'call', p.team); }
-        p.jig.out = false; moveTo = p.jig.home ? p.jig.back : p.jig.pre || p.jig.back; mode = 'run';
-        if (p.jig.pre && D(p, p.jig.pre) < 0.3) p.jig.home = true;
+        p.jig.out = false; moveTo = p.jig.fall; mode = 'run';
         p.intent = '小拉看到人，收回';
       } else if (now < p.dashUntil && p.task && p.task.entry) {
         moveTo = p.task.pos; mode = 'run';
@@ -1036,7 +1057,7 @@ function playerUpdate(p) {
     const burst = w.type === 'rifle' && d > 11 && nVis === 1 && tgt.tagUntil - now <= 0.16 && p.tagUntil - now <= 0.16
       ? (d > 17 ? 2 : 3) : w.type === 'smg' && d > 12 && nVis === 1 && now >= tgt.tagUntil ? 6 : w.mag;
     if (!op && now >= p.baitOpUntil && !p.strafeDir && !p.planting && !p.defusing && !p.dodge &&
-      now >= p.switchUntil && !reloading && now >= sp.ready + (confirm ? 0.016 : 0) &&
+      now >= p.switchUntil && !reloading && !p.jig?.fall && now >= sp.ready + (confirm ? 0.016 : 0) &&
       now >= p.dashUntil && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
       Math.abs(adiff(p.aim, wantAim)) < (confirm ? 0.055 : 0.16) && !(moveTo && w.type === 'sniper')) {
       if (p.spray + 1 < burst || now - p.lastShotT >= recoilReset(w)) {
@@ -1234,13 +1255,18 @@ function playerUpdate(p) {
           if (p.jig) {
             // 前探小拉：静步摸到咽喉边，探出看一眼（或骗一枪），再跑回控图位
             const J = p.jig;
-            if (J.out && !J.atPre) {
+            if (J.out && !J.atPre && contactsFor(p, 1.5).some(c => D(c, p) < 9)) { J.out = false; J.home = true; J.back = P(p.x, p.y); }
+            if (J.fall && !J.home) {
+              moveTo = D(p, J.fall) > 0.3 ? J.fall : null; mode = 'run'; p.intent = '小拉看到人，收回';
+              if (!moveTo || now - J.fallT > 1.1) { J.home = true; J.settleUntil = now + 0.9; }
+            } else if (J.out && !J.atPre) {
               moveTo = J.pre; mode = 'walk'; p.intent = '静步摸到拐角';
               if (D(p, J.pre) < 0.3) { J.atPre = true; J.waitUntil = now + rr(0.3, 0.8); }
             } else if (J.out && now < J.waitUntil) { moveTo = null; p.intent = '准备小拉'; }
             else if (J.out) {
-              moveTo = J.to; mode = 'run'; p.intent = '小拉'; p.jiggle = { until: now + 0.5 };
-              if (D(p, J.to) < 0.3) { J.out = false; J.peekUntil = now + rr(0.05, 0.15); }
+              moveTo = J.to; mode = 'run'; p.intent = '小拉'; p.jiggle = { until: now + 0.5 }; J.outT ??= now;
+              if (now - J.outT >= 0.7) { J.out = false; moveTo = J.pre; p.intent = '小拉收回'; }
+              else if (D(p, J.to) < 0.3) { J.out = false; J.peekUntil = now + rr(0.05, 0.15); }
             } else if (J.peekUntil && now < J.peekUntil) { moveTo = null; p.intent = '小拉看点'; p.jiggle = { until: now + 0.5 }; }
             else if (!J.home) {
               moveTo = D(p, J.pre) > 0.3 ? J.pre : J.back; mode = 'run'; p.intent = '小拉收回';
@@ -1252,15 +1278,18 @@ function playerUpdate(p) {
               else { wantAim = ang(p, J.aim || J.to); p.intent = '收身架住回拉'; }
             }
             if (!J.info && contactsFor(p, now - J.t0).some(c => D(c, J.to) < 22)) { J.info = true; G.rinfo.jigInfo++; }
-            if (J.home && D(p, J.back) < 0.3) { p.jig = null; p.jiggle = null; }
+            if (J.home && !(now < J.settleUntil) && D(p, J.back) < 0.3) { p.jig = null; p.jiggle = null; }
           } else if (t && t.jiggle && t.lane && PROBES[t.lane] && G.spike.state !== 'planted' && D(p, t.pos) < 0.4) {
             if (!p.nextJig) p.nextJig = now + rr(3, 7);
             else if (now > p.nextJig) {
               p.nextJig = now + rr(10, 16) * (1.5 - p.st.sense / 100);
               const near = contactsFor(p, 4).some(c => D(c, p) < 10);
-              const q = PROBES[t.lane][rng() < 0.7 ? 0 : PROBES[t.lane].length - 1];
-              if (!near && q && travelDist(p, q) < 14) {
-                p.jig = { to: P(q.x, q.y), pre: q.pre, aim: q.aim, back: P(p.x, p.y), out: true, t0: now }; G.rinfo.jig++;
+              const br = G.brains[p.team], recs = br.probe ||= {};
+              const ops = contactsFor(p, 14).filter(c => c.weaponKnown === 'longbow');
+              const q = PROBES[t.lane].find((q, i) => { const r = recs[t.lane + i]; return travelDist(p, q) < 9 && !(r && (r.op || now - r.t < (r.seen ? 30 : 18))) && !ops.some(c => losGrid(q.x, q.y, c.x, c.y)); });
+              if (!near && q) {
+                const key = t.lane + PROBES[t.lane].indexOf(q); recs[key] = { t: now };
+                p.jig = { key, to: P(q.x, q.y), pre: q.pre, aim: q.aim, back: P(p.x, p.y), out: true, t0: now }; G.rinfo.jig++;
               }
             }
           }

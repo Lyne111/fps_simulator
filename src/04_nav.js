@@ -302,6 +302,19 @@ function genCtrlSpots(rect, target, region, minD, maxD, maxN = 4) {
   for (const c of cands) { if (out.every(o => D(o, c) > 1.8)) out.push(c); if (out.length >= maxN) break; }
   return out;
 }
+// 身位半径 0.3 的五点都断线才算躲住，格心断线不算
+function bodyHidden(q, t) {
+  if (losGrid(q.x, q.y, t.x, t.y)) return false;
+  for (const [dx, dy] of [[0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]]) if (walkP(q.x + dx, q.y + dy) && losGrid(q.x + dx, q.y + dy, t.x, t.y)) return false;
+  return true;
+}
+// 路线上能被 ≥3 个防守位同时看到的长度（格）
+function routeExpo(from, to, count) {
+  const path = findPath(from, to); if (!path) return 99;
+  let c = P(from.x, from.y), e = 0;
+  for (const w of path) { const d = D(c, w), m = Math.max(1, Math.ceil(d / 0.5)); for (let i = 1; i <= m; i++) if (count(P(lerp(c.x, w.x, i / m), lerp(c.y, w.y, i / m))) >= 3) e += d / m; c = w; }
+  return e;
+}
 // 前探小拉点：每条路咽喉附近（进攻方一侧）能看到最多防守常用位置的格子
 function genProbes() {
   const tg = [];
@@ -318,18 +331,29 @@ function genProbes() {
       const seen = tg.filter(t => D(q, t) < 34 && losGrid(q.x, q.y, t.x, t.y));
       tiles.push({ x: q.x, y: q.y, n: seen.length, seen });
     }
-    // 探身点：看得到 ≥3 个防守位；掩体点：3.5 格内、直线可达、几乎看不到防守位（最多 2 个或探身点的 20%）
+    // 探点只开一条新角：掩体点几乎看不到人，探出后新增的防守位在同一窄角里，来路也不穿枪线
     const cand = [];
+    const count = q => tg.filter(t => D(q, t) < 34 && losGrid(q.x, q.y, t.x, t.y)).length;
+    const bases = [...CTRL_SPOTS[k].hold.slice(0, 2), ...CTRL_SPOTS[k].deep.slice(0, 1)];
+    const pres = tiles.filter(r => r.n <= 2 && coverScore(r.x | 0, r.y | 0) >= 1 && bases.some(b => travelDist(b, r) < 9 && routeExpo(b, r, count) <= 1.5));
     for (const q of tiles) {
-      if (q.n < 3) continue;
-      let pre = null, bd = 9;
-      for (const r of tiles) { const d = D(q, r); if (r.n <= Math.max(2, q.n * 0.2) && d >= 1 && d < Math.min(bd, 3.6) && clearLine(q.x, q.y, r.x, r.y)) { bd = d; pre = r; } }
-      if (!pre) continue;
-      cand.push({ x: q.x, y: q.y, n: q.n, pre: P(pre.x, pre.y), aim: q.seen.sort((a, b) => D(q, a) - D(q, b))[0], sc: Math.min(q.n, 12) - bd * 2 });
+      if (q.n < 1) continue;
+      for (const r of pres) {
+        const d = D(q, r);
+        if (d < 0.9 || d > 1.9 || !clearLine(q.x, q.y, r.x, r.y)) continue;
+        const fresh = q.seen.filter(t => bodyHidden(r, t));
+        r.n5 ??= tg.filter(t => D(r, t) < 34 && !bodyHidden(r, t)).length;
+        if (r.n5 > 4) continue;
+        const real = fresh.filter(t => t.ent).length; if (!real) continue;
+        const a0 = ang(q, fresh[0]); let lo = 0, hi = 0;
+        for (const t of fresh) { const da = adiff(a0, ang(q, t)); lo = Math.min(lo, da); hi = Math.max(hi, da); }
+        if (hi - lo > 1.9) continue;
+        cand.push({ x: q.x, y: q.y, n: fresh.length, pre: P(r.x, r.y), aim: fresh.sort((a, b) => D(q, a) - D(q, b))[0], sc: Math.min(real, 7) * 0.8 - d * 1.5 - r.n5 * 0.7 });
+      }
     }
     cand.sort((a, b) => b.sc - a.sc);
     out[k] = [];
-    for (const q of cand) { if (out[k].every(o => D(o, q) > 1.5)) out[k].push(q); if (out[k].length >= 2) break; }
+    for (const q of cand) { if (out[k].every(o => D(o, q) > 1.5)) out[k].push(q); if (out[k].length >= 3) break; }
   }
   return out;
 }
