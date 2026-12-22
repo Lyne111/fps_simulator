@@ -443,11 +443,12 @@ function renderFrame() {
     gr.addColorStop(0, `rgba(255,190,60,${0.75 * k})`); gr.addColorStop(0.7, `rgba(240,90,30,${0.55 * k})`); gr.addColorStop(1, 'rgba(200,50,20,0)');
     g.fillStyle = gr;
     g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); g.fill();
+    const flame = mulberry32((G.time * 15 | 0) ^ (m.x * 65536 | 0) ^ (m.y * 256 | 0));
     for (let i = 0; i < 9; i++) {
-      const a = Math.random() * Math.PI * 2, r = Math.random() * 0.85;
+      const a = flame() * Math.PI * 2, r = flame() * 0.85;
       const fx = x + Math.cos(a) * rx * r, fy = y + Math.sin(a) * ry * r;
-      g.fillStyle = `rgba(255,${120 + Math.random() * 100 | 0},40,${0.8 * k})`;
-      g.beginPath(); g.ellipse(fx, fy - 3, 1.6, 4 + Math.random() * 4, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = `rgba(255,${120 + flame() * 100 | 0},40,${0.8 * k})`;
+      g.beginPath(); g.ellipse(fx, fy - 3, 1.6, 4 + flame() * 4, 0, 0, Math.PI * 2); g.fill();
     }
   }
   for (const w of G.wires) {

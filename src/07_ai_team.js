@@ -572,8 +572,8 @@ function ppCands(spike, site) {
       if (!walk(x, y)) continue;
       const c = P(x + 0.5, y + 0.5), d = D(c, spike);
       if (d < 4 || d > 17 || !losGrid(c.x, c.y, spike.x, spike.y)) continue;
-      const cs = coverScore(x, y);
-      if (cs > 5) continue;
+      const cs = Math.min(coverScore(x, y), 3) + S.retake.reduce((n, rp) => Math.max(n, halfToward(c, rp)), 0) * 0.5;
+      if (crowdScore(x, y) > 5) continue;
       const sees = S.retake.map((rp, i) => D(c, rp) < 24 && losGrid(c.x, c.y, rp.x, rp.y) ? i : -1).filter(i => i >= 0);
       out.push({ x: c.x, y: c.y, d, cs, sees, dr: S.retake.map(rp => D(c, rp)) });
     }
@@ -606,12 +606,10 @@ function setupPostPlant(br, team, why = '') {
   const used = [];
   const free = q => used.every(u => D(u, q) > 3);
   const assign = (p, q, label, mode = 'auto', extra = {}) => {
-    // v12：守包也分预瞄位/非预瞄位；一个人守包是最后一道防线，更愿意赌非预瞄位
-    const off = offPP(q, site);
-    used.push(q); setTask(p, goTask(q, extra.aim || G.spike, (off ? '非预瞄位 · ' : '') + label, mode, { hold: true, hk: off ? 'off' : 'pre', noCover: off, ...extra })); p.ppRole = label;
+    used.push(q);
+    setTask(p, goTask(q, extra.aim || G.spike, label, mode, { hold: true, hk: 'pre', ...extra }));
+    p.ppRole = label;
   };
-  const wantOff = p => rng() < offChance(p, site, 'both', mode === 'solo');
-  const offFirst = (p, list) => wantOff(p) ? [...list.filter(q => offPP(q, site)), ...list.filter(q => !offPP(q, site))] : list;
   let rest = [...ps];
   const nearest = (q, list) => list.sort((a, b) => travelDist(a, q) - travelDist(b, q))[0];
   if (mode === 'cut') {
@@ -636,17 +634,17 @@ function setupPostPlant(br, team, why = '') {
     for (const ri of [0, 1]) {
       if (!rest.length) break;
       const rp = S.retake[ri];
-      const c0 = cands.filter(q => q.sees.includes(ri) && free(q)).sort((a, b) => (a.sees.length - b.sees.length) * 1.5 + a.cs * 0.5 - b.cs * 0.5 + (Math.abs(a.d - 9) - Math.abs(b.d - 9)) * 0.2);
+      const c0 = cands.filter(q => q.sees.includes(ri) && free(q)).sort((a, b) => (a.sees.length - b.sees.length) * 1.5 + (b.cs - a.cs) * 0.5 + (Math.abs(a.d - 9) - Math.abs(b.d - 9)) * 0.2);
       if (!c0[0]) continue;
       const p = nearest(c0[0], rest); rest = rest.filter(x => x !== p);
-      const q = offFirst(p, c0)[0];
+      const q = c0[0];
       assign(p, q, `守包 看${zoneName(rp.x, rp.y)}`, 'auto', { aim: rp });
     }
     if (mode === 'spread' && !br.ppLogged) log(nA < nD ? `${why}下包后人数劣势（${nA}v${nD}），不知道回防从哪来，一起守包不分散` : `${why}下包后人数${nA > nD ? '优势' : '持平'}（${nA}v${nD}），在包点铺开枪线看住回防入口`, 'call', team);
   }
   // 剩下的人：远一点、掩体好、能看包（拖时间）
   for (const p of rest) {
-    const c = offFirst(p, cands.filter(free).sort((a, b) => a.cs - b.cs + (b.d - a.d) * 0.15 + (a.sees.length - b.sees.length) * 0.8));
+    const c = cands.filter(free).sort((a, b) => b.cs - a.cs + (b.d - a.d) * 0.15 + (a.sees.length - b.sees.length) * 0.8);
     const q = c[0];
     if (!q) { setTask(p, goTask(G.spike, G.spike, '守包', 'auto')); continue; }
     // 准星架在回防会来的入口上，而不是对着包（回防的人是从入口拉出来的）
@@ -727,7 +725,7 @@ function initDefense(br, team) {
   }
   br.area = area;
   // 按分工把人放到靠近目标区域的出生位
-  const SF = MAP.nav.defSpawnFor, spawnFor = { A: SF.A.map(q => P(q[0], q[1])), B: SF.B.map(q => P(q[0], q[1])), mid: SF.mid.map(q => P(q[0], q[1])) };
+  const spawnFor = DEF_SPAWN_FOR;
   const cnt = { A: 0, B: 0, mid: 0 };
   for (const p of ps) { const a = area[p.id]; const sp = spawnFor[a][cnt[a]++ % 3]; p.x = sp.x; p.y = sp.y; p.trail = []; }
   const usedHolds = [];

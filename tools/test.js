@@ -1,16 +1,40 @@
 // 无头批量测试：node tools/test.js [场数] [起始种子] [地图 port|mist]
-const fs = require('fs'), path = require('path'), vm = require('vm');
+const fs = require('fs'), path = require('path');
 const dir = path.join(__dirname, '..', 'src');
 const files = fs.readdirSync(dir).filter(f => /^0[1-8]_.*\.js$/.test(f)).sort();
 const code = files.map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
 const N = +process.argv[2] || 5, S0 = +process.argv[3] || 1, MAPID = process.argv[4] || 'port';
 const harness = `
-const out = { v7: {}, still: [], how: {}, fl: {}, smoke: {}, teamInfo: [{}, {}], names: TEAMS.map(t => t.name), matches: [], rounds: [], players: {}, stuck: 0, util: {}, duel: { n: 0, hw: 0 }, tradeLog: {} };
+const out = { v7: {}, still: [], how: {}, fl: {}, smoke: {}, teamInfo: [{}, {}], names: TEAMS.map(t => t.name), matches: [], rounds: [], players: {}, stuck: 0, duel: { n: 0, hw: 0 }, tradeLog: {} };
 loadMap(MAPID);
 out.sv = (() => { let n = 0; const A = [], B = []; for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) if (walk(x, y)) { const z = plantZ[y * MW + x]; if (z === 1) A.push([x + .5, y + .5]); if (z === 2) B.push([x + .5, y + .5]); } for (const a of A) for (const b of B) if (losGrid(a[0], a[1], b[0], b[1])) n++; return n; })();
+// 只在无头测试跟踪连续暴露。每个观察者与报点单独计段，丢失条件立即中断。
+out.back = { move: 0, retreat: 0, hold: 0 };
+const update = playerUpdate, exposed = new WeakMap();
+playerUpdate = function(p) {
+  const x = p.x, y = p.y;
+  update(p);
+  if (!p.alive || G.phase !== 'live') return;
+  const prev = G.t <= DT ? null : exposed.get(p), next = new Map();
+  exposed.set(p, next);
+  for (const c of contactsFor(p, 2.5)) {
+    if (D(p, c) > 22 || !losGrid(p.x, p.y, c.x, c.y)) continue;
+    const axis = ang(p, c);
+    if (Math.abs(adiff(p.aim, axis)) <= FOV_HALF ||
+        matesOf(p).some(m => D(m, p) < 5 && Math.abs(adiff(m.aim, ang(m, c))) < 0.6)) continue;
+    const ticks = (prev?.get(c.id) || 0) + 1;
+    next.set(c.id, ticks);
+    if (ticks === Math.ceil(0.4 / DT)) {
+      const retreat = Math.abs(adiff(Math.atan2(p.y - y, p.x - x), axis)) > 2.1;
+      out.back[p.speed <= 0.5 ? 'hold' : retreat ? 'retreat' : 'move']++;
+    }
+  }
+};
 const t0 = Date.now();
 for (let s = S0; s < S0 + N; s++) {
   simMatch(s);
+  if (!G.over || G.players.some(p => ![p.x, p.y, p.money, p.hp, p.stats.dmg].every(Number.isFinite) || p.money < 0))
+    throw Error('异常比赛 seed=' + s);
   out.matches.push({ seed: s, score: G.score.slice(), rounds: G.round, winner: G.winner });
   out.rounds.push(...G.rs);
   G.teamInfo.forEach((ti, i) => { for (const k in ti) out.teamInfo[i][k] = (out.teamInfo[i][k] || 0) + ti[k]; });
@@ -22,25 +46,22 @@ for (let s = S0; s < S0 + N; s++) {
   { const v = out.v9 || (out.v9 = { dry: 0, better: 0, pdry: 0, pref: 0, pickK: 0, kills: 0, xs: 0 }); v.dry += G.v9.dry; v.better += G.v9.pick.better; v.pdry += G.v9.pick.dry; v.pref += G.v9.pick.pref; v.swap = (v.swap || 0) + G.v9.pick.swap; v.pdie = (v.pdie || 0) + G.v9.pickDie; v.pickK += G.v9.pickK; v.kills += G.players.reduce((a, p) => a + p.stats.k, 0); v.xs += G.v9.xsite || 0; }
   { const add = (o, x) => { for (const k in x) { if (typeof x[k] === 'object') add(o[k] = o[k] || (Array.isArray(x[k]) ? [] : {}), x[k]); else o[k] = (o[k] || 0) + x[k]; } }; add(out.v11 = out.v11 || {}, G.v11); add(out.v12 = out.v12 || {}, G.v12); add(out.v13 = out.v13 || {}, G.v13); }
   { const v = out.v10 || (out.v10 = {}); for (const k in G.v10) { const x = G.v10[k]; if (Array.isArray(x)) { v[k] = v[k] || x.map(() => 0); x.forEach((y, i) => v[k][i] += y); } else v[k] = (v[k] || 0) + x; } }
-  out.stuck += G.stuck; out.turn = (out.turn || 0) + (G.turnBack || 0); out.duel.n += G.duel.n; out.duel.hw += G.duel.hw;
+  out.stuck += G.stuck; out.turnBack = (out.turnBack || 0) + (G.turnBack || 0); out.duel.n += G.duel.n; out.duel.hw += G.duel.hw;
   for (const l of G.log) if (l.kind === 'trade') { const k = l.msg.split(' ').slice(1).join(' ').replace(/[ →].*$/, '').slice(0, 8); out.tradeLog[k] = (out.tradeLog[k] || 0) + 1; }
   for (const p of G.players) {
     const o = out.players[p.name] || (out.players[p.name] = { k: 0, d: 0, a: 0, dmg: 0, r: 0, hs: 0, hits: 0, fk: 0, tr: 0, trd: 0, hw: 0, hl: 0, pw: 0, pl: 0 });
     for (const k of ['tr', 'trd', 'hw', 'hl', 'pw', 'pl', 'loud']) o[k] = (o[k] || 0) + p.stats[k];
     o.k += p.stats.k; o.d += p.stats.d; o.a += p.stats.a; o.dmg += p.stats.dmg; o.r += p.stats.rounds; o.hs += p.stats.hs; o.hits += p.stats.hits; o.fk += p.stats.fk;
   }
-  for (const l of G.log) { const m = l.msg.match(/投掷(\\S+?) →/); if (m) out.util[m[1]] = (out.util[m[1]] || 0) + 1; }
 }
 out.ms = Date.now() - t0;
-out;
+return out;
 `;
-const ctx = { console, S0, N, MAPID };
-vm.createContext(ctx);
-const res = vm.runInContext(code + '\n' + harness, ctx);
+const res = Function('S0', 'N', 'MAPID', code + '\n' + harness)(S0, N, MAPID);
 const R = res.rounds;
 const pct = (n, d) => (100 * n / Math.max(1, d)).toFixed(1) + '%';
 console.log('比赛', res.matches.map(m => `#${m.seed} ${m.score.join(':')}`).join('  '));
-console.log(`耗时 ${res.ms}ms，每场 ${(res.ms / N).toFixed(0)}ms`);
+if (process.env.FPS_TIMING) console.log(`耗时 ${res.ms}ms，每场 ${(res.ms / N).toFixed(0)}ms`);
 console.log(`回合 ${R.length}  进攻胜率 ${pct(R.filter(r => r.atkWin).length, R.length)}  下包率 ${pct(R.filter(r => r.planted).length, R.length)}`);
 const by = {};
 for (const r of R) by[r.reason] = (by[r.reason] || 0) + 1;
@@ -49,8 +70,22 @@ console.log(`平均回合时长 ${(R.reduce((s, r) => s + r.dur, 0) / R.length).
 const bp = {};
 for (const r of R) { const o = bp[r.plan] || (bp[r.plan] = [0, 0]); o[0]++; if (r.atkWin) o[1]++; }
 console.log('战术', Object.entries(bp).map(([k, v]) => `${k} ${v[0]}局 胜${pct(v[1], v[0])}`).join('  '));
-console.log('道具', JSON.stringify(res.util));
-console.log('卡住次数', res.stuck, ' 掉头', res.turn);
+const counters = { util: {}, flashBy: {}, flashDrop: {}, mollyMode: {}, mollyBy: {}, mollyDrop: {} };
+for (const { info } of R) {
+  for (const [key, out] of Object.entries(counters)) {
+    for (const [k, v] of Object.entries(info[key] || {})) {
+      if (Array.isArray(v)) {
+        const row = out[k] ||= [0, 0, 0];
+        v.forEach((n, i) => row[i] += n);
+      } else out[k] = (out[k] || 0) + v;
+    }
+  }
+}
+for (const k of ['toSave', 'toMix', 'toTempo', 'mollyMultiWall', 'reloadThrow'])
+  counters[k] = R.reduce((s, r) => s + (r.info[k] || 0), 0);
+console.log('道具与超时', JSON.stringify(counters));
+console.log('危险背身 v2', JSON.stringify(res.back), '每百回合', (100 * Object.values(res.back).reduce((a, b) => a + b) / R.length).toFixed(1));
+console.log('卡住次数', res.stuck, '掉头', res.turnBack);
 { const v = res.v7; console.log(`v7 站定贴掩体 ${(v.covY / Math.max(1, v.covN) * 100).toFixed(1)}%（${v.covN}）  防守在敌烟里 ${v.smkN} 次 平均 ${(v.smkT / Math.max(1, v.smkN)).toFixed(2)}s`);
   const R = res.rounds, wr = f => { const rr = R.filter(f); return rr.length + '局 进攻胜' + (rr.filter(r => r.atkWin).length / Math.max(1, rr.length) * 100).toFixed(0) + '%'; };
   console.log(`v7 出烟进点 ${wr(r => r.info.smkOut)}  退出放点 ${wr(r => r.info.smkBack)}  进攻默认 ${wr(r => r.info.atkDef)}（抢点 ${R.reduce((a, r) => a + (r.info.atkDef || 0), 0)} 有接触 ${R.reduce((a, r) => a + (r.info.atkDefHit || 0), 0)}） 防守默认道具 ${R.reduce((a, r) => a + (r.info.defDef || 0), 0)}  默认道具(攻) ${R.reduce((a, r) => a + (r.info.defUtilA || 0), 0)}`); }
@@ -131,4 +166,9 @@ console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回�
     const r = v.reset, e = v.entry; console.log(`v13.7 进攻 停手重整 ${f(r.n)}/场（转点 ${r.turn} 再打 ${r.again} 保枪 ${r.save}，之后下包 ${pct(r.plant, r.n)}） 包先退 ${f(v.carBack)}/场  开打后第一个倒下 ${e.n}：有队友能看到击杀者 ${pct(e.seen, e.n)} 3 秒内补掉 ${pct(e.traded, e.n)}`); } }
 { const v = res.v10, M = res.matches.length, ex = v.expo, en = ex.reduce((a, b) => a + b, 0);
   console.log(`v10 首次看到敌人准星在位 移动方 ${pct(v.movOn, v.movN)}（${v.movN}） 站定方 ${pct(v.holdOn, v.holdN)}（${v.holdN}）  阵亡时枪线 0:${pct(ex[0], en)} 1:${pct(ex[1], en)} 2:${pct(ex[2], en)} 3+:${pct(ex[3], en)}  一打多 击杀 ${v.multiK} 阵亡 ${v.multiD}`);
-  console.log(`v10 预瞄 平滑 ${v.smooth} 分段 ${v.seg}（停顿 ${v.segStop}） 大拉补枪 ${v.swing}  拆枪线 ${v.split}（拆开 ${v.splitOK}）  每场耗时 ${(res.ms / M / 1000).toFixed(1)}s`); }
+  console.log(`v10 预瞄 平滑 ${v.smooth} 分段 ${v.seg}（停顿 ${v.segStop}） 大拉补枪 ${v.swing}  拆枪线 ${v.split}（拆开 ${v.splitOK}）`); }
+
+for (const k of ['gifts', 'tags', 'fakeDefuse', 'transfers', 'bolt', 'dodged', 'formSwing']) console.log(k, I.reduce((s, i) => s + (i[k] || 0), 0));
+const mechanics = ['strafeBursts', 'slicePeeks', 'soundMasks', 'antiFlashPlays', 'opBaits',
+  'commCalls', 'askFlashes', 'contactSyncs', 'cancelRotates', 'gamblePlays', 'syncRetakes', 'adaptCounters'];
+for (const key of mechanics) console.log(key, I.reduce((sum, info) => sum + (info[key] ?? 0), 0));

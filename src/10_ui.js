@@ -230,7 +230,8 @@ function showSummary() {
   $('sumClose').onclick = () => $('sum').classList.remove('show');
 }
 
-const randSeed = () => Math.floor(Math.random() * 900000) + 1000;
+let seedStep = 0;
+const randSeed = () => 1000 + (seedStep = (seedStep + 104729) % 900000);
 function startMatch(seed) {
   newMatch(seed);
   UI.seen = [0, 0, 0]; UI.histN = -1; UI.sumShown = false; UI.feedKey = '';

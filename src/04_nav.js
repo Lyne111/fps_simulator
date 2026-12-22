@@ -88,7 +88,7 @@ function astar(sx, sy, gx, gy, expW = 0) {
 }
 
 // 检查一条胖线段是否可走（用于路径拉直）
-function clearLine(ax, ay, bx, by) {
+function clearLine(ax, ay, bx, by, exitCell = -1) {
   const len = Math.hypot(bx - ax, by - ay);
   const steps = Math.ceil(len / 0.2);
   const nx = -(by - ay) / (len || 1) * 0.33, ny = (bx - ax) / (len || 1) * 0.33;
@@ -97,7 +97,7 @@ function clearLine(ax, ay, bx, by) {
     const t = i / steps, x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
     if (!walkP(x, y) || !walkP(x + nx, y + ny) || !walkP(x - nx, y - ny)) return true;
     const pi = (y | 0) * MW + (x | 0);
-    return penalty[pi] > 0 || (NAV_TEAM >= 0 && smokePen[NAV_TEAM][pi] > 0);
+    return (pi !== exitCell && penalty[pi] > 0) || (NAV_TEAM >= 0 && smokePen[NAV_TEAM][pi] > 0);
   };
   if (bad(0) || bad(steps)) return false;
   let st = 1; while (st * 2 < steps) st *= 2;
@@ -129,6 +129,7 @@ function pathLen(from, path) {
   for (const p of path) { l += D(c, p); c = p; }
   return l;
 }
+const mollyCache = new Map();
 const pathCache = new Map();
 function travelDist(a, b) { // 粗略路径距离（带缓存，按格子）
   const k = ((a.x | 0) * 100 + (a.y | 0)) * 10000 + (b.x | 0) * 100 + (b.y | 0);
@@ -139,7 +140,7 @@ function travelDist(a, b) { // 粗略路径距离（带缓存，按格子）
 
 // ---- 视线 ----
 const blocksLOS = t => t === T_WALL || t === T_CRATE;
-function losGrid(x0, y0, x1, y1) {
+function losGrid(x0, y0, x1, y1, blocks = blocksLOS) {
   let x = Math.floor(x0), y = Math.floor(y0);
   const ex = Math.floor(x1), ey = Math.floor(y1);
   const dx = x1 - x0, dy = y1 - y0;
@@ -150,10 +151,10 @@ function losGrid(x0, y0, x1, y1) {
   const n = Math.abs(ex - x) + Math.abs(ey - y) + 2;
   for (let i = 0; i < n; i++) {
     if (x < 0 || y < 0 || x >= MW || y >= MH) return false;
-    if (blocksLOS(grid[y * MW + x])) return false;
+    if (blocks(grid[y * MW + x])) return false;
     if (x === ex && y === ey) return true;
     if (Math.abs(tmx - tmy) < 1e-9) { // 穿过角点：两侧都挡则不可见
-      if (blocksLOS(grid[y * MW + x + sx]) && blocksLOS(grid[(y + sy) * MW + x])) return false;
+      if (blocks(grid[y * MW + x + sx]) && blocks(grid[(y + sy) * MW + x])) return false;
     }
     if (tmx < tmy) { tmx += tdx; x += sx; } else { tmy += tdy; y += sy; }
   }
@@ -187,20 +188,27 @@ function smokeBlocks(ax, ay, bx, by) {
 }
 const los = (a, b) => losGrid(a.x, a.y, b.x, b.y) && !smokeBlocks(a.x, a.y, b.x, b.y);
 // 目标是否躲在矮掩体后（相对射手）
-function coverBetween(s, t) {
-  const d = D(s, t); if (d < 1.5) return false;
+function coverBetween(s, t) { return !!coverPoint(s, t); }
+function coverPoint(s, t) {
+  const d = D(s, t); if (d < 1.5) return null;
   const ux = (s.x - t.x) / d, uy = (s.y - t.y) / d;
   for (let k = 0.4; k <= 1.5; k += 0.25) {
     const x = t.x + ux * k, y = t.y + uy * k;
-    if (grid[(y | 0) * MW + (x | 0)] === T_LOW) return true;
+    if (grid[(y | 0) * MW + (x | 0)] === T_LOW) return P(x, y);
   }
-  return false;
+  return null;
 }
-function coverScore(x, y) {
+function crowdScore(x, y) {
   let c = 0;
   for (const [dx, dy] of N8) { const t = grid[(y + dy) * MW + x + dx]; if (t !== T_FLOOR) c += t === T_CRATE || t === T_LOW ? 1.3 : 1; }
   return c;
 }
+function coverScore(x, y) {
+  let c = 0;
+  for (const [dx, dy] of N8) { const t = grid[(y + dy) * MW + x + dx]; if (t === T_WALL) c += 1; else if (t === T_CRATE) c += 1.3; }
+  return c;
+}
+const halfToward = (q, to) => coverBetween(to, q) ? 1 : 0;
 
 // ---- 预计算：防守架点 ----
 function genHolds(rects, target, minD, maxD, maxN, avoid = []) {
@@ -213,7 +221,7 @@ function genHolds(rects, target, minD, maxD, maxN, avoid = []) {
       if (d < minD || d > maxD) continue;
       if (!losGrid(c.x, c.y, target.x, target.y)) continue;
       const cs = coverScore(x, y);
-      if (cs > 5) continue; // 太挤
+      if (crowdScore(x, y) > 5) continue; // 太挤
       // 不站能被对方纵深看到的位置（avoid 为矩形区域）
       let exp = false;
       for (const r of avoid) {
@@ -222,7 +230,7 @@ function genHolds(rects, target, minD, maxD, maxN, avoid = []) {
         if (exp) break;
       }
       if (exp) continue;
-      const sc = cs * 0.55 + (1 - Math.abs(d - (minD + maxD) / 2) / maxD) * 2 + (cs >= 1 ? 0.8 : 0);
+      const sc = cs * 0.55 + (1 - Math.abs(d - (minD + maxD) / 2) / maxD) * 2 + (cs >= 1 ? 0.8 : 0) + halfToward(c, target) * 0.5;
       cands.push({ x: c.x, y: c.y, sc, aim: target });
     }
   cands.sort((a, b) => b.sc - a.sc);
@@ -271,9 +279,9 @@ function genBothHolds(k, avoid) {
     const cs = coverScore(x, y);
     if (da <= 1.5) {
       const bis = am + adiff(am, ang(c, l)) / 2;
-      deep.push({ x: c.x, y: c.y, aim: P(c.x + Math.cos(bis) * 6, c.y + Math.sin(bis) * 6), ent: 'both', sc: cs * 0.5 + (1.5 - da) * 1.2 + Math.min(dm, dl) * 0.1 });
+      deep.push({ x: c.x, y: c.y, aim: P(c.x + Math.cos(bis) * 6, c.y + Math.sin(bis) * 6), ent: 'both', sc: Math.min(cs, 3) * 0.5 + (cs >= 1 ? 1 : 0) + (1.5 - da) * 1.2 + Math.min(dm, dl) * 0.1 });
     } else {
-      wide.push({ x: c.x, y: c.y, aim: m, watch: [m, l], ent: 'both', sc: cs * 0.5 - (dm + dl) * 0.08 });
+      wide.push({ x: c.x, y: c.y, aim: m, watch: [m, l], ent: 'both', sc: Math.min(cs, 3) * 0.5 + (cs >= 1 ? 3 : 0) + (halfToward(c, m) + halfToward(c, l)) * 0.4 - (dm + dl) * 0.08 });
     }
   }
   const top = list => { list.sort((a, b) => b.sc - a.sc); const out = []; for (const c of list) { if (out.every(o => D(o, c) > 2.2)) out.push(c); if (out.length >= 5) break; } return out; };
@@ -367,6 +375,29 @@ function genCtrlSpots(rect, target, region, minD, maxD, maxN = 4) {
   for (const c of cands) { if (out.every(o => D(o, c) > 1.8)) out.push(c); if (out.length >= maxN) break; }
   return out;
 }
+// 身位半径 0.3 的五点都断线才算躲住，格心断线不算
+function bodyHidden(q, t) {
+  if (losGrid(q.x, q.y, t.x, t.y)) return false;
+  for (const [dx, dy] of [[0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]]) if (walkP(q.x + dx, q.y + dy) && losGrid(q.x + dx, q.y + dy, t.x, t.y)) return false;
+  return true;
+}
+// 路线上能被 ≥3 个防守位同时看到的长度（格）
+// 沿实际路径每半格采样，累计暴露长度并记录穿线前的等待点。
+function routeRisk(from, to, count) {
+  const path = findPath(from, to);
+  if (!path) return { route: 99, gate: null };
+  let c = from, route = 0, gate = P(from.x, from.y), crossed = false;
+  for (const w of path) {
+    const d = D(c, w), n = Math.max(1, Math.ceil(d / 0.5));
+    for (let i = 1; i <= n; i++) {
+      const q = P(lerp(c.x, w.x, i / n), lerp(c.y, w.y, i / n)), seen = count(q);
+      if (seen >= 3) { route += d / n; crossed = true; }
+      if (!crossed && seen <= 1 && D(q, to) > 2.5 && walkP(q.x, q.y)) gate = q;
+    }
+    c = w;
+  }
+  return { route, gate };
+}
 // 前探小拉点：每条路咽喉附近（进攻方一侧）能看到最多防守常用位置的格子
 function genProbes() {
   const tg = [];
@@ -383,22 +414,57 @@ function genProbes() {
       const seen = tg.filter(t => D(q, t) < 34 && losGrid(q.x, q.y, t.x, t.y));
       tiles.push({ x: q.x, y: q.y, n: seen.length, seen });
     }
-    // 探身点：看得到 ≥3 个防守位；掩体点：3.5 格内、直线可达、几乎看不到防守位（最多 2 个或探身点的 20%）
+    // 探点只开一条新角：掩体点几乎看不到人，探出后新增的防守位在同一窄角里，来路也不穿枪线
     const cand = [];
+    const count = q => tg.filter(t => D(q, t) < 34 && losGrid(q.x, q.y, t.x, t.y)).length;
+    const bases = [...CTRL_SPOTS[k].hold.slice(0, 2), ...CTRL_SPOTS[k].deep.slice(0, 1)];
+    const pres = tiles.filter(r => r.n <= 2 && coverScore(r.x | 0, r.y | 0) >= 1 && bases.some(b => travelDist(b, r) < 9 && routeRisk(b, r, count).route <= 1.5));
     for (const q of tiles) {
-      if (q.n < 3) continue;
-      let pre = null, bd = 9;
-      for (const r of tiles) { const d = D(q, r); if (r.n <= Math.max(2, q.n * 0.2) && d >= 1 && d < Math.min(bd, 3.6) && clearLine(q.x, q.y, r.x, r.y)) { bd = d; pre = r; } }
-      if (!pre) continue;
-      cand.push({ x: q.x, y: q.y, n: q.n, pre: P(pre.x, pre.y), aim: q.seen.sort((a, b) => D(q, a) - D(q, b))[0], sc: Math.min(q.n, 12) - bd * 2 });
+      if (q.n < 1) continue;
+      for (const r of pres) {
+        const d = D(q, r);
+        if (d < 0.9 || d > 1.9 || !clearLine(q.x, q.y, r.x, r.y)) continue;
+        const fresh = q.seen.filter(t => bodyHidden(r, t));
+        r.n5 ??= tg.filter(t => D(r, t) < 34 && !bodyHidden(r, t)).length;
+        if (r.n5 > 4) continue;
+        const real = fresh.filter(t => t.ent).length; if (!real) continue;
+        const a0 = ang(q, fresh[0]); let lo = 0, hi = 0;
+        for (const t of fresh) { const da = adiff(a0, ang(q, t)); lo = Math.min(lo, da); hi = Math.max(hi, da); }
+        if (hi - lo > 1.9) continue;
+        cand.push({ x: q.x, y: q.y, n: fresh.length, pre: P(r.x, r.y), aim: fresh.sort((a, b) => D(q, a) - D(q, b))[0], sc: Math.min(real, 7) * 0.8 - d * 1.5 - r.n5 * 0.7 });
+      }
     }
     cand.sort((a, b) => b.sc - a.sc);
     out[k] = [];
-    for (const q of cand) { if (out[k].every(o => D(o, q) > 1.5)) out[k].push(q); if (out[k].length >= 2) break; }
+    for (const q of cand) { if (out[k].every(o => D(o, q) > 1.5)) out[k].push(q); if (out[k].length >= 3) break; }
   }
   return out;
 }
 // 进攻方集合点：离入口最近、且包点防守位看不到的位置
+const DEF_SPAWN_FOR = { A: [], B: [], mid: [] };
+function spawnClear(x, y, r = 0.35) {
+  if (!walkP(x, y)) return false;
+  for (let i = 0; i < 16; i++) {
+    const a = i * Math.PI / 8;
+    if (!walkP(x + r * Math.cos(a), y + r * Math.sin(a))) return false;
+  }
+  return true;
+}
+function fixSpawns() {
+  function fix(q) {
+    if (spawnClear(q.x, q.y)) return q;
+    let best = null;
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+      const p = P(Math.floor(q.x) + dx + 0.5, Math.floor(q.y) + dy + 0.5);
+      if (spawnClear(p.x, p.y) && (!best || D(p, q) < D(best, q))) best = p;
+    }
+    if (!best) throw Error('出生槽附近无净空');
+    return best;
+  }
+  for (const k of Object.keys(DEF_SPAWN_FOR)) DEF_SPAWN_FOR[k] = MAP.nav.defSpawnFor[k].map(([x, y]) => fix(P(x, y)));
+  for (const q of [...ATK_SPAWN, ...DEF_SPAWN]) Object.assign(q, fix(q));
+}
+
 function fixStaging() {
   const spawn = P(ATK_SPAWN.reduce((a, q) => a + q.x, 0) / ATK_SPAWN.length, ATK_SPAWN.reduce((a, q) => a + q.y, 0) / ATK_SPAWN.length);
   for (const k of ['A', 'B']) {
@@ -408,7 +474,7 @@ function fixStaging() {
     const dc = travelDist(E.choke, spawn);
     let best = null, bd = 1e9;
     for (let y = Math.floor(E.choke.y) - 16; y < E.choke.y + 16; y++) for (let x = Math.floor(E.choke.x) - 16; x < E.choke.x + 16; x++) {
-      if (!walk(x, y) || coverScore(x, y) > 4) continue;
+      if (!walk(x, y) || crowdScore(x, y) > 4) continue;
       const c = P(x + 0.5, y + 0.5), d = D(c, E.choke);
       if ((c.x - E.choke.x) * E.dir.x + (c.y - E.choke.y) * E.dir.y < -2) continue; // 进攻方一侧
       if (d < 3 || d > 14) continue;
@@ -433,7 +499,7 @@ function genPostPlant(spike, site) {
       if (d < 4.5 || d > 15) continue;
       if (!losGrid(c.x, c.y, spike.x, spike.y)) continue;
       const cs = coverScore(x, y);
-      if (cs > 5) continue;
+      if (crowdScore(x, y) > 5) continue;
       // 远离防守方回防入口
       let exp = 0;
       for (const rp of S.retake) if (losGrid(c.x, c.y, rp.x, rp.y)) exp++;
@@ -495,11 +561,11 @@ function coverSpot(pos, watch, team) {
     for (let y = y0 - 3; y <= y0 + 3; y++) for (let x = x0 - 3; x <= x0 + 3; x++) {
       if (!walk(x, y)) continue;
       const cs = coverScore(x, y);
-      if (cs < 1 || cs > 5) continue;
+      if (cs < 1 || crowdScore(x, y) > 5) continue;
       const d = Math.hypot(x - x0, y - y0);
       if (d > 3.2 || !clearLine(x0 + 0.5, y0 + 0.5, x + 0.5, y + 0.5)) continue;
       if (ws.length && !sees(x, y)) continue;
-      let sc = Math.min(cs, 3) - d * 0.55 + ws.slice(1).filter(w => losGrid(x + 0.5, y + 0.5, w.x, w.y)).length * 0.6;
+      let sc = Math.min(cs, 3) - d * 0.55 + (ws[0] ? halfToward(P(x + 0.5, y + 0.5), ws[0]) * 0.4 : 0) + ws.slice(1).filter(w => losGrid(x + 0.5, y + 0.5, w.x, w.y)).length * 0.6;
       if (isDef && exposure[y * MW + x]) sc -= 1.5;
       if (sc > bs) { bs = sc; best = P(x + 0.5, y + 0.5); }
     }
@@ -511,6 +577,7 @@ function coverSpot(pos, watch, team) {
 
 // 换图后重新生成所有由地形推出来的点位
 function buildNav() {
+  mollyCache.clear();
   coverCache.clear();
   const N = MAP.nav, H = N.holds, pt = a => P(a[0], a[1]);
   if (typeof pathCache !== 'undefined') pathCache.clear();
@@ -529,8 +596,20 @@ function buildNav() {
     const c = N.ctrl[k];
     CTRL_SPOTS[k] = { hold: genCtrlSpots(c.hold[0], pt(c.hold[1]), c.hold[2], c.hold[3], c.hold[4]), deep: c.deep ? genCtrlSpots(c.deep[0], pt(c.deep[1]), c.deep[2], c.deep[3], c.deep[4]) : [], name: c.name };
   }
+  { const tg = ['A', 'B'].flatMap(k => [...HOLDS[k].main, ...HOLDS[k].link, ...HOLDS[k].both.deep, ...HOLDS[k].both.wide]).concat(HOLDS.mid);
+    const count = q => tg.filter(t => D(q, t) < 34 && losGrid(q.x, q.y, t.x, t.y)).length;
+    for (const k in CTRL_SPOTS) {
+      const C = CTRL_SPOTS[k]; if (!C.deep.length || !C.hold.length) continue;
+      for (const h of C.deep) {
+        Object.assign(h, routeRisk(C.hold[0], h, count));
+        h.exposed = h.route > 0.6 || count(h) >= 4;
+        h.hid = !h.exposed && count(h) <= 1;
+      }
+      C.deep.sort((a, b) => a.exposed - b.exposed);
+    } }
   PROBES = genProbes();
   fixStaging();
+  fixSpawns();
   CLEAR_PTS = {};
   for (const k of ['A', 'B']) CLEAR_PTS[k] = [...HOLDS[k].main.slice(0, 5), ...HOLDS[k].link.slice(0, 4), ...N.clearExtra[k].map(pt)].map(p => P(p.x, p.y));
   // v12：预瞄位 / 非预瞄位
