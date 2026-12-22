@@ -93,7 +93,7 @@ function updateUI() {
       const nm = SITES[site].entries[ent].name;
       if (n >= 2) return `${nm} ${n}（交叉）`;
       if (n === 1) return `${nm} 1`;
-      if (both) return `${nm} ${both.task.watch ? '轮看' : '深位'}`;
+      if (both) return `${nm} ${both.task.watchE ? (both.task.watchE === ent ? '后点独守' : '只听') : both.task.watch ? '轮看' : '深位'}`;
       return `${nm} 0`;
     };
     const mid = dps.filter(p => db.area && db.area[p.id] === 'mid').length;

@@ -155,7 +155,7 @@ function orderTick(br, team, ps) {
     G.rinfo.reassign = (G.rinfo.reassign || 0) + 1;
     const used = ps.filter(q => q !== p && q.task).map(q => q.task.pos);
     if (o.site === 'mid') {
-      const h = pickHold(HOLDS.mid.filter(q => used.every(u => D(u, q) > 2.5)).concat(HOLDS.mid).slice(0, 6), []);
+      const h = pickHold(tierList(p, 'mid', HOLDS.mid), used);
       setTask(p, goTask(h, MID.choke, '架枪 中路', 'run', { mid: true }));
     } else if (o.ent === 'both') soloHold(p, o.site, used, false);
     else {

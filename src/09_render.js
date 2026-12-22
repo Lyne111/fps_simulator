@@ -224,6 +224,7 @@ function drawSpots(g) {
     for (const e of ['main', 'link']) { for (const h of H[e]) add(h, '架' + E[e].name); for (const h of H.off[e]) add(h, '非预瞄架' + E[e].name); }
     for (const h of H.both.deep) add(h, '独守' + k + '点');
     for (const h of H.cross) add(h, '架' + E.link.name + '过点');
+    for (const e of ['main', 'link']) for (const h of H.pass[e]) add(h, '残血架' + E[e].name + '过点');
   }
   for (const h of HOLDS.mid) add(h, '架中路');
   let hov = null, bd = 14;

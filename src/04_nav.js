@@ -312,6 +312,29 @@ function genCrossHolds(k, avoid) {
   return list.sort((a, b) => b.sc + (b.mid ? 1.5 : 0) - a.sc - (a.mid ? 1.5 : 0)).slice(0, 6);
 }
 let HOLDS = null, CTRL_SPOTS = null, PROBES = null, CLEAR_PTS = null;
+// v14.1 过点位：对方从集合点走到包点，只在一小段路上横着露出来（≤ 4 格），整条路上最多看到 8 格
+function genPassHolds(k, ent, avoid) {
+  const S = SITES[k], r = S.rect, way = [], path = findPath(S.entries[ent].staging, S.center) || [];
+  path.forEach((q, i) => { const b = path[i - 1] || q, n = Math.max(1, Math.ceil(D(b, q) * 2)); for (let j = 1; j <= n; j++) way.push(P(lerp(b.x, q.x, j / n), lerp(b.y, q.y, j / n))); });
+  const L = [];
+  for (let y = Math.max(0, r[1] - 6); y < Math.min(MH, r[3] + 6); y++) for (let x = Math.max(0, r[0] - 6); x < Math.min(MW, r[2] + 6); x++) {
+    if (!walk(x, y) || coverScore(x, y) < 1 || crowdScore(x, y) > 5) continue;
+    const q = P(x + 0.5, y + 0.5);
+    let first = null, run = [], vis = 0;
+    for (const w of way) { if (losGrid(q.x, q.y, w.x, w.y)) { vis++; run.push(w); } else if (run.length) { first = first || run; run = []; } }
+    first = first || run;
+    const len = first.length / 2;
+    if (len < 1 || len > 4 || vis > 16) continue;
+    const m = first[first.length >> 1], d = D(q, m), lat = Math.abs(adiff(ang(q, first[0]), ang(q, first[first.length - 1]))) * d / len;
+    if (d < 5 || d > 17 || lat < 0.6 || seesRects(q, avoid)) continue;
+    L.push({ x: q.x, y: q.y, aim: P(m.x, m.y), ent, tier: 'cross', sc: Math.min(coverScore(x, y), 3) * 0.4 + lat * 2 - vis * 0.05 });
+  }
+  L.sort((a, b) => b.sc - a.sc);
+  const out = [];
+  for (const h of L) if (out.every(o => D(o, h) > 2.5)) { out.push(h); if (out.length >= 6) break; }
+  return out;
+}
+
 const OFF_TILES = new Set();
 // ---- 防守覆盖：入口标签、同时看两个入口的位置 ----
 function seesRects(c, rects) {
@@ -593,7 +616,7 @@ function buildNav() {
   applyTierFix('mid', 'mid', HOLDS.mid, MID.choke);
   for (const k of ['A', 'B']) { HOLDS[k].main.forEach(h => { h.ent = 'main'; }); HOLDS[k].link.forEach(h => { h.ent = 'link'; }); }
   HOLDS.mid.forEach(h => { h.ent = 'mid'; });
-  for (const k of ['A', 'B']) HOLDS[k].cross = genCrossHolds(k, H[k].main.avoid);
+  for (const k of ['A', 'B']) { HOLDS[k].cross = genCrossHolds(k, H[k].main.avoid); HOLDS[k].pass = { main: genPassHolds(k, 'main', H[k].main.avoid), link: genPassHolds(k, 'link', H[k].main.avoid) }; }
   HOLDS.A.both = genBothHolds('A', H.A.both);
   HOLDS.B.both = genBothHolds('B', H.B.both);
   CTRL_SPOTS = {};
@@ -621,7 +644,7 @@ function buildNav() {
   }
   buildExposure();
   HOLD_TILES.clear();
-  for (const k of ['A', 'B']) for (const h of [...HOLDS[k].main, ...HOLDS[k].link, ...HOLDS[k].cross, ...HOLDS[k].both.deep, ...HOLDS[k].both.wide]) HOLD_TILES.add((h.y | 0) * MW + (h.x | 0));
+  for (const k of ['A', 'B']) for (const h of [...HOLDS[k].main, ...HOLDS[k].link, ...HOLDS[k].cross, ...HOLDS[k].pass.main, ...HOLDS[k].pass.link, ...HOLDS[k].both.deep, ...HOLDS[k].both.wide]) HOLD_TILES.add((h.y | 0) * MW + (h.x | 0));
   for (const h of HOLDS.mid) HOLD_TILES.add((h.y | 0) * MW + (h.x | 0));
   OFF_TILES.clear();
   for (const k of ['A', 'B']) for (const h of [...HOLDS[k].off.main, ...HOLDS[k].off.link, ...HOLDS[k].off.both]) { HOLD_TILES.add((h.y | 0) * MW + (h.x | 0)); OFF_TILES.add((h.y | 0) * MW + (h.x | 0)); }

@@ -173,7 +173,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
 <div id="app">
   <header>
     <div class="ts" id="tsL"></div>
-    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v14.0</div></div>
+    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v14.1</div></div>
     <div class="ts r" id="tsR"></div>
   </header>
   <main>
@@ -989,6 +989,29 @@ function genCrossHolds(k, avoid) {
   return list.sort((a, b) => b.sc + (b.mid ? 1.5 : 0) - a.sc - (a.mid ? 1.5 : 0)).slice(0, 6);
 }
 let HOLDS = null, CTRL_SPOTS = null, PROBES = null, CLEAR_PTS = null;
+// v14.1 过点位：对方从集合点走到包点，只在一小段路上横着露出来（≤ 4 格），整条路上最多看到 8 格
+function genPassHolds(k, ent, avoid) {
+  const S = SITES[k], r = S.rect, way = [], path = findPath(S.entries[ent].staging, S.center) || [];
+  path.forEach((q, i) => { const b = path[i - 1] || q, n = Math.max(1, Math.ceil(D(b, q) * 2)); for (let j = 1; j <= n; j++) way.push(P(lerp(b.x, q.x, j / n), lerp(b.y, q.y, j / n))); });
+  const L = [];
+  for (let y = Math.max(0, r[1] - 6); y < Math.min(MH, r[3] + 6); y++) for (let x = Math.max(0, r[0] - 6); x < Math.min(MW, r[2] + 6); x++) {
+    if (!walk(x, y) || coverScore(x, y) < 1 || crowdScore(x, y) > 5) continue;
+    const q = P(x + 0.5, y + 0.5);
+    let first = null, run = [], vis = 0;
+    for (const w of way) { if (losGrid(q.x, q.y, w.x, w.y)) { vis++; run.push(w); } else if (run.length) { first = first || run; run = []; } }
+    first = first || run;
+    const len = first.length / 2;
+    if (len < 1 || len > 4 || vis > 16) continue;
+    const m = first[first.length >> 1], d = D(q, m), lat = Math.abs(adiff(ang(q, first[0]), ang(q, first[first.length - 1]))) * d / len;
+    if (d < 5 || d > 17 || lat < 0.6 || seesRects(q, avoid)) continue;
+    L.push({ x: q.x, y: q.y, aim: P(m.x, m.y), ent, tier: 'cross', sc: Math.min(coverScore(x, y), 3) * 0.4 + lat * 2 - vis * 0.05 });
+  }
+  L.sort((a, b) => b.sc - a.sc);
+  const out = [];
+  for (const h of L) if (out.every(o => D(o, h) > 2.5)) { out.push(h); if (out.length >= 6) break; }
+  return out;
+}
+
 const OFF_TILES = new Set();
 // ---- 防守覆盖：入口标签、同时看两个入口的位置 ----
 function seesRects(c, rects) {
@@ -1270,7 +1293,7 @@ function buildNav() {
   applyTierFix('mid', 'mid', HOLDS.mid, MID.choke);
   for (const k of ['A', 'B']) { HOLDS[k].main.forEach(h => { h.ent = 'main'; }); HOLDS[k].link.forEach(h => { h.ent = 'link'; }); }
   HOLDS.mid.forEach(h => { h.ent = 'mid'; });
-  for (const k of ['A', 'B']) HOLDS[k].cross = genCrossHolds(k, H[k].main.avoid);
+  for (const k of ['A', 'B']) { HOLDS[k].cross = genCrossHolds(k, H[k].main.avoid); HOLDS[k].pass = { main: genPassHolds(k, 'main', H[k].main.avoid), link: genPassHolds(k, 'link', H[k].main.avoid) }; }
   HOLDS.A.both = genBothHolds('A', H.A.both);
   HOLDS.B.both = genBothHolds('B', H.B.both);
   CTRL_SPOTS = {};
@@ -1298,7 +1321,7 @@ function buildNav() {
   }
   buildExposure();
   HOLD_TILES.clear();
-  for (const k of ['A', 'B']) for (const h of [...HOLDS[k].main, ...HOLDS[k].link, ...HOLDS[k].cross, ...HOLDS[k].both.deep, ...HOLDS[k].both.wide]) HOLD_TILES.add((h.y | 0) * MW + (h.x | 0));
+  for (const k of ['A', 'B']) for (const h of [...HOLDS[k].main, ...HOLDS[k].link, ...HOLDS[k].cross, ...HOLDS[k].pass.main, ...HOLDS[k].pass.link, ...HOLDS[k].both.deep, ...HOLDS[k].both.wide]) HOLD_TILES.add((h.y | 0) * MW + (h.x | 0));
   for (const h of HOLDS.mid) HOLD_TILES.add((h.y | 0) * MW + (h.x | 0));
   OFF_TILES.clear();
   for (const k of ['A', 'B']) for (const h of [...HOLDS[k].off.main, ...HOLDS[k].off.link, ...HOLDS[k].off.both]) { HOLD_TILES.add((h.y | 0) * MW + (h.x | 0)); OFF_TILES.add((h.y | 0) * MW + (h.x | 0)); }
@@ -3098,7 +3121,7 @@ function playerUpdate(p) {
             } else { moveTo = J.back; mode = 'walk'; p.intent = '回到控图位'; }
             if (!J.info && contactsFor(p, now - J.t0).some(c => D(c, J.to) < 22)) { J.info = true; G.rinfo.jigInfo++; }
             if (J.home && D(p, J.back) < 0.3) { p.jig = null; p.jiggle = null; }
-          } else if (t && t.jiggle && t.lane && PROBES[t.lane] && G.spike.state !== 'planted' && D(p, t.pos) < 0.4) {
+          } else if (t && t.jiggle && t.lane && PROBES[t.lane] && G.spike.state !== 'planted' && D(p, t.pos) < 0.4 && (!isHurt(p) || alive(p.team).length === 1)) { // 残血不主动小拉
             if (!p.nextJig) p.nextJig = now + rr(3, 7);
             else if (now > p.nextJig) {
               p.nextJig = now + rr(10, 16) * (1.5 - p.st.sense / 100);
@@ -3389,7 +3412,7 @@ function takeSpace(br, team, ps) {
   // 优先估计敌人少的那一路（拿空间而不是硬顶枪线）
   const k = lanes.sort((a, b) => heatSum(team, [a]) - heatSum(team, [b]))[0];
   const L = CTRL_SPOTS[k], deep = L.deep[0];
-  const runner = ps.filter(p => p.ctrlZone === k).sort((a, b) => b.st.aggr - a.st.aggr)[0];
+  const runner = ps.filter(p => p.ctrlZone === k).sort((a, b) => isHurt(a) - isHurt(b) || b.st.aggr - a.st.aggr)[0];
   const flasher = ps.filter(p => p.util.flash && D(p, deep) < 22).sort((a, b) => D(a, deep) - D(b, deep))[0];
   if (flasher) reqUtil(flasher, 'flash', deep.aim, G.time);
   else { const r = ps.find(p => p.util.recon && D(p, deep) < 30); if (r) reqUtil(r, 'recon', deep.aim, G.time); }
@@ -3640,7 +3663,7 @@ function attackTick(br, team) {
         setTask(p, { kind: 'plant', pos: P(sp.x, sp.y), aim: null, mode: 'run', label: '去下包' });
         continue;
       }
-      setTask(p, goTask(e.spot, pick(S.retake), p.role === 'entry' ? '突破进点' : e.pair ? '和突破手一起进点' : '跟进', 'run', { entry: p.role === 'entry' }));
+      setTask(p, goTask(e.spot, pick(S.retake), isHurt(p) && !e.first ? '残血，跟在后面补枪' : p.role === 'entry' ? '突破进点' : e.pair ? '和突破手一起进点' : '跟进', 'run', { entry: p.role === 'entry' }));
       if (p.role === 'entry') reqUtil(p, 'dash', null, G.time);
     }
     // 坚决突烟：进点路线被防守方的烟封住 → 闪光过烟，突破手冲烟，其余人间隔跟进
@@ -3776,7 +3799,8 @@ function startExecute(br, team) {
   const order = [];
   // 进点顺序：突破手先，按侵略性排；背包的人最后进（保护炸弹）
   const isC = p => G.spike.state === 'carried' && G.spike.carrier === p.id;
-  const sortG = g => [...g].sort((a, b) => (isC(a) - isC(b)) || ((b.role === 'entry') - (a.role === 'entry')) || (b.st.aggr - a.st.aggr));
+  // v14.1 残血的不打头阵，排到后面补枪
+  const sortG = g => [...g].sort((a, b) => (isC(a) - isC(b)) || (isHurt(a) - isHurt(b)) || ((b.role === 'entry') - (a.role === 'entry')) || (b.st.aggr - a.st.aggr));
   // 补枪间距：后一个人在前一人身后约 2.5–4 格（约 0.8–1.2s），能补上又不会被一梭子带走两个
   // v12.4 双人进点：第二个人紧跟突破手（错开约 0.55–0.7s，约 2 格），突破手被打时他就在旁边当场能补；
   // 后面的人再按约 1s 的间距跟进
@@ -3794,7 +3818,7 @@ function startExecute(br, team) {
     const near = Math.min(...L.map(q => q.eta));
     // 离得太远的人不等（最多等 4 秒）
     const T = Math.max(...L.map(q => goAt + Math.min(q.eta, near + 4) - q.off));
-    for (const q of L) order.push({ id: q.p.id, at: Math.max(goAt, T + q.off - q.eta), spot: spots[order.length % spots.length], pair: q.i === 1 });
+    for (const q of L) order.push({ id: q.p.id, at: Math.max(goAt, T + q.off - q.eta), spot: spots[order.length % spots.length], pair: q.i === 1, first: q.i === 0 });
     // 第一颗闪在露头前爆开
     for (const p of ps) for (const u of p.utilReq) if (u.type === 'flash' && u.time >= now) u.time += Math.max(0, T - goAt - 2.5);
   };
@@ -3979,7 +4003,7 @@ function initDefense(br, team) {
   for (const p of ps) {
     const a = area[p.id];
     if (a === 'mid') {
-      const h = pickHold(HOLDS.mid, usedHolds);
+      const h = pickHold(tierList(p, 'mid', HOLDS.mid), usedHolds);
       setTask(p, goTask(h, MID.choke, '架枪 中路', 'run', { mid: true }));
     } else {
       const S = SITES[a];
@@ -4002,6 +4026,7 @@ function initDefense(br, team) {
       if (p.role === 'init' && p.util.recon) reqUtil(p, 'recon', P(S.entries.main.staging.x, S.entries.main.staging.y - 2), G.time + rr(8, 16));
     }
   }
+  settleFronts(br, ps);
   // 防守默认：最多 2 个道具。中路侦察扫进攻方的控图位；对手爱快攻时，在对手常打的点主道口预埋一颗燃烧拖节奏
   {
     let budget = 2; G.rinfo.defDef = 0;
@@ -4064,8 +4089,23 @@ function pickCross(list, first, choke, used) {
   const h = ok[0]; used.push(h); return h;
 }
 // 一个人守一个点：退到后点，同时看两个入口，不赌近位（v13.4）；没有合适的后点才站近位轮流看
-function soloHold(p, site, used, announce) {
-  const B = HOLDS[site].both, list = B.deep.length ? B.deep : B.wide;
+// v14.1 能同时看两个入口、又撤得掉的位置才两边都看；没有就站真正的后点架一个入口、听另一个，有动静再换（tierTick）
+function soloHold(p, site, used, announce, side) {
+  const B = HOLDS[site].both, good = side ? [] : B.deep.filter(q => q.tier === 'back' && !isBurnedSpot(p.team, q) && used.every(u => D(u, q) > 2.2));
+  if (!good.length) {
+    const nm = entryCount(p.team, site, 'main'), nl = entryCount(p.team, site, 'link');
+    const e = side || (nm !== nl ? (nm > nl ? 'main' : 'link') : rng() < 0.6 ? 'main' : 'link'), o = e === 'main' ? 'link' : 'main';
+    for (const k of side ? [e] : [e, o]) {
+      const L = HOLDS[site][k].filter(q => q.tier === 'back' && !isBurnedSpot(p.team, q) && used.every(u => D(u, q) > 2.2));
+      if (!L.length) continue;
+      const h = pickHold(L, used), E = SITES[site].entries, a = E[k].name, b = E[k === 'main' ? 'link' : 'main'].name;
+      setTask(p, goTask(h, h.aim, `后点独守 ${site} · 架${a}，听${b}`, 'run', { ent: 'both', watchE: k }));
+      if (announce) { say(p.team, p, `${site}就剩我了，我退后点`, 'self'); log(`${site} 点只剩 ${p.name}，退到后点架${a}、听${b}`, 'call', p.team); }
+      return true;
+    }
+    if (side) return false;
+  }
+  const list = good.length ? good : B.deep.length ? B.deep : B.wide;
   const h = list.find(q => !isBurnedSpot(p.team, q) && used.every(u => D(u, q) > 2.2)) || list[0];
   if (!h) return false;
   used.push(h);
@@ -4188,7 +4228,7 @@ function defenseTick(br, team) {
   const fw = br.fwd;
   if (fw && fw.state === 'wait' && G.t > fw.at) {
     const p = byId(fw.id);
-    if (!p.alive || G.spike.state === 'planted') fw.state = 'done';
+    if (!p.alive || G.spike.state === 'planted' || isHurt(p)) fw.state = 'done'; // 残血不前顶
     else if (!canSeeAnyEnemy(p) && p.task && D(p, p.task.pos) < 2) {
       const F = fw.lane === 'mid' ? MID.forward : SITES[fw.lane].forward;
       const nm = fw.lane === 'mid' ? '中路' : SITES[fw.lane].entries.main.name;
@@ -4298,6 +4338,7 @@ function defenseTick(br, team) {
 
   readRush(br, team, ps);
   postureTick(br, team, ps);
+  tierTick(br, team, ps);
   laneTick(br, team, ps);
   pairTick(br, team, ps);
 
@@ -4584,6 +4625,7 @@ function lanesOf(br, p) {
   if (a === 'mid') return ['mid'];
   if (a !== 'A' && a !== 'B') return [];
   const e = entOf(p.task, a);
+  if (p.task && p.task.watchE) return [a + p.task.watchE];
   if (e === 'both') return [a + 'main', a + 'link'];
   return e ? [a + e] : [];
 }
@@ -4608,12 +4650,12 @@ function laneTick(br, team, ps) {
   // 防止钉死：长时间没有任何情报 → 同一条路换一个架点（静步）；附近有动静 → 按人数前压/后撤半步
   const nE = alive(1 - team).length;
   for (const p of ps) {
-    if (!p.task || !laneFree(p) || D(p, p.task.pos) > 1 || p.task.watch || br.area[p.id] === rushSite) continue;
+    if (!p.task || !laneFree(p) || D(p, p.task.pos) > 1 || p.task.watch || p.task.watchE || p.task.hurt || br.area[p.id] === rushSite) continue;
     if (!p.stiffLim) p.stiffLim = rr(14, 22) - p.st.aggr / 100 * 4;
     const lk = lanesOf(br, p)[0];
     if (!lk) continue;
     const L = LANES.find(x => x.k === lk);
-    const list = L.site === 'mid' ? HOLDS.mid : p.task.cross ? HOLDS[L.site].cross : HOLDS[L.site][L.ent];
+    const list = L.site === 'mid' ? HOLDS.mid : p.task.cross ? HOLDS[L.site].cross : tierList(p, L.site, HOLDS[L.site][L.ent]);
     const choke = L.site === 'mid' ? MID.choke : SITES[L.site].entries[L.ent].choke;
     const near = contactsFor(p, 4).filter(c => D(c, choke) < 12).length;
     const quiet = !contactsFor(p, p.stiffLim).some(c => D(c, p) < 22);
@@ -5079,6 +5121,134 @@ function freeStall(br, team) {
   return true;
 }
 
+// ======================= v14.1 站前点还是后点、残血换打法 =======================
+// 前点：能缩回去，但打起来就走不掉。要有队友能补、人数不吃亏才站，一个点最多一个人站。
+// 后点：撤得掉。独守、人数劣势、残血、狙击手、刚在前点暴露过，都站后点。
+// 残血（没甲 45 血以下，有甲 38 以下）不直架：改架过点（对方横着经过，只露一小段），没有就退后点给队友补枪。
+const TIER_GAP = 6; // 同一个人两次换前后点至少隔这么久
+const isHurt = p => p.hp <= (p.armor >= 25 ? 38 : 45);
+const allOf = site => site === 'mid' ? HOLDS.mid : [...HOLDS[site].main, ...HOLDS[site].link];
+const taskHold = (p, site) => p.task && p.task.kind === 'go' && p.task.pos ? allOf(site).find(h => D(h, p.task.pos) < 0.8) || null : null;
+const mateHolds = (p, site) => alive(p.team).filter(q => q !== p && G.brains[p.team].area[q.id] === site && q.task && q.task.kind === 'go' && q.task.pos);
+const coversSpot = (q, h) => D(q, h) < 18 && tradeAngle(q, h) <= 2.5;
+
+// 现在该站前点还是后点；返回 [类别, 原因]
+function wantTier(p, site) {
+  const team = p.team, nA = alive(team).length, nE = alive(1 - team).length;
+  const mates = site === 'mid' ? [] : alive(team).filter(q => q !== p && G.brains[team].area[q.id] === site);
+  if (isHurt(p)) return ['back', '残血'];
+  if (nA < nE) return ['back', '人数劣势'];
+  if (site !== 'mid' && !mates.length) return ['back', '独守'];
+  if (p.role === 'awp') return ['back', '狙击手'];
+  if ((G.burned[team] || []).some(b => G.time - b.t < 25 && allOf(site).some(h => h.tier === 'front' && D(h, b) < 2))) return ['back', '前点刚暴露过'];
+  if (mates.some(q => { const h = taskHold(q, site); return h && h.tier === 'front'; })) return ['back', '前点有人'];
+  let v = p.st.aggr / 100 + (p.role === 'entry' ? 0.1 : 0);
+  if (['pistol', 'sentry', 'viper'].includes(p.weapon)) v += 0.15; // 近的才打得过
+  if (G.brains[1 - team] && G.brains[1 - team].econ === 'eco') v += 0.15;
+  return v + rr(-0.15, 0.15) > 0.72 ? ['front', '有人能补'] : ['back', '稳一点'];
+}
+// 从架点里挑出这个人现在该站的；站后点时优先能给前点补枪的位置
+function tierList(p, site, list) {
+  const ok = list.filter(h => !isBurnedSpot(p.team, h)), L = ok.length ? ok : list;
+  const of = t => L.filter(h => h.tier === t), want = wantTier(p, site)[0];
+  let out = of(want);
+  if (want === 'front' && site !== 'mid') { // 前点必须补得到：队友都定了位置就看他们，没定就看有没有后点能补
+    const ms = alive(p.team).filter(q => q !== p && G.brains[p.team].area[q.id] === site), th = mateHolds(p, site).filter(q => taskHold(q, site));
+    const eyes = th.length === ms.length ? th.map(q => q.task.pos) : allOf(site).filter(h => h.tier === 'back');
+    out = out.filter(h => eyes.some(e => D(e, h) > 2.5 && coversSpot(e, h)));
+  }
+  if (!out.length) out = of(want === 'front' ? 'back' : 'front');
+  if (!out.length) return L;
+  if (want === 'back' && site !== 'mid') {
+    const f = mateHolds(p, site).map(q => taskHold(q, site)).find(h => h && h.tier === 'front');
+    if (f) { const c = out.filter(h => D(h, f) > 2.5 && coversSpot(h, f)); if (c.length) return c; }
+  }
+  return out;
+}
+// 走过去的路上会不会被已知的敌人看到
+function pathHidden(p, to, foes) {
+  const path = findPath(p, to);
+  if (!path) return false;
+  for (let i = 0; i < path.length; i++) for (const f of foes) if (D(f, path[i]) < 30 && losGrid(f.x, f.y, path[i].x, path[i].y)) return false;
+  return true;
+}
+const freeSpot = (p, h) => !isBurnedSpot(p.team, h) && alive(p.team).every(q => q === p || !q.task || !q.task.pos || D(q.task.pos, h) > 2);
+// 残血去哪：最近的过点位；没有就去能给队友补枪的后点
+function hurtSpot(p, site, ent) {
+  const foes = contactsFor(p, 4), near = L => L.filter(h => freeSpot(p, h) && travelDist(p, h) < 16 && pathHidden(p, h, foes)).sort((a, b) => travelDist(p, a) - travelDist(p, b))[0];
+  if (site !== 'mid') { const x = near(HOLDS[site].pass[ent]); if (x) return { h: x, pass: true }; }
+  const mates = mateHolds(p, site), back = allOf(site).filter(h => h.tier === 'back');
+  const h = near(back.filter(h => mates.some(q => coversSpot(h, q.task.pos)))) || near(back);
+  return h && mates.length ? { h, pass: false } : null;
+}
+// 开局分完架点：站前点的人要有人补得到。先给队友换一个补得到的后点，换不出来就自己站后点
+function settleFronts(br, ps) {
+  for (const p of ps) {
+    const site = br.area[p.id];
+    if (site === 'mid') continue;
+    const cur = taskHold(p, site), ms = mateHolds(p, site), ent = entOf(p.task, site);
+    if (!cur || cur.tier !== 'front' || ms.some(q => coversSpot(q.task.pos, cur))) continue;
+    const free = (q, h) => ps.every(o => o === q || !o.task || D(o.task.pos, h) > 2.5);
+    let done = false;
+    for (const q of ms) {
+      const e = entOf(q.task, site), h = !q.task.cross && HOLDS[site][e] && HOLDS[site][e].find(h => h.tier === 'back' && free(q, h) && coversSpot(h, cur));
+      if (!h) continue;
+      setTask(q, goTask(h, h.aim, `后点架 ${SITES[site].entries[e].name} · 给 ${p.name} 补枪`, 'run', { ent: e }));
+      done = true; break;
+    }
+    if (done) continue;
+    const h = HOLDS[site][ent].find(h => h.tier === 'back' && free(p, h));
+    if (h) setTask(p, goTask(h, h.aim, holdLabel('back', site, ent), 'run', { ent }));
+  }
+}
+function tierTick(br, team, ps) {
+  if (G.spike.state === 'planted' || br.retake || br.saving || G.t < 6 || G.time - (br.tierT || -9) < 0.5) return;
+  br.tierT = G.time;
+  if (alive(team).length < 2) return; // 只剩自己：怎么站都得打
+  for (const p of ps) {
+    const site = br.area[p.id], t = p.task;
+    if (!site || !t || t.kind !== 'go' || !(t.hold || t.mid) || t.cmd || p.order || !postureFree(p) || stalled(p)) continue;
+    const e0 = site === 'mid' ? null : entOf(t, site), ent = t.watchE || (e0 === 'both' || !e0 ? 'main' : e0);
+    // 残血：换打法，每次掉到残血只换一次
+    if (isHurt(p) && !t.hurt && p.hurtR !== G.round) {
+      const r = hurtSpot(p, site, ent);
+      if (r) {
+        p.hurtR = G.round; p.tierT = G.time; G.v14[r.pass ? 'hurtPass' : 'hurtBack']++;
+        const nm = site === 'mid' ? '中路' : SITES[site].entries[ent].name;
+        setTask(p, goTask(r.h, r.h.aim, r.pass ? `残血 · 架过点 ${nm}` : `残血 · 退后点补枪`, 'run', { hold: true, hurt: true, ...(site === 'mid' ? { mid: true } : { ent: e0 || ent, watchE: t.watchE }) }));
+        log(`${p.name} 只剩 ${Math.ceil(p.hp)} 血，不直架了，${r.pass ? `改架${nm}过点` : '退到后点给队友补枪'}`, 'call', team);
+        continue;
+      }
+    }
+    if (G.time - (p.tierT || -99) < TIER_GAP || D(p, t.pos) > 1.5) continue;
+    if (site === 'mid') continue;
+    // 独守：另一个入口动静更大，换过去架
+    if (t.watchE) {
+      const o = t.watchE === 'main' ? 'link' : 'main';
+      if (entryCount(team, site, o) > entryCount(team, site, t.watchE) && soloHold(p, site, ps.filter(q => q !== p && q.task && q.task.pos).map(q => q.task.pos), false, o)) {
+        p.tierT = G.time; G.v14.soloTurn++;
+        log(`${p.name} 独守 ${site} 点，听到 ${SITES[site].entries[o].name} 动静更大，换过去架`, 'call', team);
+      }
+      continue;
+    }
+    // 站在前点：没人能补、人少了、大部队来了 → 趁没被看到退到后点
+    const cur = taskHold(p, site);
+    if (!cur || cur.tier !== 'front') continue;
+    const mates = mateHolds(p, site), many = entryCount(team, site, ent) >= 3;
+    const why = many ? '大部队来了' : alive(team).length < alive(1 - team).length ? '人数劣势' : !mates.length ? '点里只剩自己'
+      : mates.every(q => D(q, q.task.pos) < 1.5) && !mates.some(q => coversSpot(q, p)) ? '没人能补' : '';
+    if (!why) continue;
+    const foes = contactsFor(p, 4);
+    if (p.burn && G.time - p.burn.t < 3) continue; // 已经被看到了，这时候退是背身送
+    const h = HOLDS[site][ent].filter(h => h.tier === 'back' && freeSpot(p, h) && travelDist(p, h) < 14 && pathHidden(p, h, foes)).sort((a, b) => travelDist(p, a) - travelDist(p, b))[0];
+    p.tierT = G.time;
+    if (!h) { if (many && p.stayR !== G.round) { p.stayR = G.round; G.v14.stay++; log(`${p.name} 在前点已经退不掉，留下来换人`, 'call', team); } continue; }
+    G.v14.fall++;
+    setTask(p, goTask(h, h.aim, `退后点 ${SITES[site].entries[ent].name}`, 'run', { ent, hold: true }));
+    log(`${p.name} 在前点：${why} → 趁没被看到退到后点`, 'call', team);
+  }
+}
+
 // ======================= v12 架枪：预瞄位 / 非预瞄位、周旋、两人守点 =======================
 // 预瞄位：贴掩体，对方会预瞄；第一枪没打中也能缩回去。
 // 非预瞄位：身边没掩体，对方准星一般不在那里，第一枪更容易赢；但马枪了没处躲，也容易被瞬间补枪。
@@ -5102,16 +5272,16 @@ function offChance(p, site, ent, lastLine) {
   if (lastLine || (n >= 1 && n <= 2)) pr *= 1.6;
   return pr;
 }
-const holdLabel = (kind, site, ent) => `${kind === 'off' ? '非预瞄位架' : '预瞄位架'} ${ent === 'both' ? site + ' 点两个入口' : SITES[site].entries[ent].name}`;
+const holdLabel = (kind, site, ent) => `${{ off: '非预瞄位架', front: '前点架', back: '后点架' }[kind] || '预瞄位架'} ${ent === 'both' ? site + ' 点两个入口' : SITES[site].entries[ent].name}`;
 const isBurnedSpot = (team, h) => (G.burned[team] || []).some(b => G.time - b.t < 25 && D(b, h) < 2);
 // 选一个架枪位：first 不为空时和他拉开交叉角度
 function chooseHold(p, site, ent, used, first, lastLine) {
   const offL = ((HOLDS[site].off || {})[ent] || []).filter(h => !isBurnedSpot(p.team, h));
-  const useOff = offL.length > 0 && rng() < offChance(p, site, ent, lastLine);
-  let list = useOff ? offL : HOLDS[site][ent].filter(h => !isBurnedSpot(p.team, h));
-  if (!list.length) list = HOLDS[site][ent];
+  // 残血、人数劣势不赌非预瞄位（没地方缩）
+  const useOff = offL.length > 0 && rng() < offChance(p, site, ent, lastLine) && !isHurt(p) && alive(p.team).length >= alive(1 - p.team).length;
+  const list = useOff ? offL : tierList(p, site, HOLDS[site][ent]);
   const h = first ? pickCross(list, first, SITES[site].entries[ent].choke, used) : pickHold(list, used);
-  return { h, kind: useOff ? 'off' : 'pre' };
+  return { h, kind: useOff ? 'off' : h.tier === 'front' || h.tier === 'back' ? h.tier : 'pre' };
 }
 // 进攻方守包的非预瞄位：从回防入口看过去，和防守方会预瞄的点都差一个明显角度，身边没掩体
 function offPP(q, site) {
@@ -5266,7 +5436,7 @@ function pairTick(br, team, ps) {
       const first = anchor.task ? anchor.task.pos : anchor;
       const { h, kind } = chooseHold(mover, site, ent, used.concat([first]), first, false);
       setTask(mover, goTask(h, h.aim, `交叉枪线 ${S.entries[ent].name}`, 'run', { ent, hold: true }));
-      log(`对方只从 ${S.entries[ent].name} 来：${names} 交叉枪线守前点（${mover.name} 换到${kind === 'off' ? '非预瞄' : ''}交叉位）`, 'call', team);
+      log(`对方只从 ${S.entries[ent].name} 来：${names} 交叉枪线守入口（${mover.name} 换到${kind === 'off' ? '非预瞄' : ''}交叉位）`, 'call', team);
     } else if (mode === 'split') {
       // 各架一个入口，站位看不到另一个入口（不漏给另一边）；离哪个入口近就守哪个
       const order = [...two].sort((a, b) => D(a, S.entries.main.choke) - D(b, S.entries.main.choke));
@@ -5457,7 +5627,7 @@ function orderTick(br, team, ps) {
     G.rinfo.reassign = (G.rinfo.reassign || 0) + 1;
     const used = ps.filter(q => q !== p && q.task).map(q => q.task.pos);
     if (o.site === 'mid') {
-      const h = pickHold(HOLDS.mid.filter(q => used.every(u => D(u, q) > 2.5)).concat(HOLDS.mid).slice(0, 6), []);
+      const h = pickHold(tierList(p, 'mid', HOLDS.mid), used);
       setTask(p, goTask(h, MID.choke, '架枪 中路', 'run', { mid: true }));
     } else if (o.ent === 'both') soloHold(p, o.site, used, false);
     else {
@@ -5847,7 +6017,7 @@ function newMatch(seed) {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
-    log: [], voice: [[], []], feed: [], history: [], rs: [], stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
+    log: [], voice: [[], []], feed: [], history: [], rs: [], stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
     lossStreak: [0, 0],
     mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0 })),
   };
@@ -6342,6 +6512,7 @@ function drawSpots(g) {
     for (const e of ['main', 'link']) { for (const h of H[e]) add(h, '架' + E[e].name); for (const h of H.off[e]) add(h, '非预瞄架' + E[e].name); }
     for (const h of H.both.deep) add(h, '独守' + k + '点');
     for (const h of H.cross) add(h, '架' + E.link.name + '过点');
+    for (const e of ['main', 'link']) for (const h of H.pass[e]) add(h, '残血架' + E[e].name + '过点');
   }
   for (const h of HOLDS.mid) add(h, '架中路');
   let hov = null, bd = 14;
@@ -7046,7 +7217,7 @@ function updateUI() {
       const nm = SITES[site].entries[ent].name;
       if (n >= 2) return `${nm} ${n}（交叉）`;
       if (n === 1) return `${nm} 1`;
-      if (both) return `${nm} ${both.task.watch ? '轮看' : '深位'}`;
+      if (both) return `${nm} ${both.task.watchE ? (both.task.watchE === ent ? '后点独守' : '只听') : both.task.watch ? '轮看' : '深位'}`;
       return `${nm} 0`;
     };
     const mid = dps.filter(p => db.area && db.area[p.id] === 'mid').length;

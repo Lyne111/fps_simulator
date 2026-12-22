@@ -525,7 +525,7 @@ function playerUpdate(p) {
             } else { moveTo = J.back; mode = 'walk'; p.intent = '回到控图位'; }
             if (!J.info && contactsFor(p, now - J.t0).some(c => D(c, J.to) < 22)) { J.info = true; G.rinfo.jigInfo++; }
             if (J.home && D(p, J.back) < 0.3) { p.jig = null; p.jiggle = null; }
-          } else if (t && t.jiggle && t.lane && PROBES[t.lane] && G.spike.state !== 'planted' && D(p, t.pos) < 0.4) {
+          } else if (t && t.jiggle && t.lane && PROBES[t.lane] && G.spike.state !== 'planted' && D(p, t.pos) < 0.4 && (!isHurt(p) || alive(p.team).length === 1)) { // 残血不主动小拉
             if (!p.nextJig) p.nextJig = now + rr(3, 7);
             else if (now > p.nextJig) {
               p.nextJig = now + rr(10, 16) * (1.5 - p.st.sense / 100);
