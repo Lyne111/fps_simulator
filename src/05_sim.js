@@ -3,7 +3,7 @@ let G = null;
 const FOV_HALF = 0.96; // ~110°
 const XHAIR_TOL = 0.33; // 准星在这个角度内算预瞄到（基本功，人人相同）
 const XHAIR_ON = 0.2; // 统计用：敌人出现时准星偏差小于这个角度算"准星在位"
-const TUNE = { holdMul: 0.76, peekAdv: 0.015, defHome: 0.8, knownStop: 0.8, knownRt: 0.88 };
+const TUNE = { offSurprise: 0.2, holdMul: 0.76, peekAdv: 0.015, defHome: 0.8, knownStop: 0.8, knownRt: 0.88 };
 const side = p => (p.team === G.atk ? 'atk' : 'def');
 const alive = team => G.players.filter(p => p.alive && p.team === team);
 const enemiesOf = p => G.players.filter(q => q.alive && q.team !== p.team);
@@ -26,18 +26,16 @@ function resetPlayer(p, pos, facing) {
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
     stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
-    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false,
+    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false, waitGrp: 0, burn: null, zxN: 0, zxT: -9, pairUntil: 0, hkT: -9, hkK: null,
   });
 }
 
 // ---------- 情报 ----------
-function mkIntel() { return { c: new Map(), checked: new Map() }; }
-// 报点延迟（团队 → 个人）：人越多、沟通越差越慢；侦察/绊线是小地图上直接显示的，没有延迟
-function commBase(team) {
-  const n = alive(team).length;
-  return clamp(0.15 + 0.3 * Math.max(0, n - 1) * (1.2 - TEAMS[team].comm / 100) * 1.8, 0.12, 1.8);
-}
-function recvMul(p) { return 1.3 - p.st.team / 100 * 0.6; }
+function mkIntel() { return { c: new Map(), checked: new Map(), ident: new Map() }; }
+// v13.5 报点说出口全队同时听到，没有延迟；延迟只来自每个人自己处理信息（语音、小地图、侦察/绊线、击杀提示都一样）：
+// 团队配合越高反应越快，约 0.3–1 秒
+const PROC_MAX = 1;
+function procDelay(p) { return lerp(PROC_MAX, 0.3, clamp(p.st.team / 100, 0, 1)); }
 function reportContact(team, e, src, dist = 0, by = -1) {
   const I = G.intel[team];
   const prev = I.c.get(e.id);
@@ -46,30 +44,35 @@ function reportContact(team, e, src, dist = 0, by = -1) {
   const err = src === 'heard' ? 0.6 + dist * 0.09 : src === 'shot' ? 0.5 + dist * 0.02 : 0;
   if (prev && prev.t === G.time && err > 0) return;
   if (src === 'heard' && (!prev || G.time - prev.t > 4)) { G.teamInfo[team].heard++; if (team === G.atk) G.rinfo.heardAtk++; else G.rinfo.heardDef++; }
-  const dl = src === 'recon' || src === 'wire' ? 0 : commBase(team);
-  if (dl && (!prev || G.time - prev.t > 2)) { G.teamInfo[team].dlSum += dl * 0.85; G.teamInfo[team].dlN++; }
-  // 保留上一条队友已经能用的版本，新点还没传到时先用旧点
-  const keep = prev ? (G.time >= prev.t + prev.dl * 1.3 ? prev : prev.prev) : null;
-  I.c.set(e.id, { id: e.id, x: e.x + (err ? rr(-err, err) : 0), y: e.y + (err ? rr(-err, err) : 0), t: G.time, src, by, dl, run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, prev: keep ? { ...keep, prev: null } : null });
-  if (e.saving && (src === 'seen' || src === 'heard') && G.phase === 'live') noteSaver(team, e, src);
+  // 留着最近 1 秒的旧位置：队友还没处理完最新的，就先用他已经处理完的那条
+  const h = prev ? prev.h : [];
+  if (prev && (!h.length || prev.t - h[h.length - 1].t >= 0.1)) { prev.h = null; h.push(prev); }
+  while (h.length > 1 && G.time - h[1].t > PROC_MAX + 0.05) h.shift();
+  const nx = e.x + (err ? rr(-err, err) : 0), ny = e.y + (err ? rr(-err, err) : 0);
+  // v13 听到的脚步认不出是谁（anon）：位置能用，身份不能用
+  I.c.set(e.id, { id: e.id, x: nx, y: ny, t: G.time, src, by, anon: src === 'heard', run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, h });
+  if (src === 'heard') boardHeard(team, e, nx, ny, by);
+  else { // v13.3 认出来的人单独记，后来的脚步不会把它盖掉（留几条旧的，新的还没传到队友那里时先用旧的）
+    let l = I.ident.get(e.id); if (!l) I.ident.set(e.id, l = []);
+    const o = l[l.length - 1];
+    if (!o || o.by !== by || o.src !== src || G.time - o.t >= 0.25) { l.push({ x: nx, y: ny, t: G.time, src, by }); if (l.length > 24) l.shift(); }
+  }
+  if (e.saving && src === 'seen' && G.phase === 'live') noteSaver(team, e, src);
 }
-// 某个人眼里的这条情报（自己报的立刻知道，队友报的要等延迟）
+// 某个人眼里的这条情报（自己看到听到的立刻知道，队友报的要等自己处理完）
 function knownBy(c, p) {
   if (!c) return null;
-  if (c.by === p.id || G.time >= c.t + Math.min(2, c.dl * recvMul(p))) return c;
-  const q = c.prev;
-  return q && (q.by === p.id || G.time >= q.t + Math.min(2, q.dl * recvMul(p))) ? q : null;
+  const at = G.time - procDelay(p);
+  if (c.by === p.id || c.t <= at) return c;
+  for (let i = c.h.length - 1; i >= 0; i--) { const q = c.h[i]; if (q.by === p.id || q.t <= at) return q; }
+  return null;
 }
-// 指挥视角：队里平均要多久能听到
-function knownTeam(c) {
-  if (G.time >= c.t + c.dl) return c;
-  const q = c.prev;
-  return q && G.time >= q.t + q.dl ? q : null;
-}
+// 团队决策：以指挥处理完为准
+const knownTeam = (c, team) => knownBy(c, byId(G.igl[team]));
 function contactsOf(team, maxAge) {
   const out = [];
   for (const c0 of G.intel[team].c.values()) {
-    const c = knownTeam(c0);
+    const c = knownTeam(c0, team);
     if (!c || G.time - c.t > maxAge) continue;
     if (!byId(c.id).alive) continue;
     out.push(c);
@@ -110,10 +113,14 @@ function reactionTime(o, t, d, da, kind) {
   else rt += Math.min(da, 2.5) * (0.1 - 0.06 * s.aimD / 100); // 甩枪：动态瞄准
   const c = knownBy(G.intel[o.team].c.get(t.id), o);
   const known = c && (c.src === 'seen' || c.src === 'recon' || c.src === 'wire') && G.time - c.t < 4 && D(c, t) < 2.2; // 精确情报（目视/侦察/绊线），声音不算
+  // v12.2 非预瞄位开了枪就暴露：枪声/击杀报出的位置，对一个没处躲、原地不动的人来说就是精确位置
+  const offShot = !known && c && c.src === 'shot' && G.time - c.t < 3 && D(c, t) < 2.2 && t.task && t.task.hk === 'off' && D(t, t.task.pos) < 1.5;
   // 急停：60→0.16s 80→0.11s 95→0.07s；已知位置时可以掐准节奏急停（提前枪）
-  if (kind === 'peek') rt += (0.3 - 0.24 * (s.stop / 100)) * (known ? TUNE.knownStop : 1);
-  if (known) rt *= kind === 'peek' ? TUNE.knownRt : 0.9;
+  if (kind === 'peek') rt += (0.3 - 0.24 * (s.stop / 100)) * (known || offShot ? TUNE.knownStop : 1);
+  if (known || offShot) rt *= kind === 'peek' ? TUNE.knownRt : 0.9;
   if (t.speed > 2.6 && o.speed < 0.5) rt += TUNE.peekAdv;      // 拉枪者先手
+  // v12 非预瞄位：拉枪的人没想到那里有人（准星也不在那），要多愣一下才反应过来；知道位置就没有这个惊讶
+  if (kind !== 'hold' && !known && !offShot && da >= tol && t.task && t.task.hk === 'off' && t.speed < 0.3 && D(t, t.task.pos) < 1.5) rt += TUNE.offSurprise;
   if (G.time < o.blindUntil + 0.3) rt += 0.15;
   if (G.time - (o.smokeExitT || -9) < 0.6) rt += 0.06; // 刚出烟：不知道人在哪
   const stress = (o.hp < 45 ? 1 : 0) + (alive(o.team).length === 1 ? 1 : 0);
@@ -267,6 +274,12 @@ function damage(t, dmg, src, head, wname) {
 function kill(t, src, head, wname) {
   if (t.defusing) G.rinfo.defStop = (G.rinfo.defStop || 0) + 1;
   t.alive = false; t.hp = 0; t.planting = false; t.defusing = false;
+  if (G.phase === 'live') { // v12：架枪位的击杀/阵亡、击杀后 2 秒内被补、暴露后原地再拉被打死
+    const V = G.v12;
+    if (src && src.team !== t.team && src.task && src.task.hold && src.task.hk && D(src, src.task.pos) < 1.5) { V.hk[src.task.hk]++; src.hkT = G.time; src.hkK = src.task.hk; }
+    if (t.task && t.task.hold && t.task.hk && D(t, t.task.pos) < 1.5) { V.hd[t.task.hk]++; if (G.time - t.hkT < 2 && t.hkK) V.tr[t.hkK]++; }
+    if (t.burn && src && t.burn.by === src.id && t.burn.lost && D(t, t.burn.at) < 2) V.repeekD++;
+  }
   t.stats.d++;
   if (src && src.team !== t.team) {
     src.stats.k++; src.roundKills++;
@@ -278,9 +291,12 @@ function kill(t, src, head, wname) {
     }
     // 补枪统计：击杀了刚杀死自己队友的人
     let isTrade = false;
-    for (const e of G.kills) if (e.k === t.id && e.vt === src.team && G.time - e.t < 3 && !e.traded) { e.traded = true; isTrade = true; byId(e.v).stats.trd++; }
-    if (isTrade) src.stats.tr++;
+    for (const e of G.kills) if (e.k === t.id && e.vt === src.team && G.time - e.t < 3 && !e.traded) { e.traded = true; isTrade = true; byId(e.v).stats.trd++; if (e.entry) G.v13.entry.traded++; }
+    if (isTrade) { src.stats.tr++; if (G.phase === 'live') sayOnce(src.team, src, '补了！', 'trade', 'traded', 2); }
     G.kills.push({ k: src.id, v: t.id, vt: t.team, t: G.time, traded: false, blind: G.time < t.blindUntil + 0.3 });
+    // v13.7 统计：开打后第一个倒下的进攻方，有没有队友当时就能看到击杀者
+    const ex = t.team === G.atk && G.phase === 'live' && G.brains[t.team].phase === 'exec' ? G.brains[t.team].exec : null;
+    if (ex && !ex.down) { ex.down = G.kills[G.kills.length - 1].entry = true; G.v13.entry.n++; if (alive(t.team).some(m => losGrid(m.x, m.y, src.x, src.y))) G.v13.entry.seen++; }
     // 对枪统计：架枪 vs 拉枪
     const ks = src.spot[t.id], vs = t.spot[src.id];
     const kk = ks ? ks.kind : 'react', vk = vs ? vs.kind : 'none';
@@ -308,13 +324,14 @@ function kill(t, src, head, wname) {
     if (G.time < t.blindUntil + 0.3) G.khow.blindDeath = (G.khow.blindDeath || 0) + 1;
     // 队友得知击杀者位置，然后各自权衡是否补枪
     reportContact(t.team, src, 'shot', 0, t.id);
+    boardKill(t, src);
     let logged = false;
     for (const m of alive(t.team)) {
-      if (D(m, t) > 13 || m.planting || m.defusing || m.saving || m.blastEsc) continue;
+      if (D(m, t) > 18 || m.planting || m.defusing || m.saving || m.blastEsc) continue;
       const dec = tradeDecision(m, src, t);
       m.trade = { x: src.x, y: src.y, vx: t.x, vy: t.y, id: src.id, until: G.time + (dec.act === 'swing' ? 2.5 : 3.5), aimOnly: dec.act !== 'swing', act: dec.act };
       if (dec.act === 'fall') { const r = retreatPoint(m, src); m.trade.back = r; }
-      if (!logged && (dec.act !== 'swing' || rng() < 0.5)) { logged = true; log(`${m.name} ${dec.why}`, 'trade', m.team); }
+      if (!logged && (dec.act !== 'swing' || rng() < 0.5)) { logged = true; if (!canSeeAnyEnemy(m) && !stalled(m)) voiceTrade(m, dec.act); log(`${m.name} ${dec.why}`, 'trade', m.team); }
     }
   }
   G.feed.unshift({ k: src ? src.name : wname === '爆炸' ? '炸弹' : '燃烧', kt: src ? src.team : -1, v: t.name, vt: t.team, w: wname || '', head, t: G.time, how: t.killedHow || '' });
@@ -347,6 +364,7 @@ function kill(t, src, head, wname) {
 // 补枪权衡：拉出补枪 / 架住出口 / 后撤
 function tradeDecision(m, k, victim) {
   if (m.spot[k.id] && m.spot[k.id].vis) return { act: 'swing', why: `已在对枪 ${k.name}` };
+  if (stalled(m)) return { act: 'hold', why: `听指挥不对枪，架住 ${k.name} 的出口` };
   const now = G.time;
   const reasons = [];
   let sc = 0.35 + 0.35 * m.st.team / 100 + 0.15 * m.st.aggr / 100;
@@ -359,8 +377,9 @@ function tradeDecision(m, k, victim) {
   if (m.hp < 40) sc -= 0.3;
   sc += (m.st.aimD - 75) / 100;
   if (WEAPONS[m.weapon].type === 'pistol' && WEAPONS[k.weapon].type !== 'pistol') sc -= 0.15;
-  const td = travelDist(m, k);
-  if (td > 11) sc -= 0.35;
+  // v12.3 能不能补上看角度：几步之内能不能拉出看到击杀者的角度
+  const ta = tradeAngle(m, k);
+  if (ta === Infinity) sc -= 0.6; else if (ta > 2.5) sc -= 0.2;
   // 交叉火力：击杀者附近还有其他已知敌人
   const cross = contactsFor(m, 3).filter(c => c.id !== k.id && D(c, k) < 9).length;
   sc -= cross * 0.28;
@@ -375,7 +394,7 @@ function tradeDecision(m, k, victim) {
   if (sc >= 0.5) return { act: 'swing', why: `拉出补枪 → ${k.name}${reasons.length ? '（' + reasons.join('、') + '）' : committed ? '（对方准星还在别处）' : ''}` };
   if (cross >= 2 && D(m, k) < 8 && m.hp < 70) return { act: 'fall', why: `判断拉出去会被交叉火力，后撤` };
   if (cross >= 1 && !hold) return { act: 'hold', why: `看到击杀者 ${k.name} 身边还有人，拉出去容易被交叉，选择架住出口` };
-  return { act: 'hold', why: hold || (td > 11 ? `离得太远补不上，架住 ${k.name} 的出口` : `选择架住 ${k.name} 的出口`) };
+  return { act: 'hold', why: hold || (ta === Infinity ? `角度拉不出来补不上，架住 ${k.name} 的出口` : `选择架住 ${k.name} 的出口`) };
 }
 
 // ---------- 道具 ----------
@@ -437,7 +456,7 @@ function landProj(pr) {
     }
     if (hits && o) log(`${o.name} 的闪光致盲了 ${hits} 名敌人`, 'util', o.team);
   } else if (pr.type === 'recon') {
-    G.recons.push({ x: pr.x, y: pr.y, team: pr.team, pulses: [G.time + 0.5, G.time + 2.2], t0: G.time });
+    G.recons.push({ x: pr.x, y: pr.y, team: pr.team, owner: pr.owner, pulses: [G.time + 0.5, G.time + 2.2], t0: G.time });
   }
 }
 function updatePenalty() {
@@ -508,6 +527,7 @@ function utilStep() {
         if (!e.alive || e.team === r.team) continue;
         if (D(e, r) < UTIL.recon.r && losGrid(r.x, r.y, e.x, e.y)) { reportContact(r.team, e, 'recon'); e.revealedUntil = G.time + 1.3; n++; }
       }
+      if (n) sayOnce(r.team, byId(r.owner), `箭探到${cnN(n)}个，${placeOf(r.x, r.y)}`, 'info', 'recon', 3);
       if (n) log(`侦察箭发现 ${n} 名敌人（${zoneName(r.x, r.y)}）`, 'util', r.team);
     }
   }
@@ -521,6 +541,7 @@ function utilStep() {
         w.on = false; e.slowUntil = G.time + 1.6; e.revealedUntil = G.time + 2;
         reportContact(w.team, e, 'wire');
         for (const m of alive(e.team)) if (D(m, e) < 6) reportContact(w.team, m, 'wire');
+        if (G.phase === 'live') sayOnce(w.team, byId(w.owner), `绊线响了，${placeOf(e.x, e.y)}有人`, 'info', 'wire', 3);
         log(`绊线在 ${zoneName(e.x, e.y)} 触发：${e.name}`, 'util', w.team);
         G.fx.push({ k: 'pulse', x: e.x, y: e.y, t: G.time, team: w.team });
         break;
