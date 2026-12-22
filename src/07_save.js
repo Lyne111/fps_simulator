@@ -74,7 +74,7 @@ function setSaveTask(p, reason) {
   const foe = p.team === G.atk ? '防守方' : '进攻方';
   const near = known.length && Math.min(...known.map(c => D(c, p))) < 9;
   p.sv = { spot: P(spot.x, spot.y), t: G.time, quiet: reason === 'move' && !near, lastD: 99, moveT: reason === 'move' ? G.time : (p.sv ? p.sv.moveT : -9) };
-  setTask(p, goTask(spot, aim, p.sv.quiet ? '保枪 · 静步躲好' : `保枪 · 远离${foe}`, p.sv.quiet ? 'walk' : 'run', { save: true, noCover: true }));
+  issue(p, goTask(spot, aim, p.sv.quiet ? '保枪 · 静步躲好' : `保枪 · 远离${foe}`, p.sv.quiet ? 'walk' : 'run', { save: true, noCover: true }), 'save');
 }
 // 每 0.25 秒：保枪的人离对方够远就改静步；有人朝自己来就换地方
 function saveTick(team) {
@@ -151,7 +151,7 @@ function endHunt(p, why) {
   if (why) say(p.team, p, `${why === '找遍了没找到' ? '没找到' : why}，不搜了`, 'hunt');
   if (why) log(`${p.name} ${why}，不搜了`, 'call', p.team);
   const back = G.spike.state === 'planted' ? G.spike : nearestSiteCenter(p);
-  setTask(p, goTask(back, null, '回防位置', 'auto'));
+  issue(p, goTask(back, null, '回防位置', 'auto'), 'hunt');
 }
 function nearestSiteCenter(p) { return D(p, SITES.A.center) < D(p, SITES.B.center) ? SITES.A.center : SITES.B.center; }
 // 这个保枪的人大概在哪：知道就去知道的位置，不知道就猜一个他会选的藏身点
@@ -176,13 +176,13 @@ function huntTick(team) {
     if (win <= 0) { endHunt(p, ''); continue; }
     if (travelDist(p, h.target) / RULES.runSpeed + 1 > win) { endHunt(p, '来不及了'); continue; }
     const fresh = s.x != null && G.time - s.t < 4;
-    if (fresh && D(h.target, s) > 3) { h.target = P(s.x, s.y); setTask(p, goTask(h.target, null, '缴枪 · 去 ' + byId(s.id).name + ' 那里', 'auto', { hunt: true, quiet: true, quietR: 16 })); }
+    if (fresh && D(h.target, s) > 3) { h.target = P(s.x, s.y); issue(p, goTask(h.target, null, '缴枪 · 去 ' + byId(s.id).name + ' 那里', 'auto', { hunt: true, quiet: true, quietR: 16 }), 'hunt'); }
     else if (D(p, h.target) < 2.5 && !canSeeAnyEnemy(p)) {
       S.checked.push(P(h.target.x, h.target.y));
       const t = huntTarget(team, { x: null }, S.checked);
       if (!t) { endHunt(p, '找遍了没找到'); continue; }
       h.target = t;
-      setTask(p, goTask(t, null, '搜保枪人员', 'auto', { hunt: true, quiet: true, quietR: 16 }));
+      issue(p, goTask(t, null, '搜保枪人员', 'auto', { hunt: true, quiet: true, quietR: 16 }), 'hunt');
     }
   }
   if (!S.sus.size || S.decided || win <= 0) return;
@@ -191,7 +191,7 @@ function huntTick(team) {
   const sus = [...S.sus.values()];
   const hv = sus.some(s => G.seenW[team][s.id] && WEAPONS[G.seenW[team][s.id]].price >= 4000);
   const me = alive(team);
-  let cands = me.filter(p => !p.saving && !p.planting && !p.defusing && !p.hunting && !canSeeAnyEnemy(p));
+  let cands = me.filter(p => !p.blastEsc && !p.saving && !p.planting && !p.defusing && !p.hunting && !canSeeAnyEnemy(p));
   // 留人：进攻方留一个看包；防守方在对方还来得及下包时留一个守点
   let keep = 0;
   if (team === G.atk) keep = 1;
@@ -225,7 +225,7 @@ function huntTick(team) {
   S.decided = true; G.v11.huntDec++; G.v11.huntN += plan.length;
   for (const { p, s, tg } of plan) {
     p.hunting = { sid: s.id, target: tg };
-    setTask(p, goTask(tg, null, s.x != null && G.time - s.t < 10 ? '缴枪 · 去 ' + byId(s.id).name + ' 那里' : '搜保枪人员', 'auto', { hunt: true, quiet: true, quietR: 16 }));
+    issue(p, goTask(tg, null, s.x != null && G.time - s.t < 10 ? '缴枪 · 去 ' + byId(s.id).name + ' 那里' : '搜保枪人员', 'auto', { hunt: true, quiet: true, quietR: 16 }), 'hunt');
   }
   voiceCall(team, `${vNames(team, plan.map(q => q.p))}去搜一下`, 'hunt');
   log(`${TEAMS[team].name} 派 ${plan.map(q => q.p.name).join('、')} 去搜保枪的 ${names}${hv ? '（对方保的是高价值武器）' : '（死了下回合也能起满配）'}`, 'call', team);

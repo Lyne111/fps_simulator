@@ -4,14 +4,15 @@ const dir = path.join(__dirname, '../src');
 const files = fs.readdirSync(dir).filter(f => f.endsWith('.js')).sort();
 const read = f => fs.readFileSync(path.join(dir, f), 'utf8');
 const all = files.map(read).join('\n');
-assert.doesNotMatch(all, /Math\.random|\b(commBase|recvMul|siteThreat|holdOnLane)\b/);
+assert.doesNotMatch(all, /Math\.random|\.(?:dl|prev)\b|\b(commBase|recvMul|siteThreat|holdOnLane)\b/);
 const code = files.filter(f => /^0[1-8]_/.test(f)).map(read).join('\n');
 // 扫描直接调用，排除成员方法、关键字、参数与局部声明。
 const plain = code.replace(/\/\*[^]*?\*\/|\/\/[^\n]*|'[^'\n]*'|"[^"\n]*"/g, ' ');
 const calls = [...plain.matchAll(/(?<![.\w$])([a-zA-Z_$][\w$]*)\s*\(/g)].map(m => m[1]);
 const missing = [...new Set(calls)].filter(k => !(k in globalThis) &&
+  !new RegExp('\\bfunction\\s+' + k + '\\s*\\(').test(plain) &&
   !/^(if|while|for|switch|catch|return|typeof|void|else|new|throw|function)$/.test(k) &&
-  !new RegExp('(?:function\\s+|(?:const|let|var)\\s+|[, (])'+k+'\\s*(?:=[^=>]|[,)]|=>|\\([^)]*\\)\\s*\\{)').test(plain));
+  !new RegExp('(?:(?:const|let|var)\\s+|[, (])'+k+'\\s*(?:=[^=>]|[,)]|=>|\\([^)]*\\)\\s*\\{)').test(plain));
 assert.deepEqual(missing, []);
 const [,, map = 'port', count = 10, seed = 501] = process.argv;
 const run = (body, ...args) => Function('M0','N','S0','SKIP','SPLIT',code+'\n'+body)(map,+count,+seed,...args);

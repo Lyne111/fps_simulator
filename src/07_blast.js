@@ -43,10 +43,10 @@ function blastExitPoint(p) {
 const defuseLeftFor = p => RULES.defuseTime - (p.defusing ? G.spike.defProg : (G.spike.defProg >= RULES.defuseHalf ? RULES.defuseHalf : 0));
 function startBlastEscape(p, why) {
   if (p.defusing) stopDefuse(p);
-  p.trade = null; p.chase = null; p.pick = null;
+  dropTrade(p); dropChase(p); p.pick = null;
   p.blastEsc = true; G.v11.blastEsc[p.team === G.atk ? 0 : 1]++;
   const q = blastExitPoint(p);
-  setTask(p, { ...goTask(q, G.spike, '撤出爆炸范围', 'run'), noCover: true, blast: true, save: p.saving, hunt: !!p.hunting });
+  issue(p, { ...goTask(q, G.spike, '撤出爆炸范围', 'run'), noCover: true, blast: true, save: p.saving, hunt: !!p.hunting }, 'blast');
   log(`${p.name} ${why}`, 'call', p.team);
 }
 function blastTick(team) {

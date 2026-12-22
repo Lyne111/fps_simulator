@@ -142,11 +142,11 @@ function cmdAttack(br, team, ps, k, zn) {
   const c = byId(G.spike.carrier), S = SITES[br.site];
   if (!c.alive || c.planting || canSeeAnyEnemy(c) || D(c, S.center) > 14 || D(k.c, S.center) > 24 || ps.length < 2) return null;
   const spot = S.plantSpots.filter(q => k.pts.every(e => !losGrid(e.x, e.y, q.x, q.y))).sort((a, b) => travelDist(c, a) - travelDist(c, b))[0];
-  if (!spot || runT(c, spot) > 6) return null;
+  if (!spot || runT(c, spot) > 6 || !canIssue(c, 'plant', spot)) return null;
   const r = holdOn(ps.filter(p => p !== c), k.c, spot, ppCands(spot, br.site), zn, null, []);
   if (!r.n) return null;
   for (const e of br.exec.order) e.sent = true;
-  if (!c.task || c.task.kind !== 'plant') callTask(c, { kind: 'plant', pos: P(spot.x, spot.y), aim: null, mode: 'run', label: '去下包', mute: true });
+  if (!c.task || c.task.kind !== 'plant') directOrder(c, { kind: 'plant', pos: P(spot.x, spot.y), aim: null, mode: 'run', label: '去下包', mute: true }, 'plant');
   newCmd(br, 'hold', br.site, k);
   return { k: 'hold', say: `架住${zn}，${vNames(team, [c])}下包`, why: `其他人架住 ${zn}，${c.name} 趁机下包` };
 }
@@ -160,22 +160,24 @@ function resetCheck(br, team, ps, tl, nD) {
   br.didReset = true; br.swapped = true; br.goNow = false; br.phase = 'reset'; br.resetT = G.time;
   br.resetEv = callThreat(team, br.site); // 退出来以后这些信息会过期，但刚才有几个人在守是知道的
   const c = newCmd(br, 'stall', br.site, { z: -1, c: S.center, N: nD });
-  G.v13.reset.n++;
-  voiceCall(team, '先别进，退出来！', 'order');
-  log(`指挥 ${byId(G.igl[team]).name}：开打后 ${ex.nA - nA} 换 ${ex.nD - nD}，只剩 ${nA}v${nD}，还有 ${Math.ceil(tl)} 秒 → 先别进，退出来重整`, 'call', team);
+  let issued = false;
   ps.forEach((p, i) => {
     p.stall = { id: c.id, at: G.time + (p.id === G.igl[team] ? 0 : procDelay(p)), defy: defies(p, '我能打！') };
     if (p.stall.defy) return;
-    p.trade = null; p.chase = null; p.pushFrom = 0; p.pushUntil = 0;
     const g = travelDist(p, S.entries.link.staging) < travelDist(p, S.entries.main.staging) ? 'link' : 'main';
-    callTask(p, goTask(spread(S.entries[g].staging, i), S.entries[g].choke, '退出来重整', 'run', { back: true, mute: true }));
+    if (!directOrder(p, goTask(spread(S.entries[g].staging, i), S.entries[g].choke, '退出来重整', 'run', { regroup: true, mute: true }), 'reset')) { p.stall = null; return; }
+    issued = true;
   });
+  if (!issued) { br.cmd = null; br.phase = 'exec'; return false; }
+  G.v13.reset.n++;
+  voiceCall(team, '先别进，退出来！', 'order');
+  log(`指挥 ${byId(G.igl[team]).name}：开打后 ${ex.nA - nA} 换 ${ex.nD - nD}，只剩 ${nA}v${nD}，还有 ${Math.ceil(tl)} 秒 → 先别进，退出来重整`, 'call', team);
   return true;
 }
 // 退出来以后指挥按信息决定：保枪 / 转点 / 等一下再打
 function resetTick(br, team, ps, tl, nD) {
-  const back = ps.filter(p => p.task && p.task.back), dt = G.time - br.resetT;
-  if (dt < 2 || (dt < 9 && back.some(p => D(p, p.task.pos) > 3.5))) return;
+  const back = ps.filter(p => orderOf(p)?.regroup), dt = G.time - br.resetT;
+  if (dt < 2 || (dt < 9 && back.some(p => D(p, orderOf(p).pos) > 3.5))) return;
   if (dt < 9 && ps.some(canSeeAnyEnemy)) return; // 还在被追：先打完
   br.cmd = null; for (const p of ps) p.stall = null;
   const R = G.v13.reset, s = br.site, o = other(s), S = SITES[s], name = byId(G.igl[team]).name;
@@ -205,7 +207,7 @@ function resetTick(br, team, ps, tl, nD) {
   const need = attackNeed(br, team, ps), sw = G.spike.state === 'carried' && n(e0) >= n(e1) + 1 && tl > travelDist(from, S.entries[e1].staging) / RULES.runSpeed + need + 6;
   const e = sw ? e1 : e0;
   br.groups = { main: e === 'main' ? ps.map(p => p.id) : [], link: e === 'link' ? ps.map(p => p.id) : [] };
-  ps.forEach((p, i) => setTask(p, goTask(spread(S.entries[e].staging, i), S.entries[e].choke, `重新集合 ${S.entries[e].name}`, 'auto')));
+  ps.forEach((p, i) => issue(p, goTask(spread(S.entries[e].staging, i), S.entries[e].choke, `重新集合 ${S.entries[e].name}`, 'auto'), 'switch'));
   br.execAt = G.t + clamp(tl - need - 5, 0, rr(5, 10));
   if (ps.length > 1) voiceCall(team, `等一下，${sw ? '换' : '还'}从${S.entries[e].name}再打一次`, 'order');
   log(`指挥 ${name}：退出来以后${sw ? `，${S.entries[e0].name}有人守，换 ${S.entries[e].name}` : ''}再打一次 ${s} 点，约 ${Math.max(0, Math.round(br.execAt - G.t))} 秒后开打`, 'call', team);
@@ -226,7 +228,8 @@ function cmdDefend(br, team, ps, k, zn) {
   if (!far) { const keep = mv.filter(p => br.area[p.id] === os).sort((a, b) => (b.role === 'sent') - (a.role === 'sent'))[0]; mv = mv.filter(p => p !== keep); }
   if (here.length && here.length < k.N && (mv.length || pushing)) {
     if (mv.length) {
-      for (const p of mv) { moveArea(br, p, s, 3); callTask(p, goTask(nearestRetake(p, s), S.center, `回防集合 ${s}`, 'run')); }
+      mv = mv.filter(p => directOrder(p, goTask(nearestRetake(p, s), S.center, `回防集合 ${s}`, 'run'), 'cmd') && moveArea(br, p, s, 3));
+      if (!mv.length && !pushing) return null;
       const prev = pushing ? br.push : null;
       br.push = { site: s, ids: [...new Set([...(prev ? prev.ids : []), ...mv.map(p => p.id)])], t0: prev ? prev.t0 : G.time };
       br.rot[s] = G.time; br.rotLevel[s] = 2; (br.accT || (br.accT = {}))[s] = G.time;
@@ -236,7 +239,8 @@ function cmdDefend(br, team, ps, k, zn) {
   }
   if (pushing || k.cls !== 'one' || here.length + mv.length < k.N || here.length + mv.length < 2 || D(k.c, S.center) > 24) return null;
   const H = HOLDS[s], list = [...H.main, ...H.link, ...H.off.main, ...H.off.link, ...H.both.deep, ...H.cross];
-  const r = holdOn([...here, ...mv], k.c, S.center, list, zn, p => moveArea(br, p, s, 3), []);
+  const r = holdOn([...here, ...mv], k.c, S.center, list, zn, p => canMove(br, p, s, 3), []);
+  for (const p of r.moved) moveArea(br, p, s, 3);
   if (!r.n) return null;
   newCmd(br, 'hold', s, k);
   return { k: 'hold', say: r.moved.length ? `都过来架${zn}` : `架住${zn}，别动`, why: `${r.moved.length ? r.moved.map(p => p.name).join('、') + ' 过去' : '原地'}一起架 ${zn}` };
@@ -252,10 +256,11 @@ function cmdRetake(br, team, ps, k, zn) {
   // 绕过去还来得及拆才绕
   const mv = ps.filter(p => !canSeeAnyEnemy(p) && D(nearestRetake(p, R.site), rp[0]) > 1 && D(p, G.spike) > 10);
   if (!mv.length || mv.some(p => runT(p, rp[0]) > 10) || Math.max(...ps.map(p => runT(p, rp[0]))) + runT(rp[0], G.spike) + RULES.defuseTime + 3 > left) return null;
+  const accepted = mv.filter((p, i) => !defies(p, '我从这边走') && directOrder(p, goTask(rp[0], G.spike, `回防集合 ${R.site}（换边）`, 'run', { mute: i > 0 }), 'cmd'));
+  if (!accepted.length) return null;
   R.side = true;
-  for (const [i, p] of mv.entries()) if (!defies(p, '我从这边走')) callTask(p, goTask(rp[0], G.spike, `回防集合 ${R.site}（换边）`, 'run', { mute: i > 0 }));
   const n = ZONES[zIdx(rp[0])];
-  return { k: 'retake', say: `从${n ? sayZone(zIdx(rp[0])) : '另一边'}进`, why: `${mv.map(p => p.name).join('、')} 换到离他们远的一边回防` };
+  return { k: 'retake', say: `从${n ? sayZone(zIdx(rp[0])) : '另一边'}进`, why: `${accepted.map(p => p.name).join('、')} 换到离他们远的一边回防` };
 }
 
 // ---- 执行："一起架 X" ----
@@ -281,10 +286,10 @@ function holdOn(who, c, anchor, list, zn, allow, keep) {
     // 和队友错开角度，近一点、掩体好一点优先；路上别从他们脸上过
     const sc = q => travelDist(p, q) + coverScore(q.x | 0, q.y | 0) * -0.6 + (used.some(u => D(u, q) < 2.5) ? 40 : 0) + (used.some(u => Math.abs(adiff(ang(X, u), ang(X, q))) < 0.5) ? 5 : 0);
     const q = ok.filter(q => runT(p, q) <= HOLD_ETA).map(q => ({ q, s: sc(q) })).sort((a, b) => a.s - b.s)[0];
-    if (!q || q.s >= 40 || defies(p, '我先看着这边') || (allow && !allow(p))) continue;
+    if (!q || q.s >= 40 || !canIssue(p, 'cmd', q.q) || defies(p, '我先看着这边') || (allow && !allow(p))) continue;
+    if (!directOrder(p, goTask(q.q, X, `架 ${zn}`, 'auto', { hold: true, noZx: true, noCover: true, cmd: true, quiet: true, quietR: 8, mute: moved.length > 0 }), 'cmd')) continue;
     used.push(q.q); moved.push(p); n++;
-    p.trade = null; p.chase = null; p.laneT = G.time;
-    callTask(p, goTask(q.q, X, `架 ${zn}`, 'auto', { hold: true, noCover: true, cmd: true, quiet: true, quietR: 8, mute: moved.length > 1 }));
+    p.laneT = G.time;
   }
   G.v13.holdN += moved.length;
   return { n, moved };
@@ -305,30 +310,22 @@ function startStall(br, team, who, site, k) {
   }
 }
 const stalled = p => { const s = p.stall, c = s && cmdOf(G.brains[p.team], 'stall'); return !!c && c.id === s.id && !s.defy && G.time >= s.at; };
-// 正在对枪的人：先打完手上这一下，再面朝对手退出视线；退路太远，或者对面快死了，就接着打
-function stallBack(p, tgt) {
-  if (!stalled(p) || G.time < p.stall.at + 0.4 || p.planting || p.defusing) return null;
-  if (tgt.hp <= 35 && p.hp > 40) return null;
-  let b = p.stall.back;
-  if (!b || losGrid(b.x, b.y, tgt.x, tgt.y) || D(b, p) < 0.3) b = p.stall.back = retreatPoint(p, tgt);
-  return b && D(b, p) < 4.5 && !losGrid(b.x, b.y, tgt.x, tgt.y) ? b : null;
-}
 // 没在对枪的人：不过去送、不补枪；站在他们看得到的地方就挪到看不到、又还能看住包或点的位置
 function stallTick(br, team, ps) {
   const c = cmdOf(br, 'stall');
   if (!c) return;
   for (const p of ps) {
     if (!stalled(p) || canSeeAnyEnemy(p) || p.planting || p.defusing || p.blastEsc || p.hunting) continue;
-    if (p.trade && p.trade.act === 'swing') p.trade = null;
-    p.chase = null; if (p.jig) p.jig = null;
+    if (p.trade?.act === 'swing') { p.trade.act = 'hold'; p.trade.aimOnly = true; }
+    dropChase(p); if (p.jig) endJig(p, G.time);
     if (G.time - (p.stall.mv || -99) < 3) continue;
     const known = contactsFor(p, 3).filter(q => D(q, p) < 25), to = p.task && p.task.kind === 'go' ? p.task.pos : p;
     const seen = q => known.some(e => losGrid(q.x, q.y, e.x, e.y));
     if (!known.length || (!seen(p) && !seen(to))) continue;
     const H = HOLDS[c.site], list = team === G.atk ? br.post || [] : [...H.both.deep, ...H.off.both, ...H.main, ...H.link, ...SITES[c.site].retake];
-    const q = list.filter(q => D(q, p) < 12 && !seen(q) && ps.every(o => o === p || !o.task || D(o.task.pos || o, q) > 2)).sort((a, b) => travelDist(p, a) - travelDist(p, b))[0];
+    const q = list.filter(q => D(q, p) < 12 && !seen(q) && ps.every(o => o === p || reserved(o).every(pos => D(pos, q) > 2))).sort((a, b) => travelDist(p, a) - travelDist(p, b))[0];
     p.stall.mv = G.time;
-    if (q) setTask(p, goTask(q, known[0], '别对 · 拖时间', D(p, known[0]) < 10 ? 'walk' : 'run', { hold: true, noCover: true, cmd: true }));
+    if (q) issue(p, goTask(q, known[0], '别对 · 拖时间', D(p, known[0]) < 10 ? 'walk' : 'run', { hold: true, noZx: true, noCover: true, cmd: true }), 'cmd');
   }
 }
 // 命令解除：拆包 / 下包了、人够了、到时间

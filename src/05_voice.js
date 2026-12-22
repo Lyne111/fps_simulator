@@ -115,8 +115,8 @@ function voiceCall(team, text, kind = 'call') {
   say(team, byId(G.igl[team]), text, kind);
 }
 // 指挥点名的人处理完、真正动身时答应一声；中途被别的事打断就不答应
-function voiceReply(p, task) {
-  if (p.id !== G.igl[p.team]) G.vs[p.team].rep.push({ p, task, at: task.startAt || G.time });
+function voiceAccept(p, task) {
+  if (p.id !== G.igl[p.team]) G.vs[p.team].rep.push({ p, task, at: G.time });
 }
 // late = 当时正忙（交火、等人接手），过了一会儿才动
 function voiceOK(p, go, late) { if (p.id !== G.igl[p.team]) say(p.team, p, late ? '我现在过去' : go ? '收到，我去' : '收到', 'reply'); }

@@ -19,7 +19,7 @@ function canMove(br, p, to, prio, evSite = to) {
   return false;
 }
 function moveArea(br, p, to, prio, evSite = to) {
-  if (!canMove(br, p, to, prio, evSite)) return false;
+  if ((prio <= 1 && !canIssue(p, 'posture', null)) || !canMove(br, p, to, prio, evSite)) return false;
   if (br.area[p.id] === to) return true;
   const c = p.cm;
   if (c && c.r === G.round && G.time - c.t < COMMIT_T && prio <= c.prio) G.v13.turn++;
@@ -40,9 +40,9 @@ function selfReadTick(br, team) {
     // 对面按时间算还能回到这边就不动（和指挥的判断一样）
     const here = inSiteArea(p, other(os)) ? SITES[other(os)].center : P(p.x, p.y);
     if (!acc.pts.every(c => travelDist(c, here) / RULES.runSpeed > G.time - c.t + 4)) continue;
-    if (!moveArea(br, p, os, 2)) continue;
+    if (!canMove(br, p, os, 2) || !issue(p, goTask(nearestRetake(p, os), S.center, `回防 ${os}（自己判断）`, 'run'), 'self')) continue;
+    moveArea(br, p, os, 2);
     p.selfRead = G.time; p.laneT = G.time;
-    setTask(p, goTask(nearestRetake(p, os), S.center, `回防 ${os}（自己判断）`, 'run'));
     const prev = br.push && br.push.site === os && !br.push.done ? br.push : null;
     br.push = { site: os, ids: [...new Set([...(prev ? prev.ids : []), p.id])], t0: prev ? prev.t0 : G.time };
     br.rot[os] = G.time; br.rotLevel[os] = 2;
@@ -76,9 +76,9 @@ function selfRotateTick(br, team) {
         const stay = alive(team).filter(m => m !== p && br.area[m.id] === own).length;
         if (!stay) continue; // 自己是这个点最后一个人，留下
       }
-      if (!moveArea(br, p, site, 2)) continue;
+      if (!canMove(br, p, site, 2) || !issue(p, goTask(nearestRetake(p, site), SITES[site].center, `回防 ${site}（自己判断）`, 'run'), 'self')) continue;
+      moveArea(br, p, site, 2);
       p.selfRead = G.time; p.laneT = G.time;
-      setTask(p, goTask(nearestRetake(p, site), SITES[site].center, `回防 ${site}（自己判断）`, 'run'));
       const prev = br.push && br.push.site === site && !br.push.done ? br.push : null;
       br.push = { site, ids: [...new Set([...(prev ? prev.ids : []), p.id])], t0: prev ? prev.t0 : G.time };
       G.v13.selfRot++;

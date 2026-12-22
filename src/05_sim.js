@@ -21,6 +21,11 @@ function makePlayer(def, team, i) {
 function resetPlayer(p, pos, facing) {
   for (const key of ['strafeBursts', 'slicePeeks', 'soundMasks', 'antiFlashPlays', 'opBaits']) G.rinfo[key] ??= 0;
   Object.assign(p, {
+    own: null, next: null, cm: null, order: null, stall: null, selfRead: -99, fightT: -99,
+    laneT: -99, stillAcc: 0, lastLanePos: null, stiffLim: 0, shadeT: -99, reposT: -99,
+    holdSite: null, ppRole: null, ppRetT: -99, ctrlZone: null, smkT0: null, smkR: 0, smkDec: null,
+    dryBack: null, bfT: -99, waitSmokeT: -9, smokeExitT: -9, wasInSmoke: false,
+    postBlindUntil: 0, flashRec: null, blindCover: null, blindFrom: null,
     strafeDir: 0, strafeUntil: 0, strafeTo: null, lastSide: 0, antiFlash: false, hide: null, hideNext: 0,
     soundMask: false, maskUntil: 0, maskCounted: false, baitOpUntil: 0, opPlay: null, opNext: 0,
     coldAngle: null, holdOffset: null, turnCheck: 0, turnNext: 0, spaceNext: 0, yieldUntil: 0, yieldSide: [],
@@ -117,7 +122,7 @@ function maskSound(src, radius, duration, friendlyOnly = false) {
   }
 }
 function noise(src, radius, kind, ring = true) {
-  if (src.planting || src.defusing) heardAct(src, src.planting ? 'plant' : 'tap', radius);
+  if (src.planting) heardAct(src, 'plant', radius);
   if (kind === 'shot') maskSound(src, 10, 1.2, true);
   else if (radius > RULES.stepRadius) maskSound(src, 12, 1.6);
   let heard = false;
@@ -602,7 +607,7 @@ function placeWire(p, at) {
 }
 function landProj(pr) {
   const o = byId(pr.owner);
-  (G.utilLog || (G.utilLog = [])).push({ type: pr.type, x: pr.x, y: pr.y, t: G.time, team: pr.team });
+  (G.utilLog || (G.utilLog = [])).push({ known: [0, 1].map(t => t === pr.team || !!teamSense(t, pr.x, pr.y, pr.type === 'smoke')), type: pr.type, x: pr.x, y: pr.y, t: G.time, team: pr.team });
   if (pr.type === 'smoke') maskSound(pr, 12, 1.4);
   if (pr.type === 'smoke' || pr.type === 'molly') {
     const smoke = pr.type === 'smoke', u = UTIL[pr.type];
@@ -666,16 +671,35 @@ function updatePenalty() {
   smokePen[0].fill(0); smokePen[1].fill(0);
   for (const m of G.smokes) {
     if (!m.on) continue;
+    m.known ??= [0, 1].map(t => t === m.team || teamSense(t, m.x, m.y, true) > 0);
+    m.mapped = m.known[1 - m.team];
     const r = m.r;
     for (let y = Math.floor(m.y - r); y <= m.y + r; y++) for (let x = Math.floor(m.x - r); x <= m.x + r; x++) {
       if (x < 0 || y < 0 || x >= MW || y >= MH) continue;
-      if (D2(x + 0.5, y + 0.5, m.x, m.y) < r) { const i = y * MW + x; smokePen[1 - m.team][i] = 60; smokePen[m.team][i] = Math.max(smokePen[m.team][i], 25); }
+      if (D2(x + 0.5, y + 0.5, m.x, m.y) < r) { const i = y * MW + x; if (m.mapped) smokePen[1 - m.team][i] = 60; smokePen[m.team][i] = Math.max(smokePen[m.team][i], 25); }
     }
   }
-  for (const p of G.players) p.pathT = -9; // 重新规划
+  // 只强制重算受新封锁影响的路线，远处道具不应使所有人同时换路。
+  for (const p of G.players) {
+    if (!p.alive || !p.path?.length) continue;
+    let from = p;
+    for (const q of p.path) {
+      const blocked = m => m.known[p.team] && m.team !== p.team &&
+        segDist(m.x, m.y, from.x, from.y, q.x, q.y) < m.r + 0.3;
+      if (G.mollies.some(blocked) || (!smokeOK(p) && G.smokes.some(m => m.on && blocked(m)))) {
+        repath(p); break;
+      }
+      from = q;
+    }
+  }
+}
+// 规划只用本队已感知的烟。射线、视野判定仍按实际烟体。
+function knownSmokeBlocks(team, a, b) {
+  return D(a, b) >= 1.4 && G.smokes.some(s => s.on && s.known[team] &&
+    segDist(s.x, s.y, a.x, a.y, b.x, b.y) < s.r * 0.9);
 }
 function enemySmokeAt(x, y, team) {
-  for (const s of G.smokes) if (s.on && s.team !== team && D2(x, y, s.x, s.y) < s.r * 0.95) return s;
+  for (const s of G.smokes) if (s.on && s.known[team] && s.team !== team && D2(x, y, s.x, s.y) < s.r * 0.95) return s;
   return null;
 }
 // 什么时候可以穿烟：进攻方时间不够、防守方来不及拆包、保枪

@@ -82,7 +82,7 @@ function posture(br, team, ps, why, f0, v) {
     const take = e => { const i = slots.indexOf(e); if (i < 0) return false; slots.splice(i, 1); return true; };
     const wantX = noMid && mem.length >= 2 && HOLDS[site].cross.length > 0;
     // 刚被点名调过来的人，手上还是原来那个点的任务（看 B大 ≠ 看 A大）：一定要给他新任务
-    const plan = p => v && v.id === p.id ? null : p.order && p.order.site === site ? p.order.ent : entOf(p.task, site);
+    const plan = p => v && v.id === p.id ? null : p.order && p.order.site === site ? p.order.ent : entOf(orderOf(p), site);
     // 先留住已经在看对应位置的人（动不了的人先占位）
     let needX = wantX;
     for (const p of [...mem].sort((a, b) => postureFree(a) - postureFree(b) || !!(b.task && b.task.cross) - !!(a.task && a.task.cross))) {
@@ -142,29 +142,35 @@ function orderTick(br, team, ps) {
       const on = br.push && !br.push.done && br.push.site === o.site;
       p.order = null;
       if (on && br.push.ids.includes(p.id)) continue; // 集合回防已经叫过他
+      if (!issue(p, goTask(nearestRetake(p, o.site), SITES[o.site].center, `回防集合 ${o.site}`, 'run'), 'push')) continue;
       if (on) br.push.ids.push(p.id); else br.push = { site: o.site, ids: [p.id], t0: G.time };
       voiceOK(p, o.go, G.time - o.at > 1.5);
       p.laneT = G.time;
-      setTask(p, goTask(nearestRetake(p, o.site), SITES[o.site].center, `回防集合 ${o.site}`, 'run'));
+
       G.v13.late++;
       continue;
     }
     if (o.wait && G.time < o.wait.until && !o.wait.ids.every(id => { const q = byId(id); return !q.alive || (q.task && q.task.cross && D(q, q.task.pos) < 1.5); })) continue;
+    if (!canIssue(p, 'posture', null)) continue;
+    let assigned;
+    const used = ps.filter(q => q !== p).flatMap(reserved);
+    if (o.site === 'mid') {
+      const h = pickHold(HOLDS.mid.filter(q => used.every(u => D(u, q) > 2.5)).concat(HOLDS.mid).slice(0, 6), []);
+      assigned = issue(p, goTask(h, MID.choke, '架枪 中路', 'run', { mid: true }), 'posture');
+    } else if (o.ent === 'both') assigned = soloHold(p, o.site, used, false);
+    else {
+      const E = SITES[o.site].entries[o.ent], x = o.cross ? crossHold(p, o.site, used) : null;
+      if (x) { assigned = issue(p, goTask(x, x.aim, `架过点 ${E.name}`, 'run', { ent: 'link', cross: true }), 'posture'); if (assigned) G.v13.cross++; }
+      else {
+        const m = ps.find(q => q !== p && br.area[q.id] === o.site && entOf(q.task, o.site) === o.ent);
+        const { h, kind } = chooseHold(p, o.site, o.ent, used, m ? m.task.pos : null, false);
+        assigned = issue(p, goTask(h, h.aim, `${m ? '交叉枪线 · ' : ''}${holdLabel(kind, o.site, o.ent)}`, 'run', { ent: o.ent }), 'posture');
+      }
+    }
+    if (!assigned) continue;
     voiceOK(p, o.go, G.time - o.at > 1.5);
     p.order = null; p.laneT = G.time; p.holdSite = o.site === 'mid' ? null : o.site;
     G.rinfo.reassign = (G.rinfo.reassign || 0) + 1;
-    const used = ps.filter(q => q !== p && q.task).map(q => q.task.pos);
-    if (o.site === 'mid') {
-      const h = pickHold(HOLDS.mid.filter(q => used.every(u => D(u, q) > 2.5)).concat(HOLDS.mid).slice(0, 6), []);
-      setTask(p, goTask(h, MID.choke, '架枪 中路', 'run', { mid: true }));
-    } else if (o.ent === 'both') soloHold(p, o.site, used, false);
-    else {
-      const E = SITES[o.site].entries[o.ent], x = o.cross ? crossHold(p, o.site, used) : null;
-      if (x) { G.v13.cross++; setTask(p, goTask(x, x.aim, `架过点 ${E.name}`, 'run', { ent: 'link', cross: true })); continue; }
-      const m = ps.find(q => q !== p && br.area[q.id] === o.site && entOf(q.task, o.site) === o.ent);
-      const { h, kind } = chooseHold(p, o.site, o.ent, used, m ? m.task.pos : null, false);
-      setTask(p, goTask(h, h.aim, `${m ? '交叉枪线 · ' : ''}${holdLabel(kind, o.site, o.ent)}`, 'run', { ent: o.ent }));
-    }
   }
 }
 function postureTick(br, team, ps) {
