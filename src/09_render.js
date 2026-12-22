@@ -122,6 +122,10 @@ function buildDiagonals() {
       add(d, mat + ':' + vis[i], [iso(ax, ay, h), iso(bx, by, h), iso(bx, by, hn), iso(ax, ay, hn)]);
     }
     add(d, mat + ':top', top);
+    if (t === T_LOW) for (const u of [0.19, 0.63]) {
+      add(d, 'low:mark', [iso(x + u, y, h), iso(x + u + 0.18, y, h),
+        iso(x + u + 0.18, y + 1, h), iso(x + u, y + 1, h)]);
+    }
   }
   diag.dmin = dmin;
   return diag;
@@ -431,7 +435,7 @@ function layoutTags(g, V, shown) {
     const action = p.planting || p.defusing || showingBait(p, now);
     const focus = R.follow === p.id || (R.follow < 0 && R.dir.on && R.dir.shot?.focus === p.id);
     const tier = action ? 0 : focus || now - p.lastShotT < 1.2 || p.tgtId >= 0 ? 1 : 2;
-    items.push({ p, pos: p, foe, tier, suffix: badge ? ' · ' + badge : '', alpha: 1 });
+    items.push({ p, pos: p, foe, tier, suffix: (badge ? ' · ' + badge : '') + (!foe && p.halfT > now ? ' · 半掩' : ''), alpha: 1 });
   }
   if (V >= 0 && G.phase === 'live') for (const c of contactsOf(V, 14)) {
     if (shown[c.id]) continue;
@@ -608,6 +612,28 @@ function drawTeamMarks(g, marks) {
   g.restore();
 }
 
+// 留出底部操作提示和右侧导播状态的位置。
+function drawCoverLegend(g) {
+  const narrow = R.w < 580;
+  const hint = document.getElementById('hint');
+  const bottom = Math.max(32, (hint?.offsetHeight || 0) + 16);
+  g.save(); g.translate(10, R.h - bottom - (narrow ? 78 : 26));
+  g.font = '600 12px system-ui, sans-serif'; g.textAlign = 'left';
+  let x = 0, y = 0;
+  for (const [mat, text] of [['wallEdge', '墙  挡人挡枪'], ['crate', '箱  挡人挡枪'], ['low', '矮墙  能看能打，只护身']]) {
+    const w = Math.ceil(g.measureText(text).width) + 36;
+    g.fillStyle = 'rgba(9,32,37,0.9)';
+    g.beginPath(); g.roundRect(x, y, w, 24, 4); g.fill();
+    g.fillStyle = MAT[mat].top; g.fillRect(x + 7, y + 6, 13, 12);
+    if (mat === 'low') {
+      g.fillStyle = '#8e8577';
+      for (const dx of [9, 15]) g.fillRect(x + dx, y + 6, 3, 12);
+    }
+    g.fillStyle = '#fff'; g.fillText(text, x + 26, y + 16);
+    if (narrow) y += 26; else x += w + 3;
+  }
+  g.restore();
+}
 function renderFrame() {
   if (R.tagRound !== G.round || R.tagMap !== MAP_ID || R.tagSeed !== G.seed || G.time < R.tagTime) resetTags();
   R.tagTime = G.time;
@@ -760,6 +786,10 @@ function renderFrame() {
       if (o[m + ':s']) { g.fillStyle = M.s; g.fill(o[m + ':s']); }
       if (o[m + ':e']) { g.fillStyle = M.e; g.fill(o[m + ':e']); }
       if (o[m + ':top']) { g.fillStyle = M.top; g.fill(o[m + ':top']); }
+      if (m === 'low' && o['low:mark']) {
+        g.fillStyle = '#8e8577'; g.fill(o['low:mark']);
+        g.strokeStyle = '#fff4d9'; g.lineWidth = 0.9; g.stroke(o['low:top']);
+      }
     }
     const b = buckets[dd];
     if (b.length) { b.sort((p, q) => depthOf(p.x, p.y) - depthOf(q.x, q.y)); for (const p of b) drawPlayer(g, p, now); }
@@ -812,7 +842,18 @@ function renderFrame() {
   // 曳光
   for (const f of G.fx) {
     const age = now - f.t;
-    if (f.k === 'tracer') {
+    if (f.k === 'lowhit' && age < 0.35) {
+      if (V >= 0 && !f.vis[V]) continue;
+      const [x, y] = iso(f.x, f.y, 0.32), u = age / 0.35;
+      g.save(); g.globalAlpha = 1 - u; g.lineWidth = 1.8; g.strokeStyle = '#f3f1eb';
+      g.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = i * Math.PI / 3, dx = Math.cos(a), dy = Math.sin(a);
+        const sx = x + dx * 13 * u, sy = y + dy * 10 * u - 26 * u * (1 - u);
+        g.moveTo(sx, sy); g.lineTo(sx + 5 * dx, sy + 4 * dy);
+      }
+      g.stroke(); g.restore();
+    } else if (f.k === 'tracer') {
       const [life, width, tint, flare] = TRACERS[f.type];
       if (age > life) continue;
       const hidden = V >= 0 && f.team !== V && f.id != null && !shown[f.id];
@@ -933,7 +974,7 @@ function renderFrame() {
   g.setTransform(d, 0, 0, d, 0, 0);
   // 跟随的选手：画出此刻能看到他的敌方枪线
   { const F = R.follow >= 0 ? G.players[R.follow] : null;
-    R.expoN = -1;
+    R.expoN = -1; R.halfN = 0;
     if (F && F.alive && (V < 0 || shown[F.id]) && G.phase === 'live') {
       const foes = G.players.filter(e => e.alive && e.team !== F.team && (V < 0 || shown[e.id]) && los(e, F));
       R.expoN = foes.length;
@@ -943,13 +984,22 @@ function renderFrame() {
         const [ex, ey] = toScreen(e.x, e.y, 0.6);
         g.strokeStyle = TEAMS[e.team].color; g.globalAlpha = 0.75;
         g.beginPath(); g.moveTo(ex, ey); g.lineTo(fx, fy); g.stroke();
+        const low = coverPoint(e, F);
+        if (low) {
+          R.halfN++;
+          g.save(); g.lineDashOffset = 3; g.setLineDash([3, 4]);
+          g.strokeStyle = '#fff4d9'; g.stroke();
+          const [x, y] = toScreen(low.x, low.y, 0.32);
+          g.setLineDash([]); g.lineWidth = 3;
+          g.beginPath(); g.moveTo(x - 5, y); g.lineTo(x + 5, y); g.stroke(); g.restore();
+        }
       }
       g.setLineDash([]); g.globalAlpha = 1;
     } }
   if (R.expoN >= 0) {
     const F = G.players[R.follow], [sx, sy] = toScreen(F.x, F.y, 1.4);
     g.font = '700 12px system-ui, sans-serif'; g.textAlign = 'center';
-    const txt = `暴露枪线 ${R.expoN}`, w = g.measureText(txt).width + 10;
+    const txt = `暴露枪线 ${R.expoN}（半掩 ${R.halfN}）`, w = g.measureText(txt).width + 10;
     g.fillStyle = R.expoN >= 2 ? 'rgba(170,40,25,0.88)' : 'rgba(20,40,45,0.78)';
     g.beginPath(); g.roundRect(sx - w / 2, sy - 50, w, 17, 4); g.fill();
     g.fillStyle = '#fff'; g.fillText(txt, sx, sy - 37.5);
@@ -969,6 +1019,7 @@ function renderFrame() {
   }
   drawTeamMarks(g, marks);
   drawTags(g, tags);
+  drawCoverLegend(g);
   // 导播状态
   if (R.dir.on && R.follow < 0 && G.phase === 'live') {
     const slow = R.dir.slowK < 1;

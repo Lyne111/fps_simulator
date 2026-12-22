@@ -188,14 +188,15 @@ function smokeBlocks(ax, ay, bx, by) {
 }
 const los = (a, b) => losGrid(a.x, a.y, b.x, b.y) && !smokeBlocks(a.x, a.y, b.x, b.y);
 // 目标是否躲在矮掩体后（相对射手）
-function coverBetween(s, t) {
-  const d = D(s, t); if (d < 1.5) return false;
+function coverBetween(s, t) { return !!coverPoint(s, t); }
+function coverPoint(s, t) {
+  const d = D(s, t); if (d < 1.5) return null;
   const ux = (s.x - t.x) / d, uy = (s.y - t.y) / d;
   for (let k = 0.4; k <= 1.5; k += 0.25) {
     const x = t.x + ux * k, y = t.y + uy * k;
-    if (grid[(y | 0) * MW + (x | 0)] === T_LOW) return true;
+    if (grid[(y | 0) * MW + (x | 0)] === T_LOW) return P(x, y);
   }
-  return false;
+  return null;
 }
 function crowdScore(x, y) {
   let c = 0;

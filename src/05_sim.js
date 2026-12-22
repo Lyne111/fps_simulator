@@ -24,7 +24,7 @@ function resetPlayer(p, pos, facing) {
     strafeDir: 0, strafeUntil: 0, strafeTo: null, lastSide: 0, antiFlash: false, hide: null, hideNext: 0,
     soundMask: false, maskUntil: 0, maskCounted: false, baitOpUntil: 0, opPlay: null, opNext: 0,
     coldAngle: null, holdOffset: null, turnCheck: 0, turnNext: 0, spaceNext: 0, yieldUntil: 0, yieldSide: [],
-    reBack: null, reBackNext: 0, sliceNext: 0,
+    reBack: null, reBackNext: 0, sliceNext: 0, halfT: 0,
     x: pos.x, y: pos.y, aim: facing, alive: true, hp: 100, util: { ...ROLES[p.role].util },
     task: null, path: null, pathGoal: null, pathT: -9, spot: {}, tgtId: -1, lastEnemy: null, trade: null, chase: null,
     utilReq: [], aimFix: null, throwPrep: null, throwHoldUntil: 0, planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, dashUntil: 0,
@@ -194,7 +194,7 @@ function headShare(p, t, confirmed = false) {
   if (p.spray > 3) hs *= 0.6;
   return clamp(hs, 0, 0.8);
 }
-function hitChance(p, t, d, w, confirmed = false) {
+function hitChance(p, t, d, w, confirmed = false, low = coverBetween(p, t)) {
   const a = aimSkill(p, t);
   let pc = w.acc * (0.3 + 0.7 * a);
   pc *= 1 / (1 + Math.pow(d / (w.eff * (0.75 + 0.5 * a)), 2));
@@ -205,7 +205,7 @@ function hitChance(p, t, d, w, confirmed = false) {
   if (t.speed > 2.4) pc *= 0.9;
   if (t.jiggle && G.time < t.jiggle.until) pc *= 0.45; // 小拉：一闪而过很难打中
   if (t.dashUntil > G.time) pc *= 0.6;
-  if (coverBetween(p, t)) { const s = headShare(p, t, confirmed); pc *= LOW_HEAD * s + LOW_BODY * (1 - s); }
+  if (low) { const s = headShare(p, t, confirmed); pc *= LOW_HEAD * s + LOW_BODY * (1 - s); }
   if (G.time < p.blindUntil) pc *= 0.08;
   if (p.stillT > 0.8) pc *= 1.12;                                  // 站定架枪，准星更稳
   else if (p.stillT < 0.2) pc *= 0.7 + 0.28 * (p.st.stop / 100);  // 刚急停：急停越好越准
@@ -253,12 +253,14 @@ function fire(p, t, confirm = false) {
   const d = D(p, t);
   // 确认收益仅本次射击有效，转火连喷和盲射不继承。
   const confirmed = confirm && p.spray === 0 && p.speed < 0.6;
-  const hc = hitChance(p, t, d, w, confirmed);
-  const hit = rng() < hc;
+  const low = coverPoint(p, t);
+  const hc = hitChance(p, t, d, w, confirmed, low);
+  const roll = rng(), hit = roll < hc;
+  if (low) t.halfT = G.time + 0.9;
   let tx = t.x, ty = t.y, head = false;
   if (hit) {
     let hs = headShare(p, t, confirmed);
-    if (coverBetween(p, t)) hs = LOW_HEAD * hs / (LOW_HEAD * hs + LOW_BODY * (1 - hs));
+    if (low) hs = LOW_HEAD * hs / (LOW_HEAD * hs + LOW_BODY * (1 - hs));
     head = rng() < hs;
     let dmg = head ? w.head : w.body;
     if (d > w.eff * 1.2) dmg = Math.round(dmg * w.falloff);
@@ -267,6 +269,12 @@ function fire(p, t, confirm = false) {
   } else {
     const off = rr(0.6, 1.8) * (rng() < 0.5 ? -1 : 1), a = ang(p, t) + Math.PI / 2;
     tx += Math.cos(a) * off; ty += Math.sin(a) * off;
+    // 仍抽取普通脱靶偏移，保持观战效果与模拟随机序列隔离。
+    if (low && roll < hitChance(p, t, d, w, confirmed, false)) {
+      tx = low.x; ty = low.y;
+      const vis = [0, 1].map(team => team === p.team || teamLos(team, tx, ty));
+      G.fx.push({ k: 'lowhit', x: tx, y: ty, t: G.time, vis });
+    }
   }
   pushTracer(p, tx, ty, hit, head, w.type);
   if (w.type === 'sniper' && !p.saving && !p.blastEsc) {
