@@ -499,7 +499,7 @@ const MAPS = {
       clearExtra: { A: [[4.5, 19.5], [18.5, 19.5], [18.5, 7]], B: [[59.5, 7.5], [45, 19.5], [45, 7]] },
       ppRects: { A: [[4, 21, 11, 30], [12, 8, 26, 20]], B: [[53, 21, 60, 30], [38, 8, 52, 20]] },
       danger: [[4, 27, 11, 42], [53, 27, 60, 42], [29, 26, 40, 40]],
-      defSpawnFor: { A: [[26, 4], [26.5, 6.5], [28, 3]], B: [[38, 4], [37.5, 6.5], [36, 3]], mid: [[27.5, 9.5], [31, 5], [33, 5]] },
+      defSpawnFor: { A: [[26, 4], [26.5, 6.5], [28, 3]], B: [[38, 4], [39.5, 5.5], [36, 3]], mid: [[27.5, 9.5], [29.5, 4.5], [33.5, 4.5]] },
     },
   },
 
@@ -606,7 +606,7 @@ const MAPS = {
     }),
     mid: () => ({ choke: P(33.5, 17.5), dir: P(0, 1), forward: { pos: P(37, 22), aim: P(33, 33) } }),
     atkSpawn: () => [P(24, 47.5), P(26, 48.5), P(28, 47.5), P(30, 48.5), P(32, 47.5)],
-    defSpawn: () => [P(31, 4.5), P(33, 5.5), P(35, 4.5), P(37, 5.5), P(39, 4.5)],
+    defSpawn: () => [P(31, 4.5), P(33, 5.5), P(35, 4.5), P(37.5, 5.5), P(39, 4.5)],
     control: () => ({
       Amain: { pos: P(6.5, 32), aim: P(6.5, 20) },
       mid: { pos: P(33, 30), aim: P(33.5, 18) },
@@ -631,7 +631,7 @@ const MAPS = {
       clearExtra: { A: [[12.5, 8.5], [26.5, 21.5], [26.5, 8.5]], B: [[60.5, 17.5], [44.5, 31.5], [60.5, 31.5]] },
       ppRects: { A: [[4, 12, 12, 20], [20, 22, 24, 30]], B: [[50, 32, 56, 38], [40, 24, 44, 32]] },
       danger: [[4, 22, 9, 42], [50, 38, 56, 46], [26, 24, 39, 36]],
-      defSpawnFor: { A: [[29, 4], [30, 6.5], [28.5, 3]], B: [[41, 4], [40, 6.5], [42, 3]], mid: [[33, 7], [35, 5], [37, 5]] },
+      defSpawnFor: { A: [[29, 4], [30, 6.5], [28.5, 3]], B: [[41, 4], [40, 6.5], [42, 3]], mid: [[33, 7], [34.5, 4.5], [37.5, 5]] },
     },
   },
 };
@@ -1003,6 +1003,30 @@ function genProbes() {
   return out;
 }
 // 进攻方集合点：离入口最近、且包点防守位看不到的位置
+const DEF_SPAWN_FOR = { A: [], B: [], mid: [] };
+function spawnClear(x, y, r = 0.35) {
+  if (!walkP(x, y)) return false;
+  for (let i = 0; i < 16; i++) {
+    const a = i * Math.PI / 8;
+    if (!walkP(x + r * Math.cos(a), y + r * Math.sin(a))) return false;
+  }
+  return true;
+}
+function fixSpawns() {
+  function fix(q) {
+    if (spawnClear(q.x, q.y)) return q;
+    let best = null;
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+      const p = P(Math.floor(q.x) + dx + 0.5, Math.floor(q.y) + dy + 0.5);
+      if (spawnClear(p.x, p.y) && (!best || D(p, q) < D(best, q))) best = p;
+    }
+    if (!best) throw Error('出生槽附近无净空');
+    return best;
+  }
+  for (const k of Object.keys(DEF_SPAWN_FOR)) DEF_SPAWN_FOR[k] = MAP.nav.defSpawnFor[k].map(([x, y]) => fix(P(x, y)));
+  for (const q of [...ATK_SPAWN, ...DEF_SPAWN]) Object.assign(q, fix(q));
+}
+
 function fixStaging() {
   const spawn = P(ATK_SPAWN.reduce((a, q) => a + q.x, 0) / ATK_SPAWN.length, ATK_SPAWN.reduce((a, q) => a + q.y, 0) / ATK_SPAWN.length);
   for (const k of ['A', 'B']) {
@@ -1135,6 +1159,7 @@ function buildNav() {
   }
   PROBES = genProbes();
   fixStaging();
+  fixSpawns();
   CLEAR_PTS = {};
   for (const k of ['A', 'B']) CLEAR_PTS[k] = [...HOLDS[k].main.slice(0, 5), ...HOLDS[k].link.slice(0, 4), ...N.clearExtra[k].map(pt)].map(p => P(p.x, p.y));
   buildExposure();
@@ -2102,8 +2127,8 @@ function mollyPath(p, at) {
   return path;
 }
 const legalMolly = (p, at) => !!mollyRoute(p, at);
-const canDeploy = (p, type) => G.time >= p.throwUntil ||
-  (type === 'smoke' && p.role === 'ctrl' && p.throwType === 'smoke');
+const canDeploy = (p, type) => G.time >= p.dashUntil && (G.time >= p.throwUntil ||
+  (type === 'smoke' && p.role === 'ctrl' && p.throwType === 'smoke'));
 // 独立核验最终落点，避免把相邻的实墙格当作多堵墙。
 function multiWallThrow(p, to, pLen) {
   const n = Math.ceil(D(p, to) * 5);
@@ -2124,7 +2149,7 @@ function throwUtil(p, type, target, why = 'other') {
   info.util[type] = (info.util[type] || 0) + 1;
   if (p.reloadUntil > G.time) info.reloadThrow++;
   p.util[type]--;
-  if (type === 'dash') { p.dashUntil = G.time + UTIL.dash.dur; return true; }
+  if (type === 'dash') { p.bf = null; p.strafeDir = 0; p.dashUntil = G.time + UTIL.dash.dur; return true; }
   const err = (1 - p.st.util / 100) * 2 + 0.25 + (route?.mode === 'bank' ? 0.35 : route?.mode === 'arc' ? 0.15 : 0);
   const a = rng() * Math.PI * 2, e = rng() * err;
   let to = P(target.x + Math.cos(a) * e, target.y + Math.sin(a) * e);
@@ -2321,7 +2346,13 @@ function setTask(p, t) {
 }
 function goTask(pos, aim, label, mode = 'auto', extra = {}) { return { kind: 'go', pos: P(pos.x, pos.y), aim: aim ? P(aim.x, aim.y) : null, label, mode, ...extra }; }
 
+function navGoal(pos) {
+  if (walkP(pos.x, pos.y)) return pos;
+  const [x, y] = nearestWalk(pos.x, pos.y);
+  return P(x + 0.5, y + 0.5);
+}
 function ensurePath(p, pos) {
+  pos = navGoal(pos);
   if (!p.pathGoal || D(p.pathGoal, pos) > 0.6 || G.time - p.pathT > 5 || !p.path) {
     const expW = p.team !== G.atk && G.spike.state !== 'planted' ? 2.5 : 0;
     NAV_TEAM = smokeOK(p) ? -1 : p.team;
@@ -2402,7 +2433,7 @@ function spliceDetour(p, q, allowBack = false) {
 }
 
 function stepMove(p, pos, speed) {
-  if (!walkP(pos.x, pos.y)) { const [wx, wy] = nearestWalk(pos.x, pos.y); pos = P(wx + 0.5, wy + 0.5); }
+  pos = navGoal(pos);
   if (pos === p.escape?.goal) {
     p.pathGoal = null;
     p.path = [pos];
@@ -2815,7 +2846,7 @@ function pickupTick(p, now) {
       return;
     }
   }
-  if (now < p.pickT || !G.drops.length || G.phase !== 'live') return;
+  if (now < p.dashUntil || now < p.pickT || !G.drops.length || G.phase !== 'live') return;
   p.pickT = now + 0.5;
   if (p.planting || p.defusing || p.saving || p.blastEsc || RULES.roundTime - G.t < 5 && G.spike.state !== 'planted') return;
   const dry = p.mag + p.ammo <= 0 || p.dry;
@@ -3205,7 +3236,7 @@ function playerUpdate(p) {
       ? (d > 17 ? 2 : 3) : w.type === 'smg' && d > 12 && nVis === 1 && now >= tgt.tagUntil ? 6 : w.mag;
     if (!op && now >= p.baitOpUntil && !p.strafeDir && !p.planting && !p.defusing && !p.dodge &&
       now >= p.switchUntil && !reloading && now >= sp.ready + (confirm ? 0.016 : 0) &&
-      now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
+      now >= p.dashUntil && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
       Math.abs(adiff(p.aim, wantAim)) < (confirm ? 0.055 : 0.16) && !(moveTo && w.type === 'sniper')) {
       if (p.spray + 1 < burst || now - p.lastShotT >= recoilReset(w)) {
         if (!los(p, tgt)) {
@@ -3259,13 +3290,13 @@ function playerUpdate(p) {
       } else if (p.bf && now < p.bf.until) {
         // 听声打烟：对着烟里脚步的位置扫一小串
         wantAim = ang(p, p.bf.c); p.intent = p.bf.spike ? '穿烟压拆' : '对烟里的脚步开枪';
-        if (now >= p.throwUntil && now >= (p.nextShot || 0) && p.mag > 0 && !p.reloadUntil &&
+        if (now >= p.dashUntil && now >= p.throwUntil && now >= (p.nextShot || 0) && p.mag > 0 && !p.reloadUntil &&
             (!p.bf.spike || Math.abs(adiff(p.aim, wantAim)) < 0.25)) fireBlind(p, p.bf.c);
       } else {
         // 用听到的起拆时间估算半拆，不查询烟内是否仍有人拆。
         const age = now - p.tapReport;
         if (p.team === G.atk && G.spike.state === 'planted' && age > 0.25 && age < RULES.defuseTime &&
-            (p.tapBurst < p.tapReport || (age >= RULES.defuseHalf && p.tapBurst < p.tapReport + RULES.defuseHalf)) && now >= p.throwUntil && !p.reloadUntil && p.mag > 0 &&
+            (p.tapBurst < p.tapReport || (age >= RULES.defuseHalf && p.tapBurst < p.tapReport + RULES.defuseHalf)) && now >= p.dashUntil && now >= p.throwUntil && !p.reloadUntil && p.mag > 0 &&
             smokeAt(G.spike.x, G.spike.y) && D(p, G.spike) < 19 && losGrid(p.x, p.y, G.spike.x, G.spike.y)) {
           p.tapBurst = now;
           p.bf = { spike: true, c: P(G.spike.x, G.spike.y), until: now + (age >= RULES.defuseHalf ? 0.7 : 0.45) };
@@ -3431,10 +3462,10 @@ function playerUpdate(p) {
             const cover = free && !tr && t.kind === 'go' && hiddenHold(p, t, d);
             if (cover) {
               micro = cover; mode = 'run'; wantAim = ang(p, t.aim);
-            } else if (t.kind === 'plant' && d < 0.5 && isPlantable(p.x, p.y) && G.spike.carrier === p.id) {
+            } else if (now >= p.dashUntil && t.kind === 'plant' && d < 0.5 && isPlantable(p.x, p.y) && G.spike.carrier === p.id) {
               p.planting = true; p.plantProg = 0; p.intent = '下包中';
               noise(p, 25, 'heard');
-            } else if (t.kind === 'defuse' && D(p, G.spike) < 0.9 && G.spike.state === 'planted') {
+            } else if (now >= p.dashUntil && t.kind === 'defuse' && D(p, G.spike) < 0.9 && G.spike.state === 'planted') {
               if (now < G.spike.baitUntil) p.intent = '假拆后架枪';
               else if (G.spike.defuser == null) {
                 const safeTime = spikeLeft() > RULES.defuseTime + 5;
@@ -3481,6 +3512,14 @@ function playerUpdate(p) {
     G.spike.defProg += DT;
     if (G.spike.defProg >= RULES.defuseTime) { defuseSpike(p); return; }
   }
+  if (op) { micro = op.q; mode = 'run'; wantAim = op.a; p.intent = op.swing ? '听狙声大拉' : '晃身骗狙'; }
+  if (p.bolt && now < p.bolt.until && p.weapon === 'longbow' && !p.saving && !p.blastEsc &&
+      !p.planting && !p.defusing && !blind && !inEnemyMolly(p) && !mollyUrgent(p)) {
+    taskMove = false; micro = null;
+    moveTo = D(p, p.bolt.back) > 0.25 ? p.bolt.back : null;
+    if (moveTo && clearLine(p.x, p.y, moveTo.x, moveTo.y)) { micro = moveTo; moveTo = null; }
+    mode = 'run'; wantAim = p.bolt.angle; p.intent = '收身拉栓';
+  }
   // ---- 准星摆放：按搜点顺序预瞄（平滑 / 分段） ----
   if (taskMove && moveTo && !p.task.interrupt && !p.pick && G.phase === 'live' && wantAim === null) {
     // 换任务先刷新路径，避免切角横步仍沿上一条路线。
@@ -3496,7 +3535,7 @@ function playerUpdate(p) {
       if (pa.label) p.intent = pa.label;
     }
   }
-  if (op) { micro = op.q; mode = 'run'; wantAim = op.a; p.intent = op.swing ? '听狙声大拉' : '晃身骗狙'; }
+
   if (taskMove && moveTo && free && p.preAimT === now && mode === 'walk' && !p.seg && p.path?.length) {
     const n = p.path[0], q = offsetLine(p, p.preAimA, false);
     if (q && D(p, n) > 1 && clearLine(q.x, q.y, n.x, n.y)) p.path.unshift(q);
@@ -3504,12 +3543,6 @@ function playerUpdate(p) {
   if (taskMove && moveTo && mode === 'walk' && now < p.maskUntil && !p.pick && !p.seg && !p.saving &&
       nearestContactDist(p, 2) > 7) {
     masked = true; mode = 'run'; p.intent = '借声过点';
-  }
-  if (p.bolt && now < p.bolt.until && p.weapon === 'longbow' && !p.saving && !p.blastEsc &&
-      !p.planting && !p.defusing && !blind && !inEnemyMolly(p) && !mollyUrgent(p)) {
-    micro = null;
-    moveTo = D(p, p.bolt.back) > 0.25 ? p.bolt.back : null;
-    mode = 'run'; wantAim = p.bolt.angle; p.intent = '收身拉栓';
   }
   // 已收到的通视报点若无人照看，回撤、回防或等烟时先转向来敌。
   const threat = !tgt && !blind && openThreat(p, 22);
@@ -4457,9 +4490,12 @@ function initDefense(br, team) {
   }
   br.area = area;
   // 按分工把人放到靠近目标区域的出生位
-  const SF = MAP.nav.defSpawnFor, spawnFor = { A: SF.A.map(q => P(q[0], q[1])), B: SF.B.map(q => P(q[0], q[1])), mid: SF.mid.map(q => P(q[0], q[1])) };
+  function place(p, q) {
+    p.x = q.x; p.y = q.y; p.lastPos = P(p.x, p.y);
+    p.px = p.x; p.py = p.y; p.path = null; p.pathGoal = null;
+  }
   const cnt = { A: 0, B: 0, mid: 0 };
-  for (const p of ps) { const a = area[p.id]; const sp = spawnFor[a][cnt[a]++ % 3]; p.x = sp.x; p.y = sp.y; p.trail = []; }
+  for (const p of ps) { const a = area[p.id]; const sp = DEF_SPAWN_FOR[a][cnt[a]++ % 3]; place(p, sp); p.trail = []; }
   const usedHolds = [];
   for (const p of ps) {
     const a = area[p.id];
@@ -4523,7 +4559,7 @@ function initDefense(br, team) {
       if (d <= left) { cur = P(q.x, q.y); left -= d; }
       else { cur = P(cur.x + (q.x - cur.x) * left / d, cur.y + (q.y - cur.y) * left / d); left = 0; }
     }
-    if (walkP(cur.x, cur.y)) { p.x = cur.x; p.y = cur.y; p.path = null; p.lastPos = P(p.x, p.y); }
+    if (walkP(cur.x, cur.y)) place(p, cur);
   }
   // 前顶拿信息：对手越喜欢慢默认越值得顶；上几次顶出去吃亏就收敛
   br.fwd = null; br.shifted = false;
@@ -6263,6 +6299,7 @@ function drawPlayer(g, p, now) {
     line(0, -11, dx * length, -11 + dy * length, 0.9, light + 'bf');
   }
   const gun = () => {
+    if (now < p.dashUntil) return;
     g.save(); g.translate(0, -11); g.rotate(axis - punch * 0.28 + (p.reloadUntil ? 0.85 : 0));
     const len = { sniper: 16, rifle: 12, smg: 9, pistol: 7 }[WEAPONS[p.weapon].type];
     line(1, 0, len, 0, 2.4, '#122128');

@@ -493,8 +493,8 @@ function mollyPath(p, at) {
   return path;
 }
 const legalMolly = (p, at) => !!mollyRoute(p, at);
-const canDeploy = (p, type) => G.time >= p.throwUntil ||
-  (type === 'smoke' && p.role === 'ctrl' && p.throwType === 'smoke');
+const canDeploy = (p, type) => G.time >= p.dashUntil && (G.time >= p.throwUntil ||
+  (type === 'smoke' && p.role === 'ctrl' && p.throwType === 'smoke'));
 // 独立核验最终落点，避免把相邻的实墙格当作多堵墙。
 function multiWallThrow(p, to, pLen) {
   const n = Math.ceil(D(p, to) * 5);
@@ -515,7 +515,7 @@ function throwUtil(p, type, target, why = 'other') {
   info.util[type] = (info.util[type] || 0) + 1;
   if (p.reloadUntil > G.time) info.reloadThrow++;
   p.util[type]--;
-  if (type === 'dash') { p.dashUntil = G.time + UTIL.dash.dur; return true; }
+  if (type === 'dash') { p.bf = null; p.strafeDir = 0; p.dashUntil = G.time + UTIL.dash.dur; return true; }
   const err = (1 - p.st.util / 100) * 2 + 0.25 + (route?.mode === 'bank' ? 0.35 : route?.mode === 'arc' ? 0.15 : 0);
   const a = rng() * Math.PI * 2, e = rng() * err;
   let to = P(target.x + Math.cos(a) * e, target.y + Math.sin(a) * e);

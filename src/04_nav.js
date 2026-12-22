@@ -327,6 +327,30 @@ function genProbes() {
   return out;
 }
 // 进攻方集合点：离入口最近、且包点防守位看不到的位置
+const DEF_SPAWN_FOR = { A: [], B: [], mid: [] };
+function spawnClear(x, y, r = 0.35) {
+  if (!walkP(x, y)) return false;
+  for (let i = 0; i < 16; i++) {
+    const a = i * Math.PI / 8;
+    if (!walkP(x + r * Math.cos(a), y + r * Math.sin(a))) return false;
+  }
+  return true;
+}
+function fixSpawns() {
+  function fix(q) {
+    if (spawnClear(q.x, q.y)) return q;
+    let best = null;
+    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+      const p = P(Math.floor(q.x) + dx + 0.5, Math.floor(q.y) + dy + 0.5);
+      if (spawnClear(p.x, p.y) && (!best || D(p, q) < D(best, q))) best = p;
+    }
+    if (!best) throw Error('出生槽附近无净空');
+    return best;
+  }
+  for (const k of Object.keys(DEF_SPAWN_FOR)) DEF_SPAWN_FOR[k] = MAP.nav.defSpawnFor[k].map(([x, y]) => fix(P(x, y)));
+  for (const q of [...ATK_SPAWN, ...DEF_SPAWN]) Object.assign(q, fix(q));
+}
+
 function fixStaging() {
   const spawn = P(ATK_SPAWN.reduce((a, q) => a + q.x, 0) / ATK_SPAWN.length, ATK_SPAWN.reduce((a, q) => a + q.y, 0) / ATK_SPAWN.length);
   for (const k of ['A', 'B']) {
@@ -459,6 +483,7 @@ function buildNav() {
   }
   PROBES = genProbes();
   fixStaging();
+  fixSpawns();
   CLEAR_PTS = {};
   for (const k of ['A', 'B']) CLEAR_PTS[k] = [...HOLDS[k].main.slice(0, 5), ...HOLDS[k].link.slice(0, 4), ...N.clearExtra[k].map(pt)].map(p => P(p.x, p.y));
   buildExposure();

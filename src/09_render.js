@@ -267,6 +267,7 @@ function drawPlayer(g, p, now) {
     line(0, -11, dx * length, -11 + dy * length, 0.9, light + 'bf');
   }
   const gun = () => {
+    if (now < p.dashUntil) return;
     g.save(); g.translate(0, -11); g.rotate(axis - punch * 0.28 + (p.reloadUntil ? 0.85 : 0));
     const len = { sniper: 16, rifle: 12, smg: 9, pistol: 7 }[WEAPONS[p.weapon].type];
     line(1, 0, len, 0, 2.4, '#122128');

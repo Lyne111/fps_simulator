@@ -14,7 +14,13 @@ function setTask(p, t) {
 }
 function goTask(pos, aim, label, mode = 'auto', extra = {}) { return { kind: 'go', pos: P(pos.x, pos.y), aim: aim ? P(aim.x, aim.y) : null, label, mode, ...extra }; }
 
+function navGoal(pos) {
+  if (walkP(pos.x, pos.y)) return pos;
+  const [x, y] = nearestWalk(pos.x, pos.y);
+  return P(x + 0.5, y + 0.5);
+}
 function ensurePath(p, pos) {
+  pos = navGoal(pos);
   if (!p.pathGoal || D(p.pathGoal, pos) > 0.6 || G.time - p.pathT > 5 || !p.path) {
     const expW = p.team !== G.atk && G.spike.state !== 'planted' ? 2.5 : 0;
     NAV_TEAM = smokeOK(p) ? -1 : p.team;
@@ -95,7 +101,7 @@ function spliceDetour(p, q, allowBack = false) {
 }
 
 function stepMove(p, pos, speed) {
-  if (!walkP(pos.x, pos.y)) { const [wx, wy] = nearestWalk(pos.x, pos.y); pos = P(wx + 0.5, wy + 0.5); }
+  pos = navGoal(pos);
   if (pos === p.escape?.goal) {
     p.pathGoal = null;
     p.path = [pos];
@@ -508,7 +514,7 @@ function pickupTick(p, now) {
       return;
     }
   }
-  if (now < p.pickT || !G.drops.length || G.phase !== 'live') return;
+  if (now < p.dashUntil || now < p.pickT || !G.drops.length || G.phase !== 'live') return;
   p.pickT = now + 0.5;
   if (p.planting || p.defusing || p.saving || p.blastEsc || RULES.roundTime - G.t < 5 && G.spike.state !== 'planted') return;
   const dry = p.mag + p.ammo <= 0 || p.dry;
@@ -898,7 +904,7 @@ function playerUpdate(p) {
       ? (d > 17 ? 2 : 3) : w.type === 'smg' && d > 12 && nVis === 1 && now >= tgt.tagUntil ? 6 : w.mag;
     if (!op && now >= p.baitOpUntil && !p.strafeDir && !p.planting && !p.defusing && !p.dodge &&
       now >= p.switchUntil && !reloading && now >= sp.ready + (confirm ? 0.016 : 0) &&
-      now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
+      now >= p.dashUntil && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
       Math.abs(adiff(p.aim, wantAim)) < (confirm ? 0.055 : 0.16) && !(moveTo && w.type === 'sniper')) {
       if (p.spray + 1 < burst || now - p.lastShotT >= recoilReset(w)) {
         if (!los(p, tgt)) {
@@ -952,13 +958,13 @@ function playerUpdate(p) {
       } else if (p.bf && now < p.bf.until) {
         // 听声打烟：对着烟里脚步的位置扫一小串
         wantAim = ang(p, p.bf.c); p.intent = p.bf.spike ? '穿烟压拆' : '对烟里的脚步开枪';
-        if (now >= p.throwUntil && now >= (p.nextShot || 0) && p.mag > 0 && !p.reloadUntil &&
+        if (now >= p.dashUntil && now >= p.throwUntil && now >= (p.nextShot || 0) && p.mag > 0 && !p.reloadUntil &&
             (!p.bf.spike || Math.abs(adiff(p.aim, wantAim)) < 0.25)) fireBlind(p, p.bf.c);
       } else {
         // 用听到的起拆时间估算半拆，不查询烟内是否仍有人拆。
         const age = now - p.tapReport;
         if (p.team === G.atk && G.spike.state === 'planted' && age > 0.25 && age < RULES.defuseTime &&
-            (p.tapBurst < p.tapReport || (age >= RULES.defuseHalf && p.tapBurst < p.tapReport + RULES.defuseHalf)) && now >= p.throwUntil && !p.reloadUntil && p.mag > 0 &&
+            (p.tapBurst < p.tapReport || (age >= RULES.defuseHalf && p.tapBurst < p.tapReport + RULES.defuseHalf)) && now >= p.dashUntil && now >= p.throwUntil && !p.reloadUntil && p.mag > 0 &&
             smokeAt(G.spike.x, G.spike.y) && D(p, G.spike) < 19 && losGrid(p.x, p.y, G.spike.x, G.spike.y)) {
           p.tapBurst = now;
           p.bf = { spike: true, c: P(G.spike.x, G.spike.y), until: now + (age >= RULES.defuseHalf ? 0.7 : 0.45) };
@@ -1124,10 +1130,10 @@ function playerUpdate(p) {
             const cover = free && !tr && t.kind === 'go' && hiddenHold(p, t, d);
             if (cover) {
               micro = cover; mode = 'run'; wantAim = ang(p, t.aim);
-            } else if (t.kind === 'plant' && d < 0.5 && isPlantable(p.x, p.y) && G.spike.carrier === p.id) {
+            } else if (now >= p.dashUntil && t.kind === 'plant' && d < 0.5 && isPlantable(p.x, p.y) && G.spike.carrier === p.id) {
               p.planting = true; p.plantProg = 0; p.intent = '下包中';
               noise(p, 25, 'heard');
-            } else if (t.kind === 'defuse' && D(p, G.spike) < 0.9 && G.spike.state === 'planted') {
+            } else if (now >= p.dashUntil && t.kind === 'defuse' && D(p, G.spike) < 0.9 && G.spike.state === 'planted') {
               if (now < G.spike.baitUntil) p.intent = '假拆后架枪';
               else if (G.spike.defuser == null) {
                 const safeTime = spikeLeft() > RULES.defuseTime + 5;
@@ -1174,6 +1180,14 @@ function playerUpdate(p) {
     G.spike.defProg += DT;
     if (G.spike.defProg >= RULES.defuseTime) { defuseSpike(p); return; }
   }
+  if (op) { micro = op.q; mode = 'run'; wantAim = op.a; p.intent = op.swing ? '听狙声大拉' : '晃身骗狙'; }
+  if (p.bolt && now < p.bolt.until && p.weapon === 'longbow' && !p.saving && !p.blastEsc &&
+      !p.planting && !p.defusing && !blind && !inEnemyMolly(p) && !mollyUrgent(p)) {
+    taskMove = false; micro = null;
+    moveTo = D(p, p.bolt.back) > 0.25 ? p.bolt.back : null;
+    if (moveTo && clearLine(p.x, p.y, moveTo.x, moveTo.y)) { micro = moveTo; moveTo = null; }
+    mode = 'run'; wantAim = p.bolt.angle; p.intent = '收身拉栓';
+  }
   // ---- 准星摆放：按搜点顺序预瞄（平滑 / 分段） ----
   if (taskMove && moveTo && !p.task.interrupt && !p.pick && G.phase === 'live' && wantAim === null) {
     // 换任务先刷新路径，避免切角横步仍沿上一条路线。
@@ -1189,7 +1203,7 @@ function playerUpdate(p) {
       if (pa.label) p.intent = pa.label;
     }
   }
-  if (op) { micro = op.q; mode = 'run'; wantAim = op.a; p.intent = op.swing ? '听狙声大拉' : '晃身骗狙'; }
+
   if (taskMove && moveTo && free && p.preAimT === now && mode === 'walk' && !p.seg && p.path?.length) {
     const n = p.path[0], q = offsetLine(p, p.preAimA, false);
     if (q && D(p, n) > 1 && clearLine(q.x, q.y, n.x, n.y)) p.path.unshift(q);
@@ -1197,12 +1211,6 @@ function playerUpdate(p) {
   if (taskMove && moveTo && mode === 'walk' && now < p.maskUntil && !p.pick && !p.seg && !p.saving &&
       nearestContactDist(p, 2) > 7) {
     masked = true; mode = 'run'; p.intent = '借声过点';
-  }
-  if (p.bolt && now < p.bolt.until && p.weapon === 'longbow' && !p.saving && !p.blastEsc &&
-      !p.planting && !p.defusing && !blind && !inEnemyMolly(p) && !mollyUrgent(p)) {
-    micro = null;
-    moveTo = D(p, p.bolt.back) > 0.25 ? p.bolt.back : null;
-    mode = 'run'; wantAim = p.bolt.angle; p.intent = '收身拉栓';
   }
   // 已收到的通视报点若无人照看，回撤、回防或等烟时先转向来敌。
   const threat = !tgt && !blind && openThreat(p, 22);

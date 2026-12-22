@@ -774,9 +774,12 @@ function initDefense(br, team) {
   }
   br.area = area;
   // 按分工把人放到靠近目标区域的出生位
-  const SF = MAP.nav.defSpawnFor, spawnFor = { A: SF.A.map(q => P(q[0], q[1])), B: SF.B.map(q => P(q[0], q[1])), mid: SF.mid.map(q => P(q[0], q[1])) };
+  function place(p, q) {
+    p.x = q.x; p.y = q.y; p.lastPos = P(p.x, p.y);
+    p.px = p.x; p.py = p.y; p.path = null; p.pathGoal = null;
+  }
   const cnt = { A: 0, B: 0, mid: 0 };
-  for (const p of ps) { const a = area[p.id]; const sp = spawnFor[a][cnt[a]++ % 3]; p.x = sp.x; p.y = sp.y; p.trail = []; }
+  for (const p of ps) { const a = area[p.id]; const sp = DEF_SPAWN_FOR[a][cnt[a]++ % 3]; place(p, sp); p.trail = []; }
   const usedHolds = [];
   for (const p of ps) {
     const a = area[p.id];
@@ -840,7 +843,7 @@ function initDefense(br, team) {
       if (d <= left) { cur = P(q.x, q.y); left -= d; }
       else { cur = P(cur.x + (q.x - cur.x) * left / d, cur.y + (q.y - cur.y) * left / d); left = 0; }
     }
-    if (walkP(cur.x, cur.y)) { p.x = cur.x; p.y = cur.y; p.path = null; p.lastPos = P(p.x, p.y); }
+    if (walkP(cur.x, cur.y)) place(p, cur);
   }
   // 前顶拿信息：对手越喜欢慢默认越值得顶；上几次顶出去吃亏就收敛
   br.fwd = null; br.shifted = false;
