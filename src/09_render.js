@@ -215,7 +215,7 @@ function pickAt(e) {
 }
 
 // v14 站位图：防守架点按前点 / 后点 / 过点 / 裸位画出来，给人核对用。鼠标指着看坐标，放大后全部显示坐标
-const TIER_UI = { front: ['前点', '#ff8a2b'], back: ['后点', '#3fa2ff'], cross: ['过点', '#ffffff'], bare: ['裸位', '#8d8d8d'] };
+const TIER_UI = { front: ['前点', '#ff8a2b'], back: ['后点', '#3fa2ff'], cross: ['过点', '#ffffff'], bare: ['裸位', '#8d8d8d'], peek: ['peek', '#c77dff'] };
 function drawSpots(g) {
   const all = new Map(); // 同一格有多种用途时，前点 / 后点优先于过点
   const add = (h, use) => { const k = h.x + ',' + h.y, o = all.get(k); if (o) o.use.push(use); else all.set(k, { h, use: [use] }); };
@@ -227,6 +227,8 @@ function drawSpots(g) {
     for (const e of ['main', 'link']) for (const h of H.pass[e]) add(h, '残血架' + E[e].name + '过点');
   }
   for (const h of HOLDS.mid) add(h, '架中路');
+  // peek 位：藏身点单独画，短线指向探头点
+  const pk = {}; for (const k in PEEKS) for (const h of PEEKS[k]) { const id = 'p' + h.x + ',' + h.y, nm = CTRL_SPOTS[k] ? '攻方控图 ' + CTRL_SPOTS[k].name : k === 'mid/mid' ? '守方看中路' : '守方看' + SITES[k[0]].entries[k.slice(2)].name; if (pk[id]) pk[id].use.push(nm); else all.set(id, pk[id] = { h, use: [nm] }); }
   let hov = null, bd = 14;
   const big = R.cam.z > R.fit.z * 1.6;
   g.textAlign = 'center'; g.font = '700 11px system-ui, sans-serif';
@@ -234,6 +236,7 @@ function drawSpots(g) {
     const [x, y] = toScreen(o.h.x, o.h.y, 0.05), r = big ? 7 : 5;
     o.x = x; o.y = y;
     if (R.mouse) { const d = Math.hypot(x - R.mouse[0], y - R.mouse[1]); if (d < bd) { bd = d; hov = o; } }
+    if (o.h.to) { const [tx, ty] = toScreen(o.h.to.x, o.h.to.y, 0.05); g.strokeStyle = TIER_UI.peek[1]; g.lineWidth = 2; g.beginPath(); g.moveTo(x, y); g.lineTo(tx, ty); g.stroke(); }
     g.fillStyle = TIER_UI[o.h.tier][1]; g.strokeStyle = 'rgba(20,14,10,0.85)'; g.lineWidth = 1.5;
     g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y); g.closePath(); g.fill(); g.stroke();
   }
@@ -242,7 +245,7 @@ function drawSpots(g) {
   if (hov) tag(clamp(hov.x, 130, R.w - 130), hov.y - 14, `${TIER_UI[hov.h.tier][0]} (${hov.h.x}, ${hov.h.y}) · ${hov.use.join('、')}${hov.h.front === undefined ? '' : ` · 看得到前半点 ${Math.round(hov.h.front * 100)}%`}`);
   g.textAlign = 'left'; g.font = '600 12px system-ui, sans-serif';
   let lx = 14; const ly = R.h - 42;
-  g.fillStyle = 'rgba(20,14,10,0.7)'; g.fillRect(6, ly - 14, 4 * 58 + 8, 22);
+  g.fillStyle = 'rgba(20,14,10,0.7)'; g.fillRect(6, ly - 14, 5 * 58 + 8, 22);
   for (const k in TIER_UI) { g.fillStyle = TIER_UI[k][1]; g.fillRect(lx, ly - 8, 10, 10); g.fillStyle = '#fff'; g.fillText(TIER_UI[k][0], lx + 15, ly + 2); lx += 58; }
 }
 

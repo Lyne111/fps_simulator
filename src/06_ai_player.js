@@ -192,7 +192,7 @@ function visibleEnemyCount(p) { let n = 0; for (const id in p.spot) if (p.spot[i
 
 // 没有交火目标时的视线方向：最近情报 > 未检查的常见点位 > 任务朝向 > 移动方向
 function idleAim(p, moveDir, arrived) {
-  if (p.jig && p.jig.aim && (!p.jig.out || D(p, p.jig.to) < 3)) return ang(p, p.jig.aim);
+  if (p.jig && p.jig.st !== 'go') return p.jig.st === 'wait' ? p.jig.s.edge : ang(p, p.jig.s.aim);
   const now = G.time;
   // 对方刚躲回去：准星停在他消失的那条墙边
   if (p.lastEnemy && now - p.lastEnemy.t < 2.2) return losGrid(p.x, p.y, p.lastEnemy.x, p.lastEnemy.y) ? ang(p, p.lastEnemy) : edgeOf(p, p.lastEnemy).a;
@@ -228,6 +228,7 @@ function idleAim(p, moveDir, arrived) {
     }
   }
   // 架枪：保持对准自己的角度
+  if (arrived && p.task && p.task.peek && D(p, p.task.pos) < 0.6) return p.task.peek.edge; // 藏在掩体后：准星压在对方会出来的墙边
   if (arrived && p.task && p.task.aim) return ang(p, p.task.aim);
   const pts = G.clearPts[p.team];
   if (pts && pts.length && moveDir !== null) {
@@ -347,6 +348,7 @@ function playerUpdate(p) {
   if (now - p.trailT > 0.25) { p.trail.push(P(p.x, p.y)); if (p.trail.length > 16) p.trail.shift(); p.trailT = now; }
   if (p.reloadUntil && now >= p.reloadUntil) finishReload(p);
   readyTick(p);
+  if (p.jig && p.jig.st !== 'go' && D(p, p.jig.s) > 1.8) p.jig = null; // 被别的事（躲火、补枪）带走了：这次 peek 作废
   pickupTick(p, now);
   const blind = now < p.blindUntil;
   if (p.flashRec && now >= p.flashRec.until) {
@@ -376,7 +378,7 @@ function playerUpdate(p) {
     if (p.trade && p.trade.act === 'swing') p.swT = now; // 是拉出来补枪的：补到底
     p.trade = null; p.chase = null;
     wantAim = ang(p, tgt);
-    const dm = !p.planting && !p.defusing && now - (p.swT || -9) > 1.5 ? duelMove(p, tgt) : null;
+    const dm = !p.planting && !p.defusing && !(p.jig && peekHides(p, tgt)) && now - (p.swT || -9) > 1.5 ? duelMove(p, tgt) : null;
     // 下包中看到人：对方没发现我且不近，或者快下完、有队友掩护 → 继续下
     if (p.planting) {
       const spotted = tgt.spot[p.id] && tgt.spot[p.id].vis;
@@ -397,12 +399,8 @@ function playerUpdate(p) {
         p.intent = p.dry ? '没子弹撤退' : reloading ? '换弹撤退' : '残血撤退';
       } else if (stallBack(p, tgt)) {
         moveTo = p.stall.back; mode = 'run'; p.intent = '别对，退出视线';
-      } else if (p.jig && D(p, tgt) > 5) {
-        // 小拉看到人：报点然后收回，不硬对枪
-        if (!p.jig.seen) { p.jig.seen = true; if (!p.jig.info) { p.jig.info = true; G.rinfo.jigInfo++; } p.jig.peekUntil = 0; log(`${p.name} 小拉看到 ${tgt.name}（${zoneName(tgt.x, tgt.y)}）`, 'call', p.team); }
-        p.jig.out = false; moveTo = p.jig.pre || p.jig.back; mode = 'run';
-        if (p.jig.pre && D(p, p.jig.pre) < 0.3) p.jig.home = true;
-        p.intent = '小拉看到人，收回';
+      } else if (p.jig && peekHides(p, tgt)) {
+        moveTo = peekSeen(p, tgt); mode = 'run'; // 报点然后缩回，不硬对枪
       } else if (now < p.dashUntil && p.task && p.task.entry) {
         moveTo = p.task.pos; mode = 'run';
         p.intent = '疾冲进点';
@@ -539,37 +537,10 @@ function playerUpdate(p) {
             if (why) p.chase = { x: p.lastEnemy.x, y: p.lastEnemy.y, until: now + 2.5 };
           }
           const t = curTask(p);
-          if (p.jig) {
-            // 前探小拉：静步摸到咽喉边，探出看一眼（或骗一枪），再跑回控图位
-            const J = p.jig;
-            if (J.out && !J.atPre) {
-              moveTo = J.pre; mode = 'walk'; p.intent = '静步摸到拐角';
-              if (D(p, J.pre) < 0.3) { J.atPre = true; J.waitUntil = now + rr(0.3, 0.8); }
-            } else if (J.out && now < J.waitUntil) { moveTo = null; p.intent = '准备小拉'; }
-            else if (J.out) {
-              moveTo = J.to; mode = 'run'; p.intent = '小拉'; p.jiggle = { until: now + 0.5 };
-              if (D(p, J.to) < 0.3) { J.out = false; J.peekUntil = now + rr(0.05, 0.15); }
-            } else if (J.peekUntil && now < J.peekUntil) { moveTo = null; p.intent = '小拉看点'; p.jiggle = { until: now + 0.5 }; }
-            else if (!J.home) {
-              moveTo = D(p, J.pre) > 0.3 ? J.pre : J.back; mode = 'run'; p.intent = '小拉收回';
-              if (D(p, J.pre) < 2.5) p.jiggle = { until: now + 0.3 };
-              if (D(p, J.pre) <= 0.3) J.home = true;
-            } else { moveTo = J.back; mode = 'walk'; p.intent = '回到控图位'; }
-            if (!J.info && contactsFor(p, now - J.t0).some(c => D(c, J.to) < 22)) { J.info = true; G.rinfo.jigInfo++; }
-            if (J.home && D(p, J.back) < 0.3) { p.jig = null; p.jiggle = null; }
-          } else if (t && t.jiggle && t.lane && PROBES[t.lane] && G.spike.state !== 'planted' && D(p, t.pos) < 0.4 && (!isHurt(p) || alive(p.team).length === 1)) { // 残血不主动小拉
-            if (!p.nextJig) p.nextJig = now + rr(3, 7);
-            else if (now > p.nextJig) {
-              const near = contactsFor(p, 4).some(c => D(c, p) < 10);
-              // v14 有理由才小拉：这一路没消息了、有人能补；先看近的，近的补不到再看远的
-              const q = near ? null : PROBES[t.lane].find(q => travelDist(p, q) < 14 && jigWhy(p, q));
-              p.nextJig = now + (q ? rr(10, 16) * (1.5 - p.st.sense / 100) : 2);
-              if (q) {
-                p.jig = { to: P(q.x, q.y), pre: q.pre, aim: q.aim, back: P(p.x, p.y), out: true, t0: now }; G.rinfo.jig++;
-              }
-            }
-          }
-          if (t && !p.jig) {
+          if (!p.jig && t && (t.peek || p.team !== G.atk)) peekStart(p, t);
+          if (p.jig) { const m = peekStep(p); if (m) { moveTo = m.pos; mode = m.mode; } }
+          if (curTask(p) && !p.jig) {
+            const t = curTask(p);
             const d = D(p, t.pos);
             if (t.kind === 'plant' && d < 0.5 && isPlantable(p.x, p.y) && G.spike.carrier === p.id) {
               p.planting = true; p.plantProg = 0; p.intent = '下包中'; if (alive(p.team).length > 1) sayOnce(p.team, p, '我下包，看着我', 'spike', 'plant', 8);
@@ -637,7 +608,7 @@ function playerUpdate(p) {
     G.v7.covN++; if (coverScore(p.x | 0, p.y | 0) >= 1) G.v7.covY++;
   }
   // 脚步声：跑动有声，静步无声
-  if (p.speed > RULES.walkSpeed + 0.3) {
+  if (p.speed > RULES.walkSpeed + 0.3 && !p.jig) { // 掩体边横移一两步不算脚步声
     p.stepT += DT;
     if (p.stepT > 0.33) {
       p.stepT = 0; p.ringN = (p.ringN || 0) + 1;

@@ -313,9 +313,3 @@ function chaseWhy(p) {
   if (why && mate) return why;
   return rng() < (1 - discOf(p) / 100) * 0.2 ? '以为他残了' : '';
 }
-// 小拉的理由：这一路好一阵没消息了，而且有人能补
-function jigWhy(p, q) {
-  if (contactsFor(p, 8).some(c => D(c, q) < 22)) return false;
-  const mate = alive(p.team).some(m => m !== p && D(m, q) < 20 && tradeAngle(m, q) <= 4.2);
-  return mate || rng() < (1 - discOf(p) / 100) * 0.3;
-}

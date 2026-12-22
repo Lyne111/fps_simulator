@@ -311,7 +311,7 @@ function genCrossHolds(k, avoid) {
   for (const h of list) { h.mid = losGrid(h.x, h.y, MID.choke.x, MID.choke.y); h.ent = 'link'; }
   return list.sort((a, b) => b.sc + (b.mid ? 1.5 : 0) - a.sc - (a.mid ? 1.5 : 0)).slice(0, 6);
 }
-let HOLDS = null, CTRL_SPOTS = null, PROBES = null, CLEAR_PTS = null;
+let HOLDS = null, CTRL_SPOTS = null, PEEKS = null, CLEAR_PTS = null;
 // v14.0 过点位：对方从集合点走到包点，只在一小段路上横着露出来（≤ 4 格），整条路上最多看到 8 格
 function genPassHolds(k, ent, avoid) {
   const S = SITES[k], r = S.rect, way = [], path = findPath(S.entries[ent].staging, S.center) || [];
@@ -460,35 +460,69 @@ function genCtrlSpots(rect, target, region, minD, maxD, maxN = 4) {
   for (const c of cands) { if (out.every(o => D(o, c) > 1.8)) out.push(c); if (out.length >= maxN) break; }
   return out;
 }
-// 前探小拉点：每条路咽喉附近（进攻方一侧）能看到最多防守常用位置的格子
-function genProbes() {
-  const tg = [];
-  for (const k of ['A', 'B']) tg.push(...HOLDS[k].main, ...HOLDS[k].link, ...HOLDS[k].both.deep, ...HOLDS[k].both.wide, SITES[k].forward.pos);
-  tg.push(...HOLDS.mid, MID.forward.pos);
-  const CH = { Amain: SITES.A.entries.main, Bmain: SITES.B.entries.main, mid: MID };
-  const out = {};
-  for (const k in CH) {
-    const c = CH[k].choke, dir = CH[k].dir || P(0, 1), tiles = [];
-    for (let y = Math.floor(c.y - 8); y <= c.y + 8; y++) for (let x = Math.floor(c.x - 8); x <= c.x + 8; x++) {
-      if (!walk(x, y)) continue;
-      const q = P(x + 0.5, y + 0.5);
-      if ((q.x - c.x) * dir.x + (q.y - c.y) * dir.y < -0.6 || D(q, c) > 8) continue; // 只在进攻方一侧
-      const seen = tg.filter(t => D(q, t) < 34 && losGrid(q.x, q.y, t.x, t.y));
-      tiles.push({ x: q.x, y: q.y, n: seen.length, seen });
+// ======================= v14.1 peek 位 =======================
+// 一对点：藏身点（贴真掩体，pts 这片区域基本看不到它）+ 探头点（横移 ≤ 1.2 格，能新看到 pts 里一大片）
+const PEEK_STEP = 1.2;
+function peekPairs(bases, pts, opt) {
+  const L = [];
+  for (const b of bases) {
+    if (coverScore(b.x | 0, b.y | 0) < 1) continue;
+    const near = pts.filter(t => D(b, t) < 32), hid = near.filter(t => !losGrid(b.x, b.y, t.x, t.y)), seen = near.length - hid.length;
+    if (seen > opt.maxSeen) continue;
+    // 先用约 14 个取样格挑方向，再数一遍准确的（全数一遍载入地图会卡几秒）
+    const k = Math.max(1, Math.ceil(hid.length / 14)), smp = hid.filter((t, i) => i % k === 0);
+    let best = null;
+    for (const r of [0.5, 0.8, PEEK_STEP]) for (let i = 0; i < 12; i++) {
+      const a = i / 12 * Math.PI * 2, q = P(b.x + Math.cos(a) * r, b.y + Math.sin(a) * r);
+      if (!walkP(q.x, q.y) || !clearLine(b.x, b.y, q.x, q.y)) continue;
+      const n0 = smp.filter(t => losGrid(q.x, q.y, t.x, t.y)).length * k;
+      if (!n0) continue;
+      const n = n0 + (opt.val ? opt.val(q) : 0);
+      if (!best || n - r * 4 > best.n - best.r * 4) best = { q, n, r };
     }
-    // 探身点：看得到 ≥3 个防守位；掩体点：3.5 格内、直线可达、几乎看不到防守位（最多 2 个或探身点的 20%）
-    const cand = [];
-    for (const q of tiles) {
-      if (q.n < 3) continue;
-      let pre = null, bd = 9;
-      for (const r of tiles) { const d = D(q, r); if (r.n <= Math.max(2, q.n * 0.2) && d >= 1 && d < Math.min(bd, 3.6) && clearLine(q.x, q.y, r.x, r.y)) { bd = d; pre = r; } }
-      if (!pre) continue;
-      cand.push({ x: q.x, y: q.y, n: q.n, pre: P(pre.x, pre.y), aim: q.seen.sort((a, b) => D(q, a) - D(q, b))[0], sc: Math.min(q.n, 12) - bd * 2 });
-    }
-    cand.sort((a, b) => b.sc - a.sc);
-    out[k] = [];
-    for (const q of cand) { if (out[k].every(o => D(o, q) > 1.5)) out[k].push(q); if (out[k].length >= 2) break; }
+    if (!best || best.n < opt.minNew * 0.5) continue;
+    // 要看的方向：新露出来那片的中间
+    const vis = hid.filter(t => losGrid(best.q.x, best.q.y, t.x, t.y));
+    best.n = vis.length;
+    if (best.n < opt.minNew) continue;
+    const c = P(vis.reduce((s, t) => s + t.x, 0) / vis.length, vis.reduce((s, t) => s + t.y, 0) / vis.length);
+    const m = vis.sort((a, d) => D(a, c) - D(d, c))[0];
+    L.push({ x: b.x, y: b.y, to: best.q, aim: P(m.x, m.y), n: best.n, r: best.r, seen, sc: best.n + (opt.val ? opt.val(best.q) : 0) - seen - (opt.far ? opt.far(b) : 0), tier: 'peek' });
   }
+  L.sort((a, b) => b.sc - a.sc);
+  const out = [];
+  for (const h of L) if (out.every(o => D(o, h) > opt.gap)) { out.push(h); if (out.length >= opt.maxN) break; }
+  return out;
+}
+const tilesIn = (r, f) => { const o = []; for (let y = Math.max(0, r[1]); y < Math.min(MH, r[3]); y++) for (let x = Math.max(0, r[0]); x < Math.min(MW, r[2]); x++) { const q = P(x + 0.5, y + 0.5); if (walk(x, y) && (!f || f(q))) o.push(q); } return o; };
+// 入口外面、进攻方会走过来的那一片
+const laneTiles = E => { const d = E.dir || P(0, 1), c = E.choke; return tilesIn([Math.floor(c.x - 11), Math.floor(c.y - 11), Math.ceil(c.x + 11), Math.ceil(c.y + 11)], q => D(q, c) < 11 && (q.x - c.x) * d.x + (q.y - c.y) * d.y > -0.5 && travelDist(q, c) < 14); };
+function genPeeks() {
+  const out = {}, all = [0, 0, MW, MH];
+  // 攻方：每条控图路线，离原来的控图位不远、几乎没有防守架点看得到
+  const tg = [...HOLDS.mid]; for (const k of ['A', 'B']) tg.push(...HOLDS[k].main, ...HOLDS[k].link, ...HOLDS[k].both.deep);
+  for (const k in CTRL_SPOTS) {
+    const hold = CTRL_SPOTS[k].hold, deep = CTRL_SPOTS[k].deep, pts = MAP.nav.ctrl[k].hold[2].flatMap(r => tilesIn(r)), sp = [...hold, ...deep];
+    const far = b => Math.min(...hold.map(h => travelDist(h, b)));
+    const bases = tilesIn(all, b => sp.some(h => D(h, b) < 7) && coverScore(b.x | 0, b.y | 0) >= 1 && tg.filter(t => losGrid(b.x, b.y, t.x, t.y)).length <= 1 && far(b) <= 8);
+    out[k] = peekPairs(bases, pts, { maxSeen: pts.length * 0.12, minNew: 12, gap: 2.5, maxN: 5, far: b => far(b) * 2, val: q => Math.min(5, tg.filter(t => D(q, t) < 32 && losGrid(q.x, q.y, t.x, t.y)).length) * 15 });
+  }
+  // 守方：包点周围，看两个入口外面；中路同理
+  for (const k of ['A', 'B']) {
+    const r = SITES[k].rect;
+    for (const e of ['main', 'link']) {
+      const E = SITES[k].entries[e];
+      out[k + '/' + e] = peekPairs(tilesIn([r[0] - 4, r[1] - 4, r[2] + 4, r[3] + 4], b => D(b, E.choke) >= 5), laneTiles(E), { maxSeen: 4, minNew: 8, gap: 1.6, maxN: 12 });
+    }
+  }
+  out['mid/mid'] = peekPairs(tilesIn(all, b => HOLDS.mid.some(h => D(h, b) < 4) && D(b, MID.choke) >= 4), laneTiles(MID), { maxSeen: 4, minNew: 8, gap: 1.6, maxN: 8 });
+  // 人工增删：nav.peekFix = { 路线: [[藏身x, 藏身y, 探头x, 探头y] 或 [藏身x, 藏身y, 'ban']] }
+  const F = MAP.nav.peekFix || {};
+  for (const k in F) for (const [x, y, qx, qy] of F[k]) {
+    out[k] = (out[k] || []).filter(h => D(h, P(x, y)) >= 1);
+    if (qx !== 'ban') { const to = P(qx, qy), a = ang(P(x, y), to); out[k].unshift({ x, y, to, aim: P(qx + Math.cos(a) * 4, qy + Math.sin(a) * 4), n: 0, r: D(P(x, y), to), seen: 0, sc: 99, tier: 'peek', fixed: true }); }
+  }
+  for (const k in out) for (const h of out[k]) h.edge = edgeOf(h, h.aim).a; // 藏着的时候准星压在哪条墙边
   return out;
 }
 // 进攻方集合点：离入口最近、且包点防守位看不到的位置
@@ -624,7 +658,7 @@ function buildNav() {
     const c = N.ctrl[k];
     CTRL_SPOTS[k] = { hold: genCtrlSpots(c.hold[0], pt(c.hold[1]), c.hold[2], c.hold[3], c.hold[4]), deep: c.deep ? genCtrlSpots(c.deep[0], pt(c.deep[1]), c.deep[2], c.deep[3], c.deep[4]) : [], name: c.name };
   }
-  PROBES = genProbes();
+  PEEKS = genPeeks();
   fixStaging();
   CLEAR_PTS = {};
   for (const k of ['A', 'B']) CLEAR_PTS[k] = [...HOLDS[k].main.slice(0, 5), ...HOLDS[k].link.slice(0, 4), ...N.clearExtra[k].map(pt)].map(p => P(p.x, p.y));
@@ -646,6 +680,7 @@ function buildNav() {
   HOLD_TILES.clear();
   for (const k of ['A', 'B']) for (const h of [...HOLDS[k].main, ...HOLDS[k].link, ...HOLDS[k].cross, ...HOLDS[k].pass.main, ...HOLDS[k].pass.link, ...HOLDS[k].both.deep, ...HOLDS[k].both.wide]) HOLD_TILES.add((h.y | 0) * MW + (h.x | 0));
   for (const h of HOLDS.mid) HOLD_TILES.add((h.y | 0) * MW + (h.x | 0));
+  for (const k in PEEKS) if (CTRL_SPOTS[k]) for (const h of PEEKS[k]) HOLD_TILES.add((h.y | 0) * MW + (h.x | 0));
   OFF_TILES.clear();
   for (const k of ['A', 'B']) for (const h of [...HOLDS[k].off.main, ...HOLDS[k].off.link, ...HOLDS[k].off.both]) { HOLD_TILES.add((h.y | 0) * MW + (h.x | 0)); OFF_TILES.add((h.y | 0) * MW + (h.x | 0)); }
   for (const k in CTRL_SPOTS) for (const h of [...CTRL_SPOTS[k].hold, ...CTRL_SPOTS[k].deep]) HOLD_TILES.add((h.y | 0) * MW + (h.x | 0));

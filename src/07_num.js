@@ -18,7 +18,7 @@ function numEnd(br, team, why) {
     const p = byId(id);
     if (!p.alive || !p.task || p.task.num !== n.t) continue; // 已经被别的决定调走
     p.pairUntil = 0;
-    setTask(p, goTask(back.pos, back.aim, '回到原位', 'auto', { ent: back.ent, hold: back.hold, mid: back.mid, lane: back.lane, jiggle: back.jiggle, watchE: back.watchE }));
+    setTask(p, goTask(back.pos, back.aim, '回到原位', 'auto', { ent: back.ent, hold: back.hold, mid: back.mid, lane: back.lane, jiggle: back.jiggle, peek: back.peek, watchE: back.watchE }));
   }
   if (why && n.k === 'hunt') log(`指挥 ${byId(G.igl[team]).name}：${why}，不抓了，回原位`, 'call', team);
   br.num = null;
