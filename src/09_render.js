@@ -637,7 +637,14 @@ function renderFrame() {
         const c = G.ctrl[i], own = c > 0 ? G.atk : 1 - G.atk;
         if (Math.abs(c) > 0.3) { g.fillStyle = TEAMS[own].color; g.globalAlpha = Math.min(1, Math.abs(c)); g.fillRect(sx - 14, sy + 7, 28, 3); g.globalAlpha = 1; }
         const h = G.heat[V][i];
-        if (h >= 0.35) { g.fillStyle = 'rgba(120,30,20,0.8)'; g.fillText('≈' + h.toFixed(1), sx, sy + 20); }
+        // v13 指挥手里的报点：=1 就 1 个人 / ≥1 至少 1 人 / 0 没人；旧了变淡
+        const cl = G.call && G.call[V] ? G.call[V].view.get(i) : null;
+        if (cl && claimFresh(cl)) {
+          const age = G.time - cl.t, txt = cl.exact ? (cl.n ? '=' + cl.n : '0') : '≥' + cl.n;
+          g.globalAlpha = Math.max(0.35, 1 - age / 6);
+          g.fillStyle = cl.n ? 'rgba(150,25,15,0.9)' : 'rgba(30,90,60,0.85)';
+          g.fillText('报 ' + txt, sx, sy + 20); g.globalAlpha = 1;
+        } else if (h >= 0.35) { g.fillStyle = 'rgba(120,30,20,0.8)'; g.fillText('≈' + h.toFixed(1), sx, sy + 20); }
       }
     });
   }
@@ -646,7 +653,7 @@ function renderFrame() {
   for (const gh of ghosts) {
     const [sx, sy] = toScreen(gh.c.x, gh.c.y);
     const top = sy - 25 * R.cam.z - 14;
-    const txt = `${gh.e.name} · ${SRC_GLYPH[gh.c.src] || ''} ${gh.age.toFixed(0)}s`;
+    const txt = `${gh.c.anon ? '?' : gh.e.name} · ${SRC_GLYPH[gh.c.src] || ''} ${gh.age.toFixed(0)}s`; // 听到的脚步认不出是谁
     g.globalAlpha = 0.9 * (1 - gh.age / 14);
     g.fillStyle = 'rgba(20,14,10,0.5)';
     const tw = g.measureText(txt).width + 8;

@@ -47,7 +47,7 @@ function rosterRender(data) {
   box.innerHTML = `<h2>选手数据</h2>
     <p class="note">修改后点"应用并开始新比赛"才生效（用当前种子 ${G.seed} 重开，方便对比）。${rosterStoreOK ? '改动会保存在本浏览器。' : '这个环境不能保存到浏览器，改动只在本次打开期间有效，可用"导出"自己保存。'}把鼠标停在表头上可以看每项的说明。</p>` +
     data.map((t, ti) => `<div class="rth" style="color:${TEAMS[ti].color}">${esc(TEAMS[ti].name)}
-      <label title="团队沟通：报点传到队友的速度">沟通 <input type="number" min="1" max="100" data-t="${ti}" data-k="comm" value="${t.comm}"></label></div>
+      <label title="团队沟通：越高，指挥整理信息越勤">沟通 <input type="number" min="1" max="100" data-t="${ti}" data-k="comm" value="${t.comm}"></label></div>
       <div class="rtw"><table class="rt"><thead><tr><th>选手</th>${ROSTER_COLS.map(([k, n, tip]) => `<th title="${esc(tip)}">${n}</th>`).join('')}<th title="用枪偏好：会不会捡/换狙、残局用什么枪">用枪偏好</th></tr></thead><tbody>
       ${t.players.map((p, i) => `<tr><td><b>${esc(p.name)}</b> <span class="role">${ROLES[TEAMS[ti].players[i].role].name}</span></td>
         ${ROSTER_COLS.map(([k]) => `<td><input type="number" min="1" max="100" data-t="${ti}" data-i="${i}" data-k="${k}" value="${p[k]}" aria-label="${esc(p.name)} ${k}"></td>`).join('')}
