@@ -1031,15 +1031,29 @@ function defenseTick(br, team) {
       const F = fw.lane === 'mid' ? MID.forward : SITES[fw.lane].forward;
       const nm = fw.lane === 'mid' ? '中路' : SITES[fw.lane].entries.main.name;
       // 有队友能补枪才顶：另一名防守离前顶点不远；顶的位置往自己架点收一点，只看一眼就撤
-      const fp = P(lerp(p.task.pos.x, F.pos.x, 0.8), lerp(p.task.pos.y, F.pos.y, 0.8));
-      const pos = walkP(fp.x, fp.y) && losGrid(fp.x, fp.y, F.aim.x, F.aim.y) ? fp : F.pos;
-      if (!ps.some(q => q !== p && D(q, pos) < 13) || !(p.util.flash || p.util.recon)) { fw.state = 'done'; G.rinfo.fwdSkip = (G.rinfo.fwdSkip || 0) + 1; } // 没道具不干顶
+      // 不顶到路口外：沿路取第一个能看进通道 4–7 格、一步能退回硬角、有队友能架住的位置
+      const E = fw.lane === 'mid' ? MID : SITES[fw.lane].entries.main;
+      const pk = [7, 6, 5, 4].map(d => P(E.choke.x + E.dir.x * d, E.choke.y + E.dir.y * d)).find(q => walkP(q.x, q.y) && losGrid(E.choke.x, E.choke.y, q.x, q.y));
+      const route = findPath(p.task.pos, F.pos) || [], mates = ps.filter(q => q !== p && q.task && D(q, p) < 16);
+      let pos = null, cover = false, c0 = p.task.pos;
+      scan: for (const w of route) {
+        const n = Math.max(1, Math.ceil(D(c0, w) / 0.5));
+        for (let i = 1; i <= n; i++) {
+          const q = P(lerp(c0.x, w.x, i / n), lerp(c0.y, w.y, i / n));
+          if (!pk || !walkP(q.x, q.y) || !losGrid(q.x, q.y, pk.x, pk.y)) continue;
+          const back = nearHard(q, pk, 2.6);
+          if (!back) continue;
+          if (mates.some(m => losGrid(m.x, m.y, q.x, q.y) || losGrid(m.task.pos.x, m.task.pos.y, q.x, q.y))) { pos = q; pos.back = back; pos.aim = pk; cover = true; break scan; }
+        }
+        c0 = w;
+      }
+      if (!cover || contactsOf(team, 4).filter(c => D(c, pos) < 14).length >= 2 || !(p.util.flash || p.util.recon)) { fw.state = 'done'; G.rinfo.fwdSkip = (G.rinfo.fwdSkip || 0) + 1; } // 没道具不干顶
       else {
-      setTask(p, goTask(pos, F.aim, `前顶 ${nm} 拿信息`, 'run', { fwdUntil: G.t + rr(3, 5), back: { x: p.task.pos.x, y: p.task.pos.y, aim: p.task.aim }, t0: G.time }));
-      const eta = travelDist(p, F.pos) / RULES.runSpeed;
+      const back = { x: p.task.pos.x, y: p.task.pos.y, aim: p.task.aim };
       const ahead = P(lerp(F.pos.x, F.aim.x, 0.3), lerp(F.pos.y, F.aim.y, 0.3));
-      if (p.util.flash) reqUtil(p, 'flash', ahead, G.time + Math.max(0, eta - 0.6), p.id, false, 'fwd');
-      else if (p.util.recon) reqUtil(p, 'recon', F.aim, G.time + Math.max(0, eta - 1));
+      const req = p.util.flash ? reqUtil(p, 'flash', ahead, G.time, p.id, false, 'fwd') : reqUtil(p, 'recon', F.aim, G.time, null, false, 'fwd');
+      // 先站在硬角后把道具丢出去，落地才迈步
+      setTask(p, goTask(P(pos.back.x, pos.back.y), pos.aim, `前顶 ${nm} 等道具`, 'run', { noCover: true, fwdUntil: G.t + 6, back, t0: G.time, fwdReq: req, fwdPos: P(pos.x, pos.y), fwdLab: `前顶 ${nm} 拿信息` }));
       fw.state = 'go'; fw.t0 = G.time; fw.k0 = p.stats.k; G.rinfo.fwd++;
       log(`${p.name} 前顶 ${nm} 拿信息${p.util.flash ? '（自闪）' : p.util.recon ? '（带侦察）' : ''}`, 'call', team);
       }
@@ -1058,7 +1072,17 @@ function defenseTick(br, team) {
   for (const p of ps) {
     const t = p.task;
     if (!t || !t.fwdUntil) continue;
-    const gotInfo = p.lastEnemy && p.lastEnemy.t > (t.t0 || 0) && (G.time - p.lastEnemy.t > 0.5 || !canSeeAnyEnemy(p));
+    if (t.fwdPos) {
+      const u = G.utilLog.find(u => u.team === team && u.type === t.fwdReq.type && u.t >= t.t0 && D(u, t.fwdReq.at) < 4);
+      if (u && !t.fall && !t.fwdHold && !canSeeAnyEnemy(p) && G.t <= t.fwdUntil) setTask(p, goTask(t.fwdPos, t.aim, t.fwdLab, 'run', { noCover: true, fwdUntil: G.t + 2.2, back: t.back, t0: G.time }));
+      else if (t.fwdReq.drop || G.t > t.fwdUntil || t.fall || t.fwdHold) {
+        p.utilReq = p.utilReq.filter(req => req !== t.fwdReq);
+        G.rinfo.fwdSkip = (G.rinfo.fwdSkip || 0) + 1;
+        setTask(p, goTask(t.back, t.back.aim, '取消前顶，回撤架点', 'run'));
+      }
+      continue;
+    }
+    const gotInfo = p.lastEnemy && p.lastEnemy.t > (t.t0 || 0) && !canSeeAnyEnemy(p);
     if (G.t > t.fwdUntil || gotInfo || (p.lastEnemy && G.time - p.lastEnemy.t < 1 && p.hp < 70) || contactsOf(team, 3).filter(c => D(c, p) < 14).length >= 2) {
       setTask(p, goTask(t.back, t.back.aim, gotInfo ? '拿到信息，撤回架点' : '回撤架点', 'run'));
       if (gotInfo) log(`${p.name} 前顶拿到信息，撤回`, 'call', team);

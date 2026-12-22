@@ -272,18 +272,58 @@ function lockRetreat(p, tgt, now, kind) {
   return q;
 }
 // 硬角：q 附近能断开 to 的可走格，直线可达
-function nearHard(q, to, r) {
+function nearHard(q, to, r, threats = []) {
   let best = null, bd = r;
   for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
     const x = Math.floor(q.x) + dx + 0.5, y = Math.floor(q.y) + dy + 0.5, d = Math.hypot(x - q.x, y - q.y);
-    if (d >= bd || !walkP(x, y) || losGrid(x, y, to.x, to.y) || !clearLine(q.x, q.y, x, y)) continue;
+    if (d >= bd || !walkP(x, y) || losGrid(x, y, to.x, to.y) || threats.some(c => losGrid(x, y, c.x, c.y)) || !clearLine(q.x, q.y, x, y)) continue;
     bd = d; best = P(x, y);
   }
   return best;
 }
+function fwdFall(p, tgt, now) {
+  const t = p.task;
+  if (!t.fall) { const q = nearHard(p, tgt, 3.4); if (!q) { t.fwdHold = true; return false; } t.fall = q; t.fallT = now; }
+  if (now - t.fallT > 1.3) { t.fwdHold = true; return false; }
+  return true;
+}
+// 主动换弹 / 捡枪 / 投掷前：还在已知枪线上就先退进硬角；1.1 秒内没退成也照做，不会僵住
+function actReady(p, now, kind) {
+  const A = p.act;
+  if (A && A.kind === kind) {
+    if (now < A.until && D(p, A.pos) > 0.3) return false;
+    p.act = null; p.actNext = now + 2.5; return true;
+  }
+  if (A) return false;
+  if (now < p.actNext || p.pick || p.reBack || now < p.bolt?.until || tempoFor(p) >= 2) return true;
+  const L = contactsFor(p, 4).filter(c => D(p, c) < 28 && losGrid(p.x, p.y, c.x, c.y)).sort((a, b) => b.t - a.t);
+  if (!L.length) return true;
+  const q = nearHard(p, L[0], 2.4, L.slice(1));
+  if (!q) return true;
+  p.act = { kind, pos: q, until: now + 1.1, aim: P(L[0].x, L[0].y) };
+  G.rinfo.actBack = (G.rinfo.actBack || 0) + 1;
+  return false;
+}
+// 单挑残血：对方正盯着我、没被打残、身边有硬角，就退进去重新架；每 6 秒一次，每回合两次
+function lowDuel(p, tgt, now) {
+  if (p.reBack?.kind === 'low' && p.lowDuel) return true;
+  if (p.pick || now < p.bolt?.until || p.reBack || now < p.reBackNext || p.jig || p.task?.fwdUntil) return false;
+  if (now < (p.lowNext || 0) || (p.lowN || 0) >= 2 || tempoFor(p) >= 2 || mollyUrgent(p) || D(p, tgt) < 5) return false;
+  if (p.team !== G.atk && G.spike.state === 'planted' && spikeLeft() < RULES.defuseTime + 8) return false;
+  if (Math.abs(adiff(tgt.aim, ang(tgt, p))) > 0.5) return false;
+  const c = G.intel[p.team].c.get(tgt.id);
+  if (c?.hpEst != null && c.hpEst <= p.hp + 10) return false;
+  if (!nearHard(p, tgt, 2.2)) return false;
+  p.lowNext = now + 6; p.lowN = (p.lowN || 0) + 1; p.lowDuel = true;
+  G.rinfo.lowOut = (G.rinfo.lowOut || 0) + 1;
+  return true;
+}
 function reBackOn(p, now) {
   const L = p.reBack;
   if (!L) return false;
+  if (L.kind === 'low' && p.lowDuel && p.coldAngle && D(p, L.pos) < 0.3) {
+    p.coldAngle.until = now + 2.4; p.reBack = null; return false;
+  }
   if (now >= L.until || (L.kind !== 'low' && !(p.reloadUntil > now) && !p.dry) ||
       p.pick || p.planting || p.defusing || p.saving || p.blastEsc || (L.kind === 'low' && p.task?.interrupt) || mollyUrgent(p) ||
       p.utilReq.some(u => u.at === G.spike && now >= u.time)) {
@@ -618,7 +658,8 @@ function pickupTick(p, now) {
     let best = null, bd = 1.8;
     for (const d of G.drops) {
       if (d.mag <= 0 || d.from === p.name || (d.claim >= 0 && d.claim !== p.id && byId(d.claim).alive)) continue;
-      const dd = D(p, d);
+      const dd = D(p, d), le = p.lastEnemy;
+      if (le && now - le.t < 2 && losGrid(d.x, d.y, le.x, le.y) && dd > 0.7) continue;
       if (dd < bd && gunValue(p, d.w, d.mag, d.ammo) >= own - 1.5) { bd = dd; best = d; }
     }
     if (best) {
@@ -636,7 +677,7 @@ function pickupTick(p, now) {
   if (!dry && p.lastEnemy && now - p.lastEnemy.t < (ecoP ? 0.8 : 1.5)) return;
   if (p.trade && now < p.trade.until) return;
   const own = dry ? -1 : gunValue(p, p.weapon, p.mag, p.ammo);
-  const known = contactsFor(p, 3).filter(c => D(c, p) < 30);
+  const known = contactsFor(p, 5).filter(c => D(c, p) < 30);
   let best = null, bs = -9, why = '';
   for (const d of G.drops) {
     if (d.from === p.name || (d.claim >= 0 && d.claim !== p.id && byId(d.claim).alive) || inEnemyMolly({ x: d.x, y: d.y, team: p.team })) continue;
@@ -958,11 +999,14 @@ function playerUpdate(p) {
   if (gunReady && p.reloadUntil > now) p.reloadUntil = 0;
   p.antiFlash = p.soundMask = false;
   let micro = null, masked = false;
-  if (!tgt && p.lastEnemy && now - p.lastEnemy.t <= DT * 1.1 && now - p.lastShotT < 0.8 &&
+  if (!tgt && !p.lowDuel && p.lastEnemy && now - p.lastEnemy.t <= DT * 1.1 && now - p.lastShotT < 0.8 &&
       byId(p.lastEnemy.id).alive && !losGrid(p.x, p.y, p.lastEnemy.x, p.lastEnemy.y))
     p.coldAngle = { ...p.lastEnemy, until: now + 1.2 };
   const free = !blind && !p.planting && !p.defusing && !p.saving && !p.blastEsc && !p.pick &&
     !p.dodge && !p.reloadUntil && !p.dry && !inEnemyMolly(p) && !mollyUrgent(p);
+  if (p.act && (tgt || blind || p.pick || p.reBack || now < p.bolt?.until || now >= p.act.until)) {
+    p.act = null; p.actNext = now + 2.5;
+  }
   if (tgt || !free) p.hide = null;
   if (p.holdOffset && (tgt || !free || p.holdOffset.until <= now || p.holdOffset.task !== p.task))
     p.holdOffset = null;
@@ -983,6 +1027,7 @@ function playerUpdate(p) {
     }
   }
   splitTick(p, now, free);
+  if (!p.reBack) p.lowDuel = false;
   if (!free || tr || p.jig || now >= p.coldAngle?.until) p.coldAngle = null;
   if (blind) p.tgtId = -1;
   let turningToCall = false, preLabel = null, wantAim = null, moveTo = null, mode = 'run', moveDir = null, taskMove = false;
@@ -1011,7 +1056,10 @@ function playerUpdate(p) {
       const pd = (p.dry || (p.pick && p.pick.quick)) && p.pick && G.drops.find(d => d.id === p.pick.id);
       if (pd) {
         moveTo = pd; mode = 'run'; p.intent = p.dry ? `没子弹，去捡${WEAPONS[pd.w].name}` : `打空弹匣，捡${WEAPONS[pd.w].name}顶上`;
-      } else if (reloading || (p.hp < 35 && nVis >= 2 && !p.task?.interrupt)) {
+      } else if (p.task?.fwdUntil && !p.task.fwdHold && fwdFall(p, tgt, now)) {
+        moveTo = p.task.fall; mode = 'run'; p.intent = '看到人，撤回架点';
+      } else if (reloading || (p.hp < 35 && !p.task?.interrupt && (nVis >= 2 || lowDuel(p, tgt, now)))) {
+        if (!reloading) p.coldAngle = { x: tgt.x, y: tgt.y, until: now + 2.4 };
         moveTo = lockRetreat(p, tgt, now, p.dry ? 'dry' : reloading ? 'reload' : 'low'); mode = 'run';
         p.intent = p.dry ? '没子弹撤退' : reloading ? '换弹撤退' : '残血撤退';
       } else if (p.jig && jigFall(p, tgt, now)) {
@@ -1057,7 +1105,7 @@ function playerUpdate(p) {
     const burst = w.type === 'rifle' && d > 11 && nVis === 1 && tgt.tagUntil - now <= 0.16 && p.tagUntil - now <= 0.16
       ? (d > 17 ? 2 : 3) : w.type === 'smg' && d > 12 && nVis === 1 && now >= tgt.tagUntil ? 6 : w.mag;
     if (!op && now >= p.baitOpUntil && !p.strafeDir && !p.planting && !p.defusing && !p.dodge &&
-      now >= p.switchUntil && !reloading && !p.jig?.fall && now >= sp.ready + (confirm ? 0.016 : 0) &&
+      now >= p.switchUntil && !(p.task?.fall && !p.task.fwdHold) && !reloading && !p.jig?.fall && now >= sp.ready + (confirm ? 0.016 : 0) &&
       now >= p.dashUntil && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
       Math.abs(adiff(p.aim, wantAim)) < (confirm ? 0.055 : 0.16) && !(moveTo && w.type === 'sniper')) {
       if (p.spray + 1 < burst || now - p.lastShotT >= recoilReset(w)) {
@@ -1075,7 +1123,7 @@ function playerUpdate(p) {
       }
     }
     if (p.strafeDir) { moveTo = null; micro = p.strafeTo; p.intent = '横移重置'; }
-    if (moveTo && now - p.lastShotT < 1 && !losGrid(moveTo.x, moveTo.y, tgt.x, tgt.y))
+    if (moveTo && !p.lowDuel && now - p.lastShotT < 1 && !losGrid(moveTo.x, moveTo.y, tgt.x, tgt.y))
       p.coldAngle = { x: tgt.x, y: tgt.y, until: now + 1.4 };
   } else {
     // ---- 非交火 ----
@@ -1087,6 +1135,11 @@ function playerUpdate(p) {
         let q = P(molly.x + Math.cos(a) * (molly.r + 1.2), molly.y + Math.sin(a) * (molly.r + 1.2));
         if (!walkP(q.x, q.y)) q = p.trail.length ? p.trail[0] : q;
         moveTo = escapeFire(p, molly) || q; mode = 'run'; p.intent = '躲避燃烧';
+      } else if (p.escape && !p.escape.fire.dead && p.stuckT > 1 && p.excursion < 0.4 &&
+                 D(p, p.escape.goal) > 0.3 && D(p, p.escape.fire) < p.escape.fire.r + 0.4 &&
+                 !inEnemyMolly({ ...p.escape.goal, team: p.team })) {
+        // 擦着火圈来回走时先走完脱离段，避免寻路把人带回着火的格心。
+        moveTo = p.escape.goal; mode = 'run'; p.intent = '脱离燃烧边缘';
       } else if (blind) {
         p.intent = '被闪，往掩体挪';
         const c = p.blindCover;
@@ -1141,11 +1194,12 @@ function playerUpdate(p) {
           }
         }
         // 空闲时换弹
-        if (!gunReady && p.tapBurst !== now && now >= p.throwUntil && !p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.mag || !p.lastEnemy || now - p.lastEnemy.t > 1.2)) p.reloadUntil = now + w.reload;
+        if (!gunReady && p.tapBurst !== now && now >= p.throwUntil && !p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.mag || !p.lastEnemy || now - p.lastEnemy.t > 1.2) && actReady(p, now, 'reload')) p.reloadUntil = now + w.reload;
         // 投掷道具
         for (let i = 0; i < p.utilReq.length; i++) {
           const u = p.utilReq[i];
           const noFoe = u.type !== 'dash' && !alive(1 - p.team).length;
+          if (u === p.task?.fwdReq && D(p, p.task.pos) > 0.6) continue;
           if (!noFoe && (now < u.time || p.tapBurst === now)) continue;
           const turning = p.throwPrep?.u === u && now < p.throwPrep.until;
           const reason = noFoe ? 'noFoe' : !turning && now > u.time + (u.type === 'flash' ? 3.5 : 8) ? 'expired' :
@@ -1183,6 +1237,7 @@ function playerUpdate(p) {
               continue;
             }
             if (!canDeploy(p, u.type)) continue;
+            if (u.type !== 'dash' && u.type !== 'wire' && !mollyUrgent(p) && u.at !== G.spike && u.why !== 'interrupt' && !actReady(p, now, 'throw')) break;
             if (p.reloadUntil > now && u.at !== G.spike && !(['flash', 'smoke'].includes(u.type) && mollyUrgent(p))) continue;
             if (u.type !== 'dash' && u.at && D(p, u.at) > 0.8) {
               const ta = ang(p, u.at), off = Math.abs(adiff(p.aim, ta));
@@ -1338,6 +1393,13 @@ function playerUpdate(p) {
     }
   }
 
+  if (p.act && !tgt && !blind && !p.planting && !p.defusing && !inEnemyMolly(p)) {
+    const { pos, aim, kind } = p.act;
+    moveTo = D(p, pos) > 0.25 ? pos : null;
+    mode = 'run'; taskMove = false; micro = null;
+    wantAim = losGrid(p.x, p.y, aim.x, aim.y) ? ang(p, aim) : edgeOf(p, aim).a;
+    p.intent = kind === 'reload' ? '先退硬角再换弹' : '先退硬角再丢道具';
+  }
   // 捡枪：不在交火、没被闪、不在燃烧里时，去锁定的那把枪
   if (p.pick && !tgt && !blind && !p.planting && !p.defusing && !inEnemyMolly(p)) {
     const d = G.drops.find(q => q.id === p.pick.id);
