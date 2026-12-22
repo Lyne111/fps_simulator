@@ -59,7 +59,7 @@ function reportContact(team, e, src, dist = 0, by = -1) {
   if (dl && (!prev || G.time - prev.t > 2)) { G.teamInfo[team].dlSum += dl * 0.85; G.teamInfo[team].dlN++; }
   // 保留上一条队友已经能用的版本，新点还没传到时先用旧点
   const keep = prev ? (G.time >= prev.t + prev.dl * 1.3 ? prev : prev.prev) : null;
-  I.c.set(e.id, { id: e.id, x: e.x + (err ? rr(-err, err) : 0), y: e.y + (err ? rr(-err, err) : 0), t: G.time, src, by, dl, run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, prev: keep ? { ...keep, prev: null } : null });
+  I.c.set(e.id, { id: e.id, x: e.x + (err ? rr(-err, err) : 0), y: e.y + (err ? rr(-err, err) : 0), t: G.time, src, by, dl, err, run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, prev: keep ? { ...keep, prev: null } : null });
   if (e.saving && (src === 'seen' || src === 'heard') && G.phase === 'live') noteSaver(team, e, src);
 }
 // 某个人眼里的这条情报（自己报的立刻知道，队友报的要等延迟）
@@ -345,6 +345,26 @@ function damage(t, dmg, src, head, wname) {
   if (head) G.fx.push({ k: 'hs', x: t.x, y: t.y, t: G.time });
   if (t.hp <= 0) kill(t, src, head, wname);
 }
+function shotHash(a, b, r, tick) {
+  let n = Math.imul(a + 1, 0x9e3779b1) ^ Math.imul(b + 1, 0x85ebca6b) ^ Math.imul(r, 0xc2b2ae35) ^ tick;
+  n = Math.imul(n ^ (n >>> 16), 0x7feb352d);
+  n = Math.imul(n ^ (n >>> 15), 0x846ca68b);
+  return ((n ^ (n >>> 16)) >>> 0) / 0x7fffffff - 1;
+}
+function tradeEstimate(m, src, t, wname) {
+  if (m.spot[src.id]?.vis) return P(src.x, src.y);
+  const shot = G.intel[m.team].c.get(src.id), rec = knownBy(shot, m);
+  if (rec && G.time - rec.t < 0.5) return P(rec.x, rec.y);
+  const range = D(m, src);
+  if (wname !== WEAPONS[src.weapon]?.name || range >= 45) return P(t.x, t.y);
+  const e = 0.5 + range * 0.02, tick = Math.round(G.time / DT);
+  const noisy = shot?.src === 'shot' && shot.err > 0 && shot.t === G.time ? shot :
+    P(src.x + e * shotHash(src.id, m.id, G.round, tick), src.y + e * shotHash(m.id, src.id, G.round, tick));
+  // 从阵亡点沿估计方向截到第一堵墙前，避免补枪者对墙后位置大拉。
+  const a = ang(t, noisy);
+  const d = clamp(D(t, noisy), 1.5, Math.max(1.5, rayHit(t.x, t.y, a, 24) - 0.35));
+  return P(t.x + d * Math.cos(a), t.y + d * Math.sin(a));
+}
 function kill(t, src, head, wname) {
   if (t.defusing) {
     G.rinfo.defStop = (G.rinfo.defStop || 0) + 1;
@@ -391,14 +411,14 @@ function kill(t, src, head, wname) {
     if (!G.khow) G.khow = {};
     G.khow[t.killedHow || '-'] = (G.khow[t.killedHow || '-'] || 0) + 1;
     if (G.time < t.blindUntil + 0.3) G.khow.blindDeath = (G.khow.blindDeath || 0) + 1;
-    // 队友得知击杀者位置，然后各自权衡是否补枪
-    reportContact(t.team, src, 'shot', 0, t.id);
+    // 枪声已由 noise 按听距上报，击杀播报只提供武器和身份。
     let logged = false;
     for (const m of alive(t.team)) {
       if (D(m, t) > 13 || m.planting || m.defusing || m.saving || m.blastEsc) continue;
-      const dec = tradeDecision(m, src, t);
-      m.trade = { x: src.x, y: src.y, vx: t.x, vy: t.y, id: src.id, until: G.time + (dec.act === 'swing' ? 2.5 : 3.5), aimOnly: dec.act !== 'swing', act: dec.act };
-      if (dec.act === 'fall') { const r = retreatPoint(m, src); m.trade.back = r; }
+      const est = navGoal(tradeEstimate(m, src, t, wname));
+      const dec = tradeDecision(m, src, t, est);
+      m.trade = { x: est.x, y: est.y, t0: G.time, re: false, vx: t.x, vy: t.y, id: src.id, until: G.time + (dec.act === 'swing' ? 2.5 : 3.5), aimOnly: dec.act !== 'swing', act: dec.act };
+      if (dec.act === 'fall') { const r = retreatPoint(m, est); m.trade.back = r; }
       if (!logged && (dec.act !== 'swing' || rng() < 0.5)) { logged = true; log(`${m.name} ${dec.why}`, 'trade', m.team); }
     }
   }
@@ -432,24 +452,25 @@ function kill(t, src, head, wname) {
 }
 
 // 补枪权衡：拉出补枪 / 架住出口 / 后撤
-function tradeDecision(m, k, victim) {
+function tradeDecision(m, k, victim, est) {
   if (m.spot[k.id] && m.spot[k.id].vis) return { act: 'swing', why: `已在对枪 ${k.name}` };
   const now = G.time;
   const reasons = [];
   let sc = 0.35 + 0.35 * m.st.team / 100 + 0.15 * m.st.aggr / 100;
   // 击杀者准星还对着阵亡的队友：补枪者拉出时对方要转身
-  const committed = Math.abs(adiff(k.aim, ang(k, m))) > 0.6;
+  const committed = Math.abs(adiff(ang(est, victim), ang(est, m))) > 0.6;
   if (committed) sc += 0.2;
-  if (k.reloadUntil > now) { sc += 0.3; reasons.push('对方在换弹'); }
-  if (k.hp < 60) { sc += 0.15; reasons.push('对方残血'); }
-  if (now < k.blindUntil) { sc += 0.3; reasons.push('对方被闪'); }
+  if (now - (k.damagedBy[victim.id] ?? -9) < 3) { sc += 0.15; reasons.push('队友报伤'); }
+  if (G.utilLog.some(u => u.team === m.team && u.type === 'flash' && now - u.t < 1.2 && D(u, est) < UTIL.flash.range)) {
+    sc += 0.3; reasons.push('刚闪过');
+  }
   if (m.hp < 40) sc -= 0.3;
   sc += (m.st.aimD - 75) / 100;
   if (WEAPONS[m.weapon].type === 'pistol' && WEAPONS[k.weapon].type !== 'pistol') sc -= 0.15;
-  const td = travelDist(m, k);
+  const td = travelDist(m, est);
   if (td > 11) sc -= 0.35;
   // 交叉火力：击杀者附近还有其他已知敌人
-  const cross = contactsFor(m, 3).filter(c => c.id !== k.id && D(c, k) < 9).length;
+  const cross = contactsFor(m, 3).filter(c => c.id !== k.id && D(c, est) < 9).length;
   sc -= cross * 0.28;
   const mates = alive(m.team).length, foes = alive(k.team).length;
   const planted = G.spike.state === 'planted';
@@ -459,8 +480,8 @@ function tradeDecision(m, k, victim) {
   else if (mates === 1) { sc -= 0.3; hold = '最后一人，不急着拉，架住等机会'; }
   if (G.spike.state === 'carried' && G.spike.carrier === m.id) { sc -= 0.3; hold = hold || '背着炸弹，不冒险拉'; }
   if (sc < 0.5 && cross < 2 && rng() < (1 - m.st.disc / 100) * 0.35) return { act: 'swing', why: `没忍住，冲动拉出补枪 → ${k.name}` };
-  if (sc >= 0.5) return { act: 'swing', why: `拉出补枪 → ${k.name}${reasons.length ? '（' + reasons.join('、') + '）' : committed ? '（对方准星还在别处）' : ''}` };
-  if (cross >= 2 && D(m, k) < 8 && m.hp < 70) return { act: 'fall', why: `判断拉出去会被交叉火力，后撤` };
+  if (sc >= 0.5) return { act: 'swing', why: `拉出补枪 → ${k.name}${reasons.length ? '（' + reasons.join('、') + '）' : committed ? '（对方刚击杀，准星应还在队友那）' : ''}` };
+  if (cross >= 2 && D(m, est) < 8 && m.hp < 70) return { act: 'fall', why: `判断拉出去会被交叉火力，后撤` };
   if (cross >= 1 && !hold) return { act: 'hold', why: `看到击杀者 ${k.name} 身边还有人，拉出去容易被交叉，选择架住出口` };
   return { act: 'hold', why: hold || (td > 11 ? `离得太远补不上，架住 ${k.name} 的出口` : `选择架住 ${k.name} 的出口`) };
 }

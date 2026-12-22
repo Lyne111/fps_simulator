@@ -894,6 +894,14 @@ function playerUpdate(p) {
     p.strafeDir = 0; p.strafeUntil = 0;
   }
   const tr = !p.task?.interrupt && p.trade && now < p.trade.until && byId(p.trade.id).alive && !p.saving ? p.trade : null;
+  if (tr) {
+    const c = knownBy(G.intel[p.team].c.get(tr.id), p);
+    if (c && c.t > tr.t0 && now - c.t < 1) {
+      const redo = !tr.re && D(tr, c) > 2;
+      tr.x = c.x; tr.y = c.y; tr.t0 = c.t;
+      if (redo && tr.act === 'swing') { tr.sw = wideSwing(p, tr); tr.re = true; }
+    }
+  }
   splitTick(p, now, free);
   if (!free || tr || p.jig || now >= p.coldAngle?.until) p.coldAngle = null;
   if (blind) p.tgtId = -1;
@@ -1058,9 +1066,10 @@ function playerUpdate(p) {
         // 投掷道具
         for (let i = 0; i < p.utilReq.length; i++) {
           const u = p.utilReq[i];
-          if (now < u.time || p.tapBurst === now) continue;
+          const noFoe = u.type !== 'dash' && !alive(1 - p.team).length;
+          if (!noFoe && (now < u.time || p.tapBurst === now)) continue;
           const turning = p.throwPrep?.u === u && now < p.throwPrep.until;
-          const reason = !turning && now > u.time + (u.type === 'flash' ? 3.5 : 8) ? 'expired' :
+          const reason = noFoe ? 'noFoe' : !turning && now > u.time + (u.type === 'flash' ? 3.5 : 8) ? 'expired' :
             !p.util[u.type] ? 'spent' : u.type === 'flash' ? flashWorth(p, u) : null;
           if (reason === 'noSwing' && now < u.time + 3 && !u.through) continue;
           if (reason) {

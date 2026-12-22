@@ -682,7 +682,10 @@ function renderFrame() {
       if (k <= s && s > 0) { px = lerp(pr.x0, pr.via.x, k / s); py = lerp(pr.y0, pr.via.y, k / s); }
       else if (s < 1) { px = lerp(pr.via.x, pr.x, (k - s) / (1 - s)); py = lerp(pr.via.y, pr.y, (k - s) / (1 - s)); }
     }
-    if (V >= 0 && pr.team !== V && !shown[pr.owner] && !teamLos(V, px, py)) continue;
+    const owner = byId(pr.owner);
+    const handVis = V >= 0 && owner?.alive && D2(px, py, owner.x, owner.y) < 1.2 &&
+      alive(V).some(p => p.spot[pr.owner]?.vis);
+    if (V >= 0 && pr.team !== V && !teamLos(V, px, py) && !handVis) continue;
     const pz = 0.8 + 4 * k * (1 - k) * 1.6;
     const [x, y] = iso(px, py, pz);
     g.fillStyle = pr.type === 'smoke' ? '#e8eef5' : pr.type === 'flash' ? '#fffbe0' : pr.type === 'molly' ? '#ff7a2e' : '#ffd84a';
