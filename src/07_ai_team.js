@@ -77,12 +77,6 @@ function initAttack(br, team) {
       setTask(p, goTask(c, c.aim, `控图 ${CTRL_SPOTS[k].name}（掩体位）`, 'auto', { jiggle: p !== carrier, quiet: true, lane: k }));
       p.ctrlZone = k;
     });
-    // 侦察者开局探点
-    const ini = roleP(ps, 'init');
-    if (ini && rng() < 0.35) {
-      const z = ini.ctrlZone === 'Bmain' || ini.ctrlZone === 'Bgar' ? 'B' : ini.ctrlZone === 'mid' ? pick(['A', 'B']) : 'A';
-      reqUtil(ini, 'recon', SITES[z].recon, G.time + rr(14, 22)); // 决策窗口前探点，信息还新鲜
-    }
     const lurk = ps.find(p => p.ctrlZone === 'Awin' || p.ctrlZone === 'Bgar');
     if (lurk && lurk.st.sense > 70 && rng() < 0.6) br.lurker = lurk.id;
     br.phase = 'control';
@@ -163,30 +157,58 @@ function atkDefaultTick(br, team) {
 }
 // 控图推进：在一条路上用闪光（或侦察）开路，推进到更靠前的掩体位
 function takeSpace(br, team, ps) {
-  br.space = { t: G.time };
   const lanes = ['Amain', 'Bmain', 'mid'].filter(k => CTRL_SPOTS[k].deep.length &&
-    ps.some(p => p.ctrlZone === k && p.task && D(p, p.task.pos) < 4));
+    ps.some(p => p.ctrlZone === k && p.id !== G.spike.carrier && p.task && !p.jig && D(p, p.task.pos) < 4 && !canSeeAnyEnemy(p)));
+  br.space = { t: G.time, st: 'done', n: (br.space?.n || 0) + 1 };
   if (!lanes.length) return;
-  // 优先估计敌人少的那一路（拿空间而不是硬顶枪线）
   const k = lanes.sort((a, b) => heatSum(team, [a]) - heatSum(team, [b]))[0];
-  const L = CTRL_SPOTS[k], deep = L.deep[0];
+  const L = CTRL_SPOTS[k];
   const runner = ps.filter(p => p.ctrlZone === k && p.id !== G.spike.carrier).sort((a, b) => b.st.aggr - a.st.aggr || a.id - b.id)[0];
   if (!runner) return;
-  const flasher = ps.filter(p => p.util.flash && D(p, deep) < 22).sort((a, b) => D(a, deep) - D(b, deep) || a.id - b.id)[0];
+  const deep = L.deep[0];
+  // 先要道具：闪不行就换侦察，两样都没有才看跟枪
+  const flasher = ps.filter(p => p.util.flash && !p.utilReq.length && D(p, deep) < 22).sort((a, b) => D(a, deep) - D(b, deep) || a.id - b.id)[0];
   const veto = flasher ? flashWorth(flasher, { why: 'space', leadId: runner.id, at: deep.aim }) : 'none';
-  const useFlash = !!flasher && (!veto || veto === 'noSwing');
-  if (useFlash) reqUtil(flasher, 'flash', deep.aim, G.time, runner.id, false, 'space');
-  else if (flasher) {
-    const key = 'space:pre:' + veto, drops = G.rinfo.flashDrop;
-    drops[key] = (drops[key] || 0) + 1;
-  } else {
-    const r = ps.find(p => p.util.recon && D(p, deep) < 30);
-    if (r) reqUtil(r, 'recon', deep.aim, G.time);
+  let req = null, by = null;
+  const at = G.time + Math.max(0, (deep.gate ? travelDist(runner, deep.gate) : 0) / 2.4 - 0.4);
+  if (flasher && (!veto || veto === 'noSwing')) { by = flasher; req = reqUtil(flasher, 'flash', deep.aim, at, runner.id, false, 'space'); }
+  else {
+    if (flasher) { const key = 'space:pre:' + veto; G.rinfo.flashDrop[key] = (G.rinfo.flashDrop[key] || 0) + 1; }
+    if (deep.cross) by = ps.find(p => p.util.recon && !p.utilReq.length && D(p, deep) < 30);
+    if (by) req = reqUtil(by, 'recon', deep.aim, at, null, false, 'space');
   }
-  setTask(runner, goTask(deep, deep.aim, `推进 ${L.name}（掩体位）`, 'walk', { jiggle: true, lane: k }));
-  runner.ctrlZone = null;
-  br.space.k = k; G.rinfo.space++;
-  log(`进攻方在 ${L.name} ${useFlash ? '闪光' : '静步清角'}推进，拿图权`, 'call', team);
+  // 跟枪的人补到推进者原来的位置，隔一个身位
+  const mate = ps.filter(p => p !== runner && p.id !== G.spike.carrier && !p.jig && travelDist(p, runner) < 14 && !canSeeAnyEnemy(p)).sort((a, b) => travelDist(a, runner) - travelDist(b, runner))[0];
+  const quietGo = deep.hid && !contactsOf(team, 6).some(c => D(c, deep) < 11);
+  if (!req && (deep.cross || (!mate && !quietGo))) { G.rinfo.spaceSkip = (G.rinfo.spaceSkip || 0) + 1; return; }
+  br.space = { ...br.space, st: 'prep', k, deep, runner: runner.id, mate: mate?.id ?? null, by: by?.id, req, type: req?.type, until: G.time + 9, quietGo };
+  if (deep.gate && D(runner, deep.gate) > 0.6) setTask(runner, goTask(deep.gate, deep.aim, `贴角前移 ${L.name}`, 'auto', { quiet: true, lane: k, noCover: true }));
+  if (mate) { const h = L.hold.find(h => D(h, runner.task.pos) > 1.2) || L.hold[0]; setTask(mate, goTask(h, h.aim, `跟枪 ${L.name}（掩体位）`, 'auto', { quiet: true, lane: k })); }
+}
+// 道具真的落地、或跟枪的人已经能补到，才放推进者走；等不到就留在硬角后听
+function spaceTick(br, team) {
+  const s = br.space;
+  if (!s || s.st === 'done') return;
+  if (s.st === 'go') {
+    const p = byId(s.runner);
+    if (!p.alive || !p.task || D(p, p.task.pos) < 0.7 || canSeeAnyEnemy(p) || G.time > s.until) s.st = 'done';
+    return;
+  }
+  const p = byId(s.runner), m = s.mate != null ? byId(s.mate) : null;
+  const heard = contactsOf(team, 3).filter(c => D(c, s.deep) < 9).length;
+  const landed = s.req && G.utilLog.some(u => u.team === team && u.type === s.type && u.t >= s.t && D(u, s.deep.aim) < 4 && G.time - u.t < (s.type === 'flash' ? 0.8 : 3) && G.time - u.t > (s.type === 'recon' ? 0.6 : 0));
+  const backed = m && m.alive && D(m, p) < 5 && !canSeeAnyEnemy(m) && !s.deep.cross;
+  if (!p.alive || canSeeAnyEnemy(p) || p.jig || heard >= 2 || G.time > s.until ) {
+    s.st = 'done'; G.rinfo.spaceSkip = (G.rinfo.spaceSkip || 0) + 1;
+    return;
+  }
+  // 有闪就等闪，只有跟枪时要求附近没有新鲜报点
+  const atGate = p.task && D(p, p.task.pos) < 0.7, waiting = s.req && !s.req.drop && G.time < s.req.time + 4;
+  if (!atGate || (!landed && (s.deep.cross || waiting || heard || !(backed || s.quietGo)))) return;
+  const L = CTRL_SPOTS[s.k];
+  setTask(p, goTask(s.deep, s.deep.aim, `推进 ${L.name}（掩体位）`, landed && s.type === 'flash' ? 'run' : 'walk', { jiggle: true, lane: s.k }));
+  p.ctrlZone = null; s.st = 'go'; G.rinfo.space++;
+  log(`进攻方在 ${L.name} ${landed ? (s.type === 'flash' ? '闪光' : '侦察') : backed ? '双人跟枪' : '无报点静步'}推进，拿图权`, 'call', team);
 }
 // nLink：走连廊（经中路）的人数
 function assignGroups(br, ps, nLink, team = G.atk) {
@@ -276,6 +298,15 @@ function attackTick(br, team) {
     const adv = ps.length - defAlive;
     // 控图推进：选一路，闪光开路拿图权
     if (!br.space && G.t > br.spaceAt) takeSpace(br, team, ps);
+    spaceTick(br, team);
+    // 决策前 12 秒：情报不足 2 人就用侦察扫离得近、看得少的一侧
+    if (!br.scan && G.t > br.decideBy - 12 && G.located[team] < 2) {
+      const q = ps.find(p => p.util.recon && !p.utilReq.length && !p.jig && !canSeeAnyEnemy(p));
+      if (q) {
+        const z = ['A', 'B'].map(k => ({ k, d: D(q, SITES[k].recon) })).filter(o => o.d < 33).sort((a, b) => a.d - b.d)[0];
+        if (z) { br.scan = true; reqUtil(q, 'recon', SITES[z.k].recon, G.time, null, false, 'scan'); G.rinfo.scan = 1; }
+      }
+    }
     // 情报：两个点方向各估计有几个防守；每秒记一次，用来听转点
     const hA = heatSum(team, ['Asite', 'Aback', 'Alink']), hB = heatSum(team, ['Bsite', 'Bback', 'Blink']);
     const loc = G.located[team];

@@ -309,11 +309,21 @@ function bodyHidden(q, t) {
   return true;
 }
 // 路线上能被 ≥3 个防守位同时看到的长度（格）
-function routeExpo(from, to, count) {
-  const path = findPath(from, to); if (!path) return 99;
-  let c = P(from.x, from.y), e = 0;
-  for (const w of path) { const d = D(c, w), m = Math.max(1, Math.ceil(d / 0.5)); for (let i = 1; i <= m; i++) if (count(P(lerp(c.x, w.x, i / m), lerp(c.y, w.y, i / m))) >= 3) e += d / m; c = w; }
-  return e;
+// 沿实际路径每半格采样，累计暴露长度并记录穿线前的等待点。
+function routeRisk(from, to, count) {
+  const path = findPath(from, to);
+  if (!path) return { route: 99, gate: null };
+  let c = from, route = 0, gate = P(from.x, from.y), crossed = false;
+  for (const w of path) {
+    const d = D(c, w), n = Math.max(1, Math.ceil(d / 0.5));
+    for (let i = 1; i <= n; i++) {
+      const q = P(lerp(c.x, w.x, i / n), lerp(c.y, w.y, i / n)), seen = count(q);
+      if (seen >= 3) { route += d / n; crossed = true; }
+      if (!crossed && seen <= 1 && D(q, to) > 2.5 && walkP(q.x, q.y)) gate = q;
+    }
+    c = w;
+  }
+  return { route, gate };
 }
 // 前探小拉点：每条路咽喉附近（进攻方一侧）能看到最多防守常用位置的格子
 function genProbes() {
@@ -335,7 +345,7 @@ function genProbes() {
     const cand = [];
     const count = q => tg.filter(t => D(q, t) < 34 && losGrid(q.x, q.y, t.x, t.y)).length;
     const bases = [...CTRL_SPOTS[k].hold.slice(0, 2), ...CTRL_SPOTS[k].deep.slice(0, 1)];
-    const pres = tiles.filter(r => r.n <= 2 && coverScore(r.x | 0, r.y | 0) >= 1 && bases.some(b => travelDist(b, r) < 9 && routeExpo(b, r, count) <= 1.5));
+    const pres = tiles.filter(r => r.n <= 2 && coverScore(r.x | 0, r.y | 0) >= 1 && bases.some(b => travelDist(b, r) < 9 && routeRisk(b, r, count).route <= 1.5));
     for (const q of tiles) {
       if (q.n < 1) continue;
       for (const r of pres) {
@@ -512,6 +522,17 @@ function buildNav() {
     const c = N.ctrl[k];
     CTRL_SPOTS[k] = { hold: genCtrlSpots(c.hold[0], pt(c.hold[1]), c.hold[2], c.hold[3], c.hold[4]), deep: c.deep ? genCtrlSpots(c.deep[0], pt(c.deep[1]), c.deep[2], c.deep[3], c.deep[4]) : [], name: c.name };
   }
+  { const tg = ['A', 'B'].flatMap(k => [...HOLDS[k].main, ...HOLDS[k].link, ...HOLDS[k].both.deep, ...HOLDS[k].both.wide]).concat(HOLDS.mid);
+    const count = q => tg.filter(t => D(q, t) < 34 && losGrid(q.x, q.y, t.x, t.y)).length;
+    for (const k in CTRL_SPOTS) {
+      const C = CTRL_SPOTS[k]; if (!C.deep.length || !C.hold.length) continue;
+      for (const h of C.deep) {
+        Object.assign(h, routeRisk(C.hold[0], h, count));
+        h.cross = h.route > 0.6 || count(h) >= 4;
+        h.hid = !h.cross && count(h) <= 1;
+      }
+      C.deep.sort((a, b) => a.cross - b.cross);
+    } }
   PROBES = genProbes();
   fixStaging();
   fixSpawns();
