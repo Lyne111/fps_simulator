@@ -150,6 +150,66 @@ function cmdAttack(br, team, ps, k, zn) {
   newCmd(br, 'hold', br.site, k);
   return { k: 'hold', say: `架住${zn}，${vNames(team, [c])}下包`, why: `其他人架住 ${zn}，${c.name} 趁机下包` };
 }
+// ---- v13.7 开打不顺：停手，退出来重整（一回合只停一次） ----
+// 净亏两个人、点里没站住、时间还够重打一次 → 先别进，退出来
+function resetCheck(br, team, ps, tl, nD) {
+  const ex = br.exec, nA = alive(team).length;
+  if (br.didReset || G.spike.state === 'planted' || nA < 2 || (ex.nA - nA) - (ex.nD - nD) < 2) return false;
+  const S = SITES[br.site];
+  if (ps.some(p => p.planting) || ps.filter(p => inRect(p, S.rect)).length >= 2 || tl < attackNeed(br, team, ps) + 12) return false;
+  br.didReset = true; br.swapped = true; br.goNow = false; br.phase = 'reset'; br.resetT = G.time;
+  br.resetEv = callThreat(team, br.site); // 退出来以后这些信息会过期，但刚才有几个人在守是知道的
+  const c = newCmd(br, 'stall', br.site, { z: -1, c: S.center, N: nD });
+  G.v13.reset.n++;
+  voiceCall(team, '先别进，退出来！', 'order');
+  log(`指挥 ${byId(G.igl[team]).name}：开打后 ${ex.nA - nA} 换 ${ex.nD - nD}，只剩 ${nA}v${nD}，还有 ${Math.ceil(tl)} 秒 → 先别进，退出来重整`, 'call', team);
+  ps.forEach((p, i) => {
+    p.stall = { id: c.id, at: G.time + (p.id === G.igl[team] ? 0 : procDelay(p)), defy: defies(p, '我能打！') };
+    if (p.stall.defy) return;
+    p.trade = null; p.chase = null; p.pushFrom = 0; p.pushUntil = 0;
+    const g = travelDist(p, S.entries.link.staging) < travelDist(p, S.entries.main.staging) ? 'link' : 'main';
+    callTask(p, goTask(spread(S.entries[g].staging, i), S.entries[g].choke, '退出来重整', 'run', { back: true, mute: true }));
+  });
+  return true;
+}
+// 退出来以后指挥按信息决定：保枪 / 转点 / 等一下再打
+function resetTick(br, team, ps, tl, nD) {
+  const back = ps.filter(p => p.task && p.task.back), dt = G.time - br.resetT;
+  if (dt < 2 || (dt < 9 && back.some(p => D(p, p.task.pos) > 3.5))) return;
+  if (dt < 9 && ps.some(canSeeAnyEnemy)) return; // 还在被追：先打完
+  br.cmd = null; for (const p of ps) p.stall = null;
+  const R = G.v13.reset, s = br.site, o = other(s), S = SITES[s], name = byId(G.igl[team]).name;
+  if (ps.length <= 2 && nD >= ps.length + 3 && !br.saveChecked) {
+    br.saveChecked = true;
+    const r = decideSaves(team, ps, SAVE_SPOTS.atk, `退出来以后只剩 ${ps.length}v${nD}`);
+    if (r.sv.length) { R.save++; if (!r.go.length) { br.saving = true; return; } ps = r.go; }
+  }
+  const h0 = callThreat(team, s), e0v = br.resetEv, here = h0.v >= Math.min(nD, e0v.v) ? h0 : { ...e0v, v: Math.min(nD, e0v.v) }, there = callThreat(team, o), from = G.spike.state === 'carried' ? byId(G.spike.carrier) : G.spike;
+  const go = travelDist(from, SITES[o].entries.main.staging) / RULES.runSpeed;
+  const many = here.v - there.v >= 2; // 知道的守方大多在这边
+  br.gatherT = 0; br.gatherT0 = G.t; br.firstArrive = null; br.waitLog = false; br.waitLog2 = null; br.lurkCall = false; br.exec = null; br.phase = 'gather'; br.callT = G.time;
+  if (G.spike.state === 'carried' && many && tl > go * 1.3 + RULES.plantTime + 18) {
+    R.turn++; br.site = o; br.lurker = null;
+    assignGroups(br, ps, 0, team);
+    // 路上要走多久就等多久再开打（最慢的人到位）
+    br.execAt = G.t + Math.min(Math.max(...ps.map(p => travelDist(p, p.task.pos))) / RULES.runSpeed * 1.2 + 1, tl - RULES.plantTime - 15);
+    for (const p of ps) if (p.task) { p.task.quiet = true; p.task.quietR = 14; }
+    voiceCall(team, `他们都在${s}，静步转${o}`, 'order');
+    log(`指挥 ${name}：${s} 点至少 ${here.v} 人（看到 ${here.seen}、脚步 ${here.heard}），另一边只听到 ${there.v} 人 → 转 ${o} 点`, 'call', team);
+    return;
+  }
+  // 再打一次：两个入口各有多少人（最近 8 秒），明显更空、又来得及过去的那个
+  R.again++; br.lurker = null;
+  const cs = contactsOf(team, 8), n = e => cs.filter(c => D(c, S.entries[e].choke) < 9).length;
+  const e0 = ps.filter(p => D(p, S.entries.main.staging) <= D(p, S.entries.link.staging)).length * 2 >= ps.length ? 'main' : 'link', e1 = e0 === 'main' ? 'link' : 'main';
+  const need = attackNeed(br, team, ps), sw = G.spike.state === 'carried' && n(e0) >= n(e1) + 1 && tl > travelDist(from, S.entries[e1].staging) / RULES.runSpeed + need + 6;
+  const e = sw ? e1 : e0;
+  br.groups = { main: e === 'main' ? ps.map(p => p.id) : [], link: e === 'link' ? ps.map(p => p.id) : [] };
+  ps.forEach((p, i) => setTask(p, goTask(spread(S.entries[e].staging, i), S.entries[e].choke, `重新集合 ${S.entries[e].name}`, 'auto')));
+  br.execAt = G.t + clamp(tl - need - 5, 0, rr(5, 10));
+  if (ps.length > 1) voiceCall(team, `等一下，${sw ? '换' : '还'}从${S.entries[e].name}再打一次`, 'order');
+  log(`指挥 ${name}：退出来以后${sw ? `，${S.entries[e0].name}有人守，换 ${S.entries[e].name}` : ''}再打一次 ${s} 点，约 ${Math.max(0, Math.round(br.execAt - G.t))} 秒后开打`, 'call', team);
+}
 // 守方没下包：人够就一起架；点里吃亏就拖住等人到
 function cmdDefend(br, team, ps, k, zn) {
   const s = siteOfZone(k.z);

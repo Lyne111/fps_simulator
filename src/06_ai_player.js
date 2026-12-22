@@ -29,6 +29,15 @@ function callTask(p, t) {
 }
 function goTask(pos, aim, label, mode = 'auto', extra = {}) { return { kind: 'go', pos: P(pos.x, pos.y), aim: aim ? P(aim.x, aim.y) : null, label, mode, ...extra }; }
 
+// 从 a 直走到 b，身子会不会蹭到墙角
+function bodyFits(a, b) {
+  const d = D(a, b), nx = -(b.y - a.y) / (d || 1) * 0.25, ny = (b.x - a.x) / (d || 1) * 0.25;
+  for (let s = 0.2; s < d; s += 0.2) {
+    const x = lerp(a.x, b.x, s / d), y = lerp(a.y, b.y, s / d);
+    if (!walkP(x, y) || !walkP(x + nx, y + ny) || !walkP(x - nx, y - ny)) return false;
+  }
+  return true;
+}
 function ensurePath(p, pos) {
   if (!p.pathGoal || D(p.pathGoal, pos) > 0.6 || G.time - p.pathT > 5 || !p.path) {
     const expW = p.team !== G.atk && G.spike.state !== 'planted' ? 2.5 : 0;
@@ -59,7 +68,7 @@ function ensurePath(p, pos) {
     if (same && np && np.length && D(p, same[0]) > 0.3 && D(p, np[0]) > 0.3 && Math.abs(adiff(ang(p, same[0]), ang(p, np[0]))) > 2 &&
       pathLen(p, same) < pathLen(p, np) + 10 && (smokeOK(p) || !same.some(q => enemySmokeAt(q.x, q.y, p.team)))) { p.path = same; G.v13.keepPath++; }
     // 第一个路径点常常是脚下这一格的中心：已经不顺路就跳过，免得每次重算都先退回格子中间
-    else if (np && np.length > 1 && D(p, np[0]) < 0.75 && D(p, np[1]) <= D(np[0], np[1]) + 0.1) np.shift();
+    else if (np && np.length > 1 && D(p, np[0]) < 0.75 && D(p, np[1]) <= D(np[0], np[1]) + 0.1 && bodyFits(p, np[1])) np.shift();
     p.pathGoal = P(pos.x, pos.y);
     p.pathT = G.time;
   }
@@ -365,7 +374,8 @@ function playerUpdate(p) {
       if (pd) {
         moveTo = pd; mode = 'run'; p.intent = p.dry ? `没子弹，去捡${WEAPONS[pd.w].name}` : `打空弹匣，捡${WEAPONS[pd.w].name}顶上`;
       } else if (reloading || (p.hp < 35 && nVis >= 2)) {
-        moveTo = retreatPoint(p, tgt); mode = 'run';
+        moveTo = stallBack(p, tgt) || retreatPoint(p, tgt); mode = 'run';
+        if (p.stall) p.stall.mv = -99; // 退出来以后马上另选看不到的位置，不再走回原来的地方
         p.intent = p.dry ? '没子弹撤退' : reloading ? '换弹撤退' : '残血撤退';
       } else if (stallBack(p, tgt)) {
         moveTo = p.stall.back; mode = 'run'; p.intent = '别对，退出视线';
@@ -645,6 +655,7 @@ function plantSpike(p) {
   Object.assign(G.spike, { state: 'planted', carrier: -1, x: p.x, y: p.y, site, plantT: G.time, defProg: 0, defuser: null });
   p.stats.plants++;
   G.planted = true;
+  if (G.brains[p.team].didReset) G.v13.reset.plant++;
   say(p.team, p, '包下了', 'spike');
   log(`${p.name} 在 ${site} 点安放了炸弹`, 'spike', p.team);
   for (const q of G.players) if (q.team === G.atk) q.money = Math.min(RULES.maxMoney, q.money + RULES.plantBonus);

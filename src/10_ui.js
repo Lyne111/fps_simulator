@@ -1,7 +1,7 @@
 // ======================= 教练 UI =======================
 const $ = id => document.getElementById(id);
 const UI = { speed: 2, paused: false, cards: [], tab: 0, seen: [0, 0, 0], histN: -1, sumShown: false, feedKey: '' };
-const PHASE_NAMES = { setup: '准备', control: '控图拿信息', gather: '集合', exec: '执行进攻', post: '守包', fake: '佯攻' };
+const PHASE_NAMES = { setup: '准备', control: '控图拿信息', gather: '集合', exec: '执行进攻', reset: '停手重整', post: '守包', fake: '佯攻' };
 const UTIL_SHORT = { smoke: '烟', flash: '闪', molly: '火', recon: '侦', wire: '线', dash: '冲' };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -234,7 +234,7 @@ const randSeed = () => Math.floor(Math.random() * 900000) + 1000;
 function startMatch(seed) {
   newMatch(seed);
   UI.seen = [0, 0, 0]; UI.histN = -1; UI.sumShown = false; UI.feedKey = '';
-  $('log').innerHTML = '';
+  $('log').innerHTML = ''; $('feed').innerHTML = '';
   $('sum').classList.remove('show');
   $('seed').value = seed;
   R.follow = -1; onSelect(-1);

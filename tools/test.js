@@ -127,7 +127,8 @@ console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回�
   console.log(`v13.4 动态防守/场 加一人 ${f(v.add)} 调回 ${f(v.back)} 确认进攻→集合回防 ${f(v.sure)} 重新分工 ${f(v.post)} 人次 架过点 ${f(v.cross)}`);
   { const V = v.voice, q = x => (x / 2 / V.rounds).toFixed(1); console.log(`v13.5 队内语音 每队每回合 ${q(Object.entries(V).reduce((a, [k, n]) => a + (k === 'rounds' || k === 'drop' ? 0 : n), 0))} 句：报点 ${q(V.rep + V.info)} 收到 ${q(V.ack)} 指挥决策 ${q(V.call)} 确认和命令 ${q(V.order)} 答应 ${q(V.reply)} 自己决定 ${q(V.self)} 补枪 ${q(V.trade)} 道具 ${q(V.util)} 经济 ${q(V.eco)} 包 ${q(V.spike)} 保枪搜人 ${q(V.save + V.hunt)}  没抢到话 ${q(V.drop)}`);
     const c = v.con, m = v.cmd; console.log(`v13.6 指挥/场 看到了都对上 ${f(c.sure)}（准 ${pct(c.sureOK, c.sure)}） 凭脚步推断 ${f(c.guess)}（准 ${pct(c.guessOK, c.guess)}） 差一个 ${f(c.miss)} 改口 ${f(c.fix)}  命令：一起架 ${f(m.hold)}（${f(v.holdN)} 人次） 别对 ${f(m.stall)}（${f(v.stallN)} 人次） 转点 ${f(m.turn)} 换边回防 ${f(m.retake)} 人到了 ${f(m.free)}  违抗 ${f(v.defy)}`);
-    console.log(`v13.6 移动/场 保留原路线 ${f(v.keepPath)}  调人途中改去集合 ${f(v.late)}`); } }
+    console.log(`v13.6 移动/场 保留原路线 ${f(v.keepPath)}  调人途中改去集合 ${f(v.late)}`);
+    const r = v.reset, e = v.entry; console.log(`v13.7 进攻 停手重整 ${f(r.n)}/场（转点 ${r.turn} 再打 ${r.again} 保枪 ${r.save}，之后下包 ${pct(r.plant, r.n)}） 包先退 ${f(v.carBack)}/场  开打后第一个倒下 ${e.n}：有队友能看到击杀者 ${pct(e.seen, e.n)} 3 秒内补掉 ${pct(e.traded, e.n)}`); } }
 { const v = res.v10, M = res.matches.length, ex = v.expo, en = ex.reduce((a, b) => a + b, 0);
   console.log(`v10 首次看到敌人准星在位 移动方 ${pct(v.movOn, v.movN)}（${v.movN}） 站定方 ${pct(v.holdOn, v.holdN)}（${v.holdN}）  阵亡时枪线 0:${pct(ex[0], en)} 1:${pct(ex[1], en)} 2:${pct(ex[2], en)} 3+:${pct(ex[3], en)}  一打多 击杀 ${v.multiK} 阵亡 ${v.multiD}`);
   console.log(`v10 预瞄 平滑 ${v.smooth} 分段 ${v.seg}（停顿 ${v.segStop}） 大拉补枪 ${v.swing}  拆枪线 ${v.split}（拆开 ${v.splitOK}）  每场耗时 ${(res.ms / M / 1000).toFixed(1)}s`); }

@@ -291,9 +291,12 @@ function kill(t, src, head, wname) {
     }
     // 补枪统计：击杀了刚杀死自己队友的人
     let isTrade = false;
-    for (const e of G.kills) if (e.k === t.id && e.vt === src.team && G.time - e.t < 3 && !e.traded) { e.traded = true; isTrade = true; byId(e.v).stats.trd++; }
+    for (const e of G.kills) if (e.k === t.id && e.vt === src.team && G.time - e.t < 3 && !e.traded) { e.traded = true; isTrade = true; byId(e.v).stats.trd++; if (e.entry) G.v13.entry.traded++; }
     if (isTrade) { src.stats.tr++; if (G.phase === 'live') sayOnce(src.team, src, '补了！', 'trade', 'traded', 2); }
     G.kills.push({ k: src.id, v: t.id, vt: t.team, t: G.time, traded: false, blind: G.time < t.blindUntil + 0.3 });
+    // v13.7 统计：开打后第一个倒下的进攻方，有没有队友当时就能看到击杀者
+    const ex = t.team === G.atk && G.phase === 'live' && G.brains[t.team].phase === 'exec' ? G.brains[t.team].exec : null;
+    if (ex && !ex.down) { ex.down = G.kills[G.kills.length - 1].entry = true; G.v13.entry.n++; if (alive(t.team).some(m => losGrid(m.x, m.y, src.x, src.y))) G.v13.entry.seen++; }
     // 对枪统计：架枪 vs 拉枪
     const ks = src.spot[t.id], vs = t.spot[src.id];
     const kk = ks ? ks.kind : 'react', vk = vs ? vs.kind : 'none';

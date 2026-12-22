@@ -74,6 +74,9 @@ node tools/duel2.js 300           # 对枪场景表（校准架枪优势）
 - **指挥的推理和命令**（`07_call.js`，v13.6）：`conclude(team)` 用指挥自己处理完的信息得出"对面都在哪"，`decideCmd` 按局面选命令，记在 `br.cmd`（每队同时只有一道，用 `cmdOf(br, k)` 判断是否有效）。
   - 新的指挥命令加在这里；命令要真的改变行为，点名用 `callTask`，同一道命令里只让头一两个人答应（`mute`）。
   - `stalled(p)` = 他正在执行"别对"：新加的主动拉出去、追击、支援逻辑都要先检查它；命令有效的点由 `siteBusy` 挡住重新分工。
+- **进攻开打**（v13.7）：`startExecute` 按"到入口的时刻"排出发时间（`ex.order[].at`），还没出发的人用 `waitGrp` 按住；一交火 `ex.hot` 就全部放行。
+  - 开打后不顺由 `resetCheck` 停手（`07_call.js`）：阶段变成 `reset`，退出来以后 `resetTick` 决定转点 / 再打 / 保枪，再回到 `gather`。新加的开打后逻辑要考虑 `br.phase === 'reset'` 和 `br.didReset`（一回合只停一次）。
+  - 背包的人能不能往里走只看 `carrierCanGo`。
 - **日志**：调用 `log(msg, kind, team)`（页面上的"解说"），用中文写清楚"谁、因为什么、做了什么"。用户主要靠日志理解 AI 的决策。
 
 ## 调试
