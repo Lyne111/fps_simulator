@@ -1283,7 +1283,7 @@ function retakeTick(br, team, site) {
         else {
           const a = (i / sorted.length) * Math.PI * 2;
           let q = P(G.spike.x + Math.cos(a) * 3, G.spike.y + Math.sin(a) * 3);
-          if (!walkP(q.x, q.y)) q = P(G.spike.x, G.spike.y);
+          q = walkP(q.x, q.y) ? P(Math.floor(q.x) + 0.5, Math.floor(q.y) + 0.5) : P(G.spike.x, G.spike.y); // 站到格子中间：贴着箱子角的点身子挤不过去
           setTask(p, goTask(q, null, '清点掩护', 'run'));
         }
       });

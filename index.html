@@ -2634,6 +2634,16 @@ function bodyFits(a, b) {
   }
   return true;
 }
+// 这条路线会不会穿过敌方的烟：每半格查一次，不只看拐点
+function smokeOnPath(p, path) {
+  let c = p;
+  for (const n of path) {
+    const k = Math.max(1, Math.ceil(D(c, n) / 0.5));
+    for (let i = 1; i <= k; i++) { const sm = enemySmokeAt(lerp(c.x, n.x, i / k), lerp(c.y, n.y, i / k), p.team); if (sm) return sm; }
+    c = n;
+  }
+  return null;
+}
 function ensurePath(p, pos) {
   if (!p.pathGoal || D(p.pathGoal, pos) > 0.6 || G.time - p.pathT > 5 || !p.path) {
     const expW = p.team !== G.atk && G.spike.state !== 'planted' ? 2.5 : 0;
@@ -2645,8 +2655,8 @@ function ensurePath(p, pos) {
       NAV_TEAM = -1;
       const direct = findPath(p, pos, expW);
       // 绕路多花的时间比等烟散还长，也不绕（不然绕到一半烟散了又掉头）
-      const sm = direct && direct.map(q => enemySmokeAt(q.x, q.y, p.team)).find(Boolean);
-      if (sm) { const more = pathLenP(p.path) - pathLenP(direct); if (more > 10 || more / RULES.runSpeed > sm.t1 - G.time) p.path = direct; }
+      const sm = direct && smokeOnPath(p, direct);
+      if (sm) { const more = pathLenP(p.path) - pathLenP(direct); if (more > (p.team === G.atk && G.brains[p.team].phase === 'exec' ? 4 : 10) || more / RULES.runSpeed > sm.t1 - G.time) p.path = direct; } // 进点时不绕远：到烟边等，或者跟队伍一起突（不然绕到一半又折回来）
       NAV_TEAM = p.team;
     }
     // 钻烟：胆大心细的人偶尔直接静步穿过挡路的敌方烟
@@ -2662,7 +2672,7 @@ function ensurePath(p, pos) {
     const np = p.path;
     // v13.6 定时重算出一条要掉头的新路线，又近不了多少：继续走原来的（原路正被敌方烟挡着才换）
     if (same && np && np.length && D(p, same[0]) > 0.3 && D(p, np[0]) > 0.3 && Math.abs(adiff(ang(p, same[0]), ang(p, np[0]))) > 2 &&
-      pathLen(p, same) < pathLen(p, np) + 10 && (smokeOK(p) || !same.some(q => enemySmokeAt(q.x, q.y, p.team)))) { p.path = same; G.v13.keepPath++; }
+      pathLen(p, same) < pathLen(p, np) + 10 && (smokeOK(p) || !smokeOnPath(p, same))) { p.path = same; G.v13.keepPath++; }
     // 第一个路径点常常是脚下这一格的中心：已经不顺路就跳过，免得每次重算都先退回格子中间
     else if (np && np.length > 1 && D(p, np[0]) < 0.75 && D(p, np[1]) <= D(np[0], np[1]) + 0.1 && bodyFits(p, np[1])) np.shift();
     p.pathGoal = P(pos.x, pos.y);
@@ -2760,6 +2770,7 @@ function moveMode(p, t) {
       if (z >= 0 && G.heat[p.team][z] >= 0.8) quiet = true;
     }
   }
+  if (p.ready && !(p.team !== G.atk && G.spike.state === 'planted') && t.mode !== 'run') return 'walk'; // 备战：不跑动
   if (quiet) {
     if (G.time < p.impatientUntil) return 'run';
     if (rng() < (1 - p.st.disc / 100) * 0.12 * DT) { p.impatientUntil = G.time + rr(0.8, 1.8); return 'run'; }
@@ -2787,6 +2798,8 @@ function idleAim(p, moveDir, arrived) {
     if (d < 24 && d < bd && losGrid(p.x, p.y, c.x, c.y)) { bd = d; best = c; }
   }
   if (best) return ang(p, best);
+  // 备战：站着的人把准星压到他会出来的口上
+  if (p.ready && p.ready.turn && moveDir === null) return ang(p, p.ready);
   // 移动中：已知敌人位置（队友报点/侦察）在前方 → 提前预瞄
   if (moveDir !== null) {
     let kb = null, kd = 22;
@@ -2861,7 +2874,7 @@ function pickupTick(p, now) {
   if (p.pick) {
     const d = G.drops.find(q => q.id === p.pick.id);
     const inFight = p.lastEnemy && now - p.lastEnemy.t < 0.3;
-    if (!d || now > p.pick.until || p.planting || p.defusing || p.saving || (inFight && !p.dry && !p.pick.quick)) { if (d && d.claim === p.id) d.claim = -1; p.pick = null; p.pickHold = 0; return; }
+    if (!d || now > p.pick.until || p.planting || p.defusing || p.saving || ((inFight || p.ready) && !p.dry && !p.pick.quick)) { if (d && d.claim === p.id) d.claim = -1; if (p.ready) p.pickT = now + 3; p.pick = null; p.pickHold = 0; return; }
     if (D(p, d) < 0.6 && (!inFight || p.pick.quick)) {
       p.pickHold += DT;
       if (p.pickHold >= (p.pick.quick ? 0.25 : 0.4)) {
@@ -2897,6 +2910,7 @@ function pickupTick(p, now) {
   p.pickT = now + 0.5;
   if (p.planting || p.defusing || p.saving || p.blastEsc || RULES.roundTime - G.t < 5 && G.spike.state !== 'planted') return;
   const dry = p.mag + p.ammo <= 0 || p.dry;
+  if (p.ready && !dry) return; // 备战中不捡枪
   // 经济局拿手枪的人更积极去捡长枪：交火间隙更短、范围更大
   const ecoP = WEAPONS[p.weapon].type === 'pistol';
   if (!dry && p.lastEnemy && now - p.lastEnemy.t < (ecoP ? 0.8 : 1.5)) return;
@@ -2927,6 +2941,7 @@ function playerUpdate(p) {
   const ox = p.x, oy = p.y;
   if (now - p.trailT > 0.25) { p.trail.push(P(p.x, p.y)); if (p.trail.length > 16) p.trail.shift(); p.trailT = now; }
   if (p.reloadUntil && now >= p.reloadUntil) finishReload(p);
+  readyTick(p);
   pickupTick(p, now);
   const blind = now < p.blindUntil;
   if (p.flashRec && now >= p.flashRec.until) {
@@ -3060,12 +3075,13 @@ function playerUpdate(p) {
           }
         }
         // 空闲时换弹
-        if (!p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.lastEnemy || now - p.lastEnemy.t > 1.2)) p.reloadUntil = now + w.reload;
+        if (!p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.lastEnemy || now - p.lastEnemy.t > 1.2) && !(p.ready && p.mag > 0)) p.reloadUntil = now + w.reload;
         // 投掷道具
         for (let i = 0; i < p.utilReq.length; i++) {
           const u = p.utilReq[i];
           if (now < u.time) continue;
           if (now > u.time + 8 || !p.util[u.type]) { p.utilReq.splice(i--, 1); continue; }
+          if (!readyThrow(p, u)) continue; // 备战：手里拿着枪
           if (u.type === 'dash' || D(p, u.at) < 34) {
             if (u.type !== 'dash') { p.aim = ang(p, u.at); }
             if (throwUtil(p, u.type, u.at || p)) {
@@ -3139,13 +3155,15 @@ function playerUpdate(p) {
               noise(p, 25, 'heard');
             } else if (t.kind === 'defuse' && D(p, G.spike) < 0.9 && G.spike.state === 'planted') {
               if (!G.spike.defuser || !byId(G.spike.defuser).alive) startDefuse(p);
+            } else if (d > 0.35 && !holdStill && readyStop(p)) {
+              p.intent = `备战 · 等 ${zoneName(p.ready.x, p.ready.y)} 的人出来`;
             } else if (d > 0.35 && !holdStill) {
               moveTo = t.pos;
               mode = moveMode(p, t);
               p.intent = (mode === 'walk' ? '静步 · ' : '') + (t.label || '移动');
               taskMove = true;
             } else if (!holdStill) {
-              p.intent = t.label || '架枪';
+              p.intent = p.ready && p.ready.turn ? `备战 · 盯 ${zoneName(p.ready.x, p.ready.y)}` : t.label || '架枪';
             }
           }
         }
@@ -4551,7 +4569,7 @@ function retakeTick(br, team, site) {
         else {
           const a = (i / sorted.length) * Math.PI * 2;
           let q = P(G.spike.x + Math.cos(a) * 3, G.spike.y + Math.sin(a) * 3);
-          if (!walkP(q.x, q.y)) q = P(G.spike.x, G.spike.y);
+          q = walkP(q.x, q.y) ? P(Math.floor(q.x) + 0.5, Math.floor(q.y) + 0.5) : P(G.spike.x, G.spike.y); // 站到格子中间：贴着箱子角的点身子挤不过去
           setTask(p, goTask(q, null, '清点掩护', 'run'));
         }
       });
@@ -5247,6 +5265,80 @@ function tierTick(br, team, ps) {
     setTask(p, goTask(h, h.aim, `退后点 ${SITES[site].entries[ent].name}`, 'run', { ent, hold: true }));
     log(`${p.name} 在前点：${why} → 趁没被看到退到后点`, 'call', team);
   }
+}
+
+// ======================= v14.0 备战：敌人随时可能露头，就拿好枪 =======================
+// 近不近不看直线距离，看他多久能走到我看得见的地方（按他会走的路算）。1.5 秒内可能露头就备战：
+// 不换弹（空弹匣除外）、不扔和他无关的道具、不捡枪、不跑动，准星压在他会出来的那个口上。
+// 只用本人已经处理完的情报；意识差的人把时间估得偏长，反应就晚。
+const READY_ETA = 1.5, READY_AGE = 2.5, READY_KEEP = 0.6;
+// 从 c 走到 p，最先被 p 看到的位置和要走多远
+function appearAt(c, p) {
+  const path = findPath(c, p);
+  if (!path) return null;
+  let q = c, d = 0;
+  for (const n of path) {
+    const l = D(q, n), k = Math.max(1, Math.ceil(l / 0.5));
+    for (let i = 1; i <= k; i++) { const x = lerp(q.x, n.x, i / k), y = lerp(q.y, n.y, i / k); if (losGrid(p.x, p.y, x, y)) return { x, y, d: d + l * i / k }; }
+    d += l; q = n;
+  }
+  return null;
+}
+function threatOf(p) {
+  const L = contactsFor(p, READY_AGE).filter(c => D(c, p) < 20).sort((a, b) => D(a, p) - D(b, p)).slice(0, 3);
+  let best = null;
+  for (const c of L) {
+    const age = G.time - c.t;
+    let t;
+    if (losGrid(p.x, p.y, c.x, c.y)) {
+      if (age > 1 && !smokeBlocks(p.x, p.y, c.x, c.y)) continue; // 那里我看得到，已经没人了
+      t = { x: c.x, y: c.y, eta: 0, open: true };
+    } else {
+      const a = appearAt(c, p);
+      if (!a) continue;
+      const v = c.src !== 'heard' || c.run ? RULES.runSpeed : RULES.walkSpeed;
+      t = { x: a.x, y: a.y, eta: Math.max(0, a.d / v - age * 0.5) * lerp(1.4, 1, p.st.sense / 100), open: false };
+    }
+    if (t.eta <= READY_ETA && (!best || t.eta < best.eta)) best = t;
+  }
+  return best;
+}
+// 有没有队友已经在看那个口（两个人不一起转头）
+function mateWatching(p, t) {
+  return alive(p.team).some(q => {
+    if (q === p || D(q, p) > 14 || q.speed > 1 || G.time < q.blindUntil || !losGrid(q.x, q.y, t.x, t.y)) return false;
+    const own = q.task && q.task.aim && Math.abs(adiff(ang(q, q.task.aim), ang(q, t))) < 0.5;
+    return own || (q.id < p.id && Math.abs(adiff(q.aim, ang(q, t))) < 0.35);
+  });
+}
+function readyTick(p) {
+  const now = G.time;
+  if (now < (p.rdT || 0)) return;
+  p.rdT = now + 0.2;
+  const br = G.brains[p.team];
+  // 正在按时间点一起进点、下包拆包、保枪搜人：不因为备战停下来
+  if (G.phase !== 'live' || !br || p.planting || p.defusing || p.saving || p.hunting || p.blastEsc || (p.team === G.atk && br.phase === 'exec' && G.spike.state !== 'planted') || canSeeAnyEnemy(p)) { p.ready = null; return; }
+  const t = threatOf(p), r = p.ready;
+  if (!t) { if (r && now > r.until) p.ready = null; return; }
+  if (!r) G.v14.ready++;
+  // 刚转过去就保持一会儿，不来回摆头
+  if (r && r.turn && now < r.until && D(r, t) > 2) { r.eta = t.eta; return; }
+  const a = ang(p, t), base = p.task && p.task.aim ? ang(p, p.task.aim) : p.aim;
+  const turn = !t.open && !mateWatching(p, t);
+  if (turn && !(r && r.turn) && p.speed < 0.3 && Math.abs(adiff(base, a)) > 1 && now - (p.turnLogT || -99) > 8) {
+    p.turnLogT = now; G.v14.turn++;
+    log(`${p.name} 知道 ${zoneName(t.x, t.y)} 有人要出来，转身架住`, 'call', p.team);
+  }
+  p.ready = { x: t.x, y: t.y, eta: t.eta, turn, until: now + READY_KEEP };
+}
+// 备战时能不能扔：只扔给要出来的那个人，而且来得及收手
+const readyThrow = (p, u) => !p.ready || u.type === 'dash' || (p.ready.eta > 0.6 && u.at && D(u.at, p.ready) < 6);
+// 走路时对方马上要露头、我又看得到那个口：先站住架着等他（每 6 秒最多等 1.5 秒，不会一直停在路上）
+function readyStop(p) {
+  const r = p.ready, now = G.time;
+  if (!r || !r.turn || r.eta > 0.7 || (p.task && (p.task.entry || p.task.cmd || p.task.kind !== 'go')) || p.jig || (G.spike.state === 'planted' && p.team !== G.atk)) return false;
+  if (now - (p.rsT || -99) > 6) { p.rsT = now; G.v14.stop++; }
+  return now - p.rsT < 1.5;
 }
 
 // ======================= v12 架枪：预瞄位 / 非预瞄位、周旋、两人守点 =======================
@@ -6017,7 +6109,7 @@ function newMatch(seed) {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
-    log: [], voice: [[], []], feed: [], history: [], rs: [], stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
+    log: [], voice: [[], []], feed: [], history: [], rs: [], stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0, ready: 0, turn: 0, stop: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
     lossStreak: [0, 0],
     mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0 })),
   };

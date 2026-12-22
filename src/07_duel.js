@@ -125,3 +125,77 @@ function tierTick(br, team, ps) {
     log(`${p.name} 在前点：${why} → 趁没被看到退到后点`, 'call', team);
   }
 }
+
+// ======================= v14.0 备战：敌人随时可能露头，就拿好枪 =======================
+// 近不近不看直线距离，看他多久能走到我看得见的地方（按他会走的路算）。1.5 秒内可能露头就备战：
+// 不换弹（空弹匣除外）、不扔和他无关的道具、不捡枪、不跑动，准星压在他会出来的那个口上。
+// 只用本人已经处理完的情报；意识差的人把时间估得偏长，反应就晚。
+const READY_ETA = 1.5, READY_AGE = 2.5, READY_KEEP = 0.6;
+// 从 c 走到 p，最先被 p 看到的位置和要走多远
+function appearAt(c, p) {
+  const path = findPath(c, p);
+  if (!path) return null;
+  let q = c, d = 0;
+  for (const n of path) {
+    const l = D(q, n), k = Math.max(1, Math.ceil(l / 0.5));
+    for (let i = 1; i <= k; i++) { const x = lerp(q.x, n.x, i / k), y = lerp(q.y, n.y, i / k); if (losGrid(p.x, p.y, x, y)) return { x, y, d: d + l * i / k }; }
+    d += l; q = n;
+  }
+  return null;
+}
+function threatOf(p) {
+  const L = contactsFor(p, READY_AGE).filter(c => D(c, p) < 20).sort((a, b) => D(a, p) - D(b, p)).slice(0, 3);
+  let best = null;
+  for (const c of L) {
+    const age = G.time - c.t;
+    let t;
+    if (losGrid(p.x, p.y, c.x, c.y)) {
+      if (age > 1 && !smokeBlocks(p.x, p.y, c.x, c.y)) continue; // 那里我看得到，已经没人了
+      t = { x: c.x, y: c.y, eta: 0, open: true };
+    } else {
+      const a = appearAt(c, p);
+      if (!a) continue;
+      const v = c.src !== 'heard' || c.run ? RULES.runSpeed : RULES.walkSpeed;
+      t = { x: a.x, y: a.y, eta: Math.max(0, a.d / v - age * 0.5) * lerp(1.4, 1, p.st.sense / 100), open: false };
+    }
+    if (t.eta <= READY_ETA && (!best || t.eta < best.eta)) best = t;
+  }
+  return best;
+}
+// 有没有队友已经在看那个口（两个人不一起转头）
+function mateWatching(p, t) {
+  return alive(p.team).some(q => {
+    if (q === p || D(q, p) > 14 || q.speed > 1 || G.time < q.blindUntil || !losGrid(q.x, q.y, t.x, t.y)) return false;
+    const own = q.task && q.task.aim && Math.abs(adiff(ang(q, q.task.aim), ang(q, t))) < 0.5;
+    return own || (q.id < p.id && Math.abs(adiff(q.aim, ang(q, t))) < 0.35);
+  });
+}
+function readyTick(p) {
+  const now = G.time;
+  if (now < (p.rdT || 0)) return;
+  p.rdT = now + 0.2;
+  const br = G.brains[p.team];
+  // 正在按时间点一起进点、下包拆包、保枪搜人：不因为备战停下来
+  if (G.phase !== 'live' || !br || p.planting || p.defusing || p.saving || p.hunting || p.blastEsc || (p.team === G.atk && br.phase === 'exec' && G.spike.state !== 'planted') || canSeeAnyEnemy(p)) { p.ready = null; return; }
+  const t = threatOf(p), r = p.ready;
+  if (!t) { if (r && now > r.until) p.ready = null; return; }
+  if (!r) G.v14.ready++;
+  // 刚转过去就保持一会儿，不来回摆头
+  if (r && r.turn && now < r.until && D(r, t) > 2) { r.eta = t.eta; return; }
+  const a = ang(p, t), base = p.task && p.task.aim ? ang(p, p.task.aim) : p.aim;
+  const turn = !t.open && !mateWatching(p, t);
+  if (turn && !(r && r.turn) && p.speed < 0.3 && Math.abs(adiff(base, a)) > 1 && now - (p.turnLogT || -99) > 8) {
+    p.turnLogT = now; G.v14.turn++;
+    log(`${p.name} 知道 ${zoneName(t.x, t.y)} 有人要出来，转身架住`, 'call', p.team);
+  }
+  p.ready = { x: t.x, y: t.y, eta: t.eta, turn, until: now + READY_KEEP };
+}
+// 备战时能不能扔：只扔给要出来的那个人，而且来得及收手
+const readyThrow = (p, u) => !p.ready || u.type === 'dash' || (p.ready.eta > 0.6 && u.at && D(u.at, p.ready) < 6);
+// 走路时对方马上要露头、我又看得到那个口：先站住架着等他（每 6 秒最多等 1.5 秒，不会一直停在路上）
+function readyStop(p) {
+  const r = p.ready, now = G.time;
+  if (!r || !r.turn || r.eta > 0.7 || (p.task && (p.task.entry || p.task.cmd || p.task.kind !== 'go')) || p.jig || (G.spike.state === 'planted' && p.team !== G.atk)) return false;
+  if (now - (p.rsT || -99) > 6) { p.rsT = now; G.v14.stop++; }
+  return now - p.rsT < 1.5;
+}

@@ -38,6 +38,16 @@ function bodyFits(a, b) {
   }
   return true;
 }
+// 这条路线会不会穿过敌方的烟：每半格查一次，不只看拐点
+function smokeOnPath(p, path) {
+  let c = p;
+  for (const n of path) {
+    const k = Math.max(1, Math.ceil(D(c, n) / 0.5));
+    for (let i = 1; i <= k; i++) { const sm = enemySmokeAt(lerp(c.x, n.x, i / k), lerp(c.y, n.y, i / k), p.team); if (sm) return sm; }
+    c = n;
+  }
+  return null;
+}
 function ensurePath(p, pos) {
   if (!p.pathGoal || D(p.pathGoal, pos) > 0.6 || G.time - p.pathT > 5 || !p.path) {
     const expW = p.team !== G.atk && G.spike.state !== 'planted' ? 2.5 : 0;
@@ -49,8 +59,8 @@ function ensurePath(p, pos) {
       NAV_TEAM = -1;
       const direct = findPath(p, pos, expW);
       // 绕路多花的时间比等烟散还长，也不绕（不然绕到一半烟散了又掉头）
-      const sm = direct && direct.map(q => enemySmokeAt(q.x, q.y, p.team)).find(Boolean);
-      if (sm) { const more = pathLenP(p.path) - pathLenP(direct); if (more > 10 || more / RULES.runSpeed > sm.t1 - G.time) p.path = direct; }
+      const sm = direct && smokeOnPath(p, direct);
+      if (sm) { const more = pathLenP(p.path) - pathLenP(direct); if (more > (p.team === G.atk && G.brains[p.team].phase === 'exec' ? 4 : 10) || more / RULES.runSpeed > sm.t1 - G.time) p.path = direct; } // 进点时不绕远：到烟边等，或者跟队伍一起突（不然绕到一半又折回来）
       NAV_TEAM = p.team;
     }
     // 钻烟：胆大心细的人偶尔直接静步穿过挡路的敌方烟
@@ -66,7 +76,7 @@ function ensurePath(p, pos) {
     const np = p.path;
     // v13.6 定时重算出一条要掉头的新路线，又近不了多少：继续走原来的（原路正被敌方烟挡着才换）
     if (same && np && np.length && D(p, same[0]) > 0.3 && D(p, np[0]) > 0.3 && Math.abs(adiff(ang(p, same[0]), ang(p, np[0]))) > 2 &&
-      pathLen(p, same) < pathLen(p, np) + 10 && (smokeOK(p) || !same.some(q => enemySmokeAt(q.x, q.y, p.team)))) { p.path = same; G.v13.keepPath++; }
+      pathLen(p, same) < pathLen(p, np) + 10 && (smokeOK(p) || !smokeOnPath(p, same))) { p.path = same; G.v13.keepPath++; }
     // 第一个路径点常常是脚下这一格的中心：已经不顺路就跳过，免得每次重算都先退回格子中间
     else if (np && np.length > 1 && D(p, np[0]) < 0.75 && D(p, np[1]) <= D(np[0], np[1]) + 0.1 && bodyFits(p, np[1])) np.shift();
     p.pathGoal = P(pos.x, pos.y);
@@ -164,6 +174,7 @@ function moveMode(p, t) {
       if (z >= 0 && G.heat[p.team][z] >= 0.8) quiet = true;
     }
   }
+  if (p.ready && !(p.team !== G.atk && G.spike.state === 'planted') && t.mode !== 'run') return 'walk'; // 备战：不跑动
   if (quiet) {
     if (G.time < p.impatientUntil) return 'run';
     if (rng() < (1 - p.st.disc / 100) * 0.12 * DT) { p.impatientUntil = G.time + rr(0.8, 1.8); return 'run'; }
@@ -191,6 +202,8 @@ function idleAim(p, moveDir, arrived) {
     if (d < 24 && d < bd && losGrid(p.x, p.y, c.x, c.y)) { bd = d; best = c; }
   }
   if (best) return ang(p, best);
+  // 备战：站着的人把准星压到他会出来的口上
+  if (p.ready && p.ready.turn && moveDir === null) return ang(p, p.ready);
   // 移动中：已知敌人位置（队友报点/侦察）在前方 → 提前预瞄
   if (moveDir !== null) {
     let kb = null, kd = 22;
@@ -265,7 +278,7 @@ function pickupTick(p, now) {
   if (p.pick) {
     const d = G.drops.find(q => q.id === p.pick.id);
     const inFight = p.lastEnemy && now - p.lastEnemy.t < 0.3;
-    if (!d || now > p.pick.until || p.planting || p.defusing || p.saving || (inFight && !p.dry && !p.pick.quick)) { if (d && d.claim === p.id) d.claim = -1; p.pick = null; p.pickHold = 0; return; }
+    if (!d || now > p.pick.until || p.planting || p.defusing || p.saving || ((inFight || p.ready) && !p.dry && !p.pick.quick)) { if (d && d.claim === p.id) d.claim = -1; if (p.ready) p.pickT = now + 3; p.pick = null; p.pickHold = 0; return; }
     if (D(p, d) < 0.6 && (!inFight || p.pick.quick)) {
       p.pickHold += DT;
       if (p.pickHold >= (p.pick.quick ? 0.25 : 0.4)) {
@@ -301,6 +314,7 @@ function pickupTick(p, now) {
   p.pickT = now + 0.5;
   if (p.planting || p.defusing || p.saving || p.blastEsc || RULES.roundTime - G.t < 5 && G.spike.state !== 'planted') return;
   const dry = p.mag + p.ammo <= 0 || p.dry;
+  if (p.ready && !dry) return; // 备战中不捡枪
   // 经济局拿手枪的人更积极去捡长枪：交火间隙更短、范围更大
   const ecoP = WEAPONS[p.weapon].type === 'pistol';
   if (!dry && p.lastEnemy && now - p.lastEnemy.t < (ecoP ? 0.8 : 1.5)) return;
@@ -331,6 +345,7 @@ function playerUpdate(p) {
   const ox = p.x, oy = p.y;
   if (now - p.trailT > 0.25) { p.trail.push(P(p.x, p.y)); if (p.trail.length > 16) p.trail.shift(); p.trailT = now; }
   if (p.reloadUntil && now >= p.reloadUntil) finishReload(p);
+  readyTick(p);
   pickupTick(p, now);
   const blind = now < p.blindUntil;
   if (p.flashRec && now >= p.flashRec.until) {
@@ -464,12 +479,13 @@ function playerUpdate(p) {
           }
         }
         // 空闲时换弹
-        if (!p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.lastEnemy || now - p.lastEnemy.t > 1.2)) p.reloadUntil = now + w.reload;
+        if (!p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.lastEnemy || now - p.lastEnemy.t > 1.2) && !(p.ready && p.mag > 0)) p.reloadUntil = now + w.reload;
         // 投掷道具
         for (let i = 0; i < p.utilReq.length; i++) {
           const u = p.utilReq[i];
           if (now < u.time) continue;
           if (now > u.time + 8 || !p.util[u.type]) { p.utilReq.splice(i--, 1); continue; }
+          if (!readyThrow(p, u)) continue; // 备战：手里拿着枪
           if (u.type === 'dash' || D(p, u.at) < 34) {
             if (u.type !== 'dash') { p.aim = ang(p, u.at); }
             if (throwUtil(p, u.type, u.at || p)) {
@@ -543,13 +559,15 @@ function playerUpdate(p) {
               noise(p, 25, 'heard');
             } else if (t.kind === 'defuse' && D(p, G.spike) < 0.9 && G.spike.state === 'planted') {
               if (!G.spike.defuser || !byId(G.spike.defuser).alive) startDefuse(p);
+            } else if (d > 0.35 && !holdStill && readyStop(p)) {
+              p.intent = `备战 · 等 ${zoneName(p.ready.x, p.ready.y)} 的人出来`;
             } else if (d > 0.35 && !holdStill) {
               moveTo = t.pos;
               mode = moveMode(p, t);
               p.intent = (mode === 'walk' ? '静步 · ' : '') + (t.label || '移动');
               taskMove = true;
             } else if (!holdStill) {
-              p.intent = t.label || '架枪';
+              p.intent = p.ready && p.ready.turn ? `备战 · 盯 ${zoneName(p.ready.x, p.ready.y)}` : t.label || '架枪';
             }
           }
         }
