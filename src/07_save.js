@@ -91,6 +91,7 @@ function saveTick(team) {
       if (far || D(p, p.sv.spot) < 6) { p.sv.quiet = true; if (p.task && p.task.save) { p.task.mode = 'walk'; p.task.label = '保枪 · 静步躲好'; } }
     }
     if (dn < 13 && dn < p.sv.lastD - 0.4 && !canSeeAnyEnemy(p) && G.time - p.sv.moveT > 3) {
+      say(team, p, '有人过来了，我换个地方', 'save');
       log(`${p.name} 发现有人往自己这边来，换个地方藏`, 'eco', team);
       G.v11.relocate++;
       setSaveTask(p, 'move');
@@ -117,6 +118,7 @@ function noteSaver(team, e, src) {
   S.sus.set(e.id, { id: e.id, x: e.x, y: e.y, t: G.time });
   G.v11.det[src === 'heard' ? 'heard' : 'seen']++;
   const how = src === 'heard' ? '听到往远处去的脚步' : hiding ? '看到他躲在远处不动' : '看到他往远处走';
+  sayOnce(team, byId(G.igl[team]), `${e.name}可能在保枪，在${placeOf(e.x, e.y)}`, 'hunt', 'sus', 4);
   log(`${TEAMS[team].name} 察觉到 ${e.name} 在保枪（${how}）`, 'call', team);
 }
 // ---- 推断：到这个时候还没人来，剩下的人多半在保枪 ----
@@ -138,7 +140,7 @@ function inferSavers(team) {
   S.inferred = true;
   let n = 0;
   for (const e of foes) if (!S.sus.has(e.id)) { S.sus.set(e.id, { id: e.id, x: null, y: null, t: -99 }); n++; }
-  if (n) { G.v11.det.infer += n; log(`${TEAMS[team].name} 推断对方 ${n} 人在保枪（${why}）`, 'call', team); }
+  if (n) { G.v11.det.infer += n; sayOnce(team, byId(G.igl[team]), `${n === 1 ? '剩下那个' : '他们'}多半在保枪`, 'hunt', 'sus', 4); log(`${TEAMS[team].name} 推断对方 ${n} 人在保枪（${why}）`, 'call', team); }
 }
 
 // ---- 缴枪：决定去不去搜、派谁去、去哪搜 ----
@@ -146,6 +148,7 @@ const huntWindow = team => team === G.atk ? (G.spike.state === 'planted' ? spike
 function endHunt(p, why) {
   if (!p.hunting) return;
   p.hunting = null;
+  if (why) say(p.team, p, `${why === '找遍了没找到' ? '没找到' : why}，不搜了`, 'hunt');
   if (why) log(`${p.name} ${why}，不搜了`, 'call', p.team);
   const back = G.spike.state === 'planted' ? G.spike : nearestSiteCenter(p);
   setTask(p, goTask(back, null, '回防位置', 'auto'));
@@ -224,5 +227,6 @@ function huntTick(team) {
     p.hunting = { sid: s.id, target: tg };
     setTask(p, goTask(tg, null, s.x != null && G.time - s.t < 10 ? '缴枪 · 去 ' + byId(s.id).name + ' 那里' : '搜保枪人员', 'auto', { hunt: true, quiet: true, quietR: 16 }));
   }
+  voiceCall(team, `${vNames(team, plan.map(q => q.p))}去搜一下`, 'hunt');
   log(`${TEAMS[team].name} 派 ${plan.map(q => q.p.name).join('、')} 去搜保枪的 ${names}${hv ? '（对方保的是高价值武器）' : '（死了下回合也能起满配）'}`, 'call', team);
 }

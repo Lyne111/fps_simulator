@@ -234,17 +234,17 @@ function attackTick(br, team) {
     if (!br.hHist) br.hHist = [];
     if (!br.hHist.length || G.t - br.hHist[br.hHist.length - 1].t >= 1) br.hHist.push({ t: G.t, hA, hB });
     const old = br.hHist.find(h => G.t - h.t <= 6 && G.t - h.t >= 3.5);
-    let site = null, why = null;
+    let site = br.callSite ? br.callSite.site : null, why = br.callSite ? br.callSite.why : null; // v13.6 指挥对上了所有人，直接定点
     const dirA = (hB - hA) * 0.7, sk = G.mem[team].siteLoss;
     // ① 控图阶段拿到人头：打少了人的那个点
     const defKills = G.kills.filter(k => k.vt !== team && G.time - k.t < 60);
-    if (adv >= 1 && G.t > 6 && defKills.length) {
+    if (!site && adv >= 1 && G.t > 6 && defKills.length) {
       const v = byId(defKills[defKills.length - 1].v);
       site = v.x < 32 ? 'A' : 'B';
       why = `控图拿下 ${v.name}，人数 ${ps.length}v${defAlive} → 立即打 ${site}`;
     }
     // ② 听到转点：一侧明显变空、另一侧变多
-    else if (old && G.t > 15 && contactsIn(team, ['midtop', 'dspawn', 'Alink', 'Blink', 'Aback', 'Bback'], 3) >= 1) {
+    else if (!site && old && G.t > 15 && contactsIn(team, ['midtop', 'dspawn', 'Alink', 'Blink', 'Aback', 'Bback'], 3) >= 1) {
       if (old.hA - hA > 1 && hB - old.hB > 0.7) { site = 'A'; why = `听到 A 点有人转去 B → 打空出来的 A`; }
       else if (old.hB - hB > 1 && hA - old.hA > 0.7) { site = 'B'; why = `听到 B 点有人转去 A → 打空出来的 B`; }
     }
@@ -264,7 +264,7 @@ function attackTick(br, team) {
       collapse(br, team, ps);
       br.phase = 'gather'; br.gatherT = 0; br.gatherT0 = G.t;
       G.rinfo.locExec = loc; G.rinfo.why = why.split(/[，（]/)[0].replace(/ .*/, '');
-      voiceCall(team, `打${site}，都往${site}靠`);
+      if (!br.callSite) voiceCall(team, `打${site}，都往${site}靠`);
       log(`进攻方决策：${why}`, 'call', team);
     }
     return;
@@ -332,7 +332,8 @@ function attackTick(br, team) {
     }
     const timeout = br.plan === 'rush' ? (br.firstArrive != null && G.t - br.firstArrive > waitMax) : G.t - br.gatherT0 > 22;
     const need = attackNeed(br, team, ps);
-    if (tl < need) {
+    if (br.goNow) startExecute(br, team);
+    else if (tl < need) {
       if (!br.lateCall) { br.lateCall = G.time; G.rinfo.lateExec = 1; log(`读秒：只剩 ${Math.ceil(tl)} 秒（进点下包至少要 ${Math.ceil(need)} 秒），不等了，进 ${br.site} 点`, 'call', team); }
       startExecute(br, team);
     } else if ((groupsReady || timeout) && G.t >= br.execAt) startExecute(br, team);
@@ -510,7 +511,7 @@ function startExecute(br, team) {
   br.exec = { order, goAt };
   G.clearPts[team] = CLEAR_PTS[br.site].slice();
   log(`进攻方开始进攻 ${br.site} 点（${mainGroup.length} 人走${S.entries.main.name}${linkGroup.length ? `，${linkGroup.length} 人走${S.entries.link.name}` : ''}）`, 'call', team);
-  voiceCall(team, br.lateCall === G.time ? `没时间了，直接进${br.site}` : `走，进${br.site}`);
+  if (!br.goNow) voiceCall(team, br.lateCall === G.time ? `没时间了，直接进${br.site}` : `走，进${br.site}`);
   G.mem[team].lastSite = br.site;
 }
 
@@ -617,7 +618,7 @@ function postPlantTick(br, team) {
   const ps = alive(team), nA = ps.length, nD = alive(1 - team).length;
   const left = spikeLeft();
   // 人数变化 → 重新判断打法
-  if (br.ppN && (br.ppN[0] !== nA || br.ppN[1] !== nD) && G.time - br.ppT > 2 && nD > 0) {
+  if (!cmdOf(br) && br.ppN && (br.ppN[0] !== nA || br.ppN[1] !== nD) && G.time - br.ppT > 2 && nD > 0) {
     const m = ppMode(team, G.spike.site, nA, nD);
     br.ppN = [nA, nD];
     if (m !== br.ppMode && ps.every(p => !canSeeAnyEnemy(p))) setupPostPlant(br, team, '人数变化：');
@@ -640,7 +641,7 @@ function postPlantTick(br, team) {
       if (near.length) { setTask(p, goTask(p, near[0], '回防来了，就地架住', 'walk', { hold: true, noCover: true })); G.rinfo.ppHold = (G.rinfo.ppHold || 0) + 1; continue; }
     }
     // 拖时间：没人拆包时，交火后撤到看不到敌人、但还能看包的位置
-    if (!defuser && left > RULES.defuseTime + 2 && G.time - (p.ppRetT || -99) > 4 && !canSeeAnyEnemy(p) && (G.time - p.lastShotT < 1.2 || G.time - p.lastHitT < 1.2)) {
+    if (!defuser && !cmdOf(br) && left > RULES.defuseTime + 2 && G.time - (p.ppRetT || -99) > 4 && !canSeeAnyEnemy(p) && (G.time - p.lastShotT < 1.2 || G.time - p.lastHitT < 1.2)) {
       const known = contactsFor(p, 3).filter(c => D(c, p) < 25);
       if (!known.length || !br.post) continue;
       const c = br.post.filter(q => D(q, p) > 2 && D(q, p) < 9 && known.every(k => !losGrid(q.x, q.y, k.x, k.y)) && ps.every(o => o === p || !o.task || D(o.task.pos, q) > 2.5)).sort((a, b) => D(a, p) - D(b, p))[0];
@@ -1091,7 +1092,7 @@ function defenseTick(br, team) {
         setTask(p, goTask(h, h.aim || S.center, `夺回 ${pu.site}`, 'run'));
         p.utilReq.push({ type: 'dash', at: null, time: G.time + 0.6 });
       });
-      voiceCall(team, `人齐了，一起进${pu.site}`);
+      if (!freeStall(br, team)) voiceCall(team, `人齐了，一起进${pu.site}`);
       log(`防守方 ${grp.length} 人集合完毕，一起夺回 ${pu.site} 点`, 'call', team);
     }
   }
@@ -1160,6 +1161,8 @@ function decideSaves(team, ps, spots, why) {
   G.v11.saveN[team === G.atk ? 0 : 1] += sv.length;
   G.rinfo.saveN = (G.rinfo.saveN || 0) + sv.length; G.rinfo.saveSkip = (G.rinfo.saveSkip || 0) + go.length;
   const fmt = p => `${p.name}（${WEAPONS[p.weapon].name}，死了下回合 ¤${moneyIfDie(p)} ${moneyIfDie(p) >= loadoutCost(p) ? '≥' : '<'} 配置 ¤${loadoutCost(p)}）`;
+  if (sv.length) voiceCall(team, go.length ? `打不了，${vNames(team, sv)}保枪` : '打不了，保枪', 'save');
+  if (go.length && sv.length) say(team, go[0], '我不保，再打一下', 'save');
   if (sv.length) log(`${why}：${sv.map(fmt).join('、')} 买不回来，保枪`, 'eco', team);
   if (go.length) log(`${why}：${go.map(fmt).join('、')} 下回合买得回来，不保，打到最后`, 'eco', team);
   return { sv, go };
@@ -1236,6 +1239,7 @@ function onPlanted() {
   const dbr = G.brains[1 - G.atk];
   dbr.retake = null;
   for (const p of alive(1 - G.atk)) { p.trade = null; }
+  for (const b of G.brains) b.cmd = null; // v13.6 下包以后局面变了，之前的命令作废
   callSoon(0); callSoon(1);
 }
 
@@ -1257,7 +1261,7 @@ function supportTick(team) {
   const engaged = ps.filter(p => canSeeAnyEnemy(p) || G.time - p.lastShotT < 1);
   if (!engaged.length) return;
   for (const p of ps) {
-    if (engaged.includes(p) || p.saving || p.planting || p.defusing || (p.trade && G.time < p.trade.until)) continue;
+    if (engaged.includes(p) || stalled(p) || (p.task && p.task.cmd && cmdOf(G.brains[team])) || p.saving || p.planting || p.defusing || (p.trade && G.time < p.trade.until)) continue;
     if (p.task && p.task.supp && G.time - p.task.supp < 6) continue;
     if (p.team === G.atk && G.spike.state === 'carried' && G.spike.carrier === p.id) continue;
     const cleared = !small && clearHere(p);

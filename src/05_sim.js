@@ -292,7 +292,7 @@ function kill(t, src, head, wname) {
     // 补枪统计：击杀了刚杀死自己队友的人
     let isTrade = false;
     for (const e of G.kills) if (e.k === t.id && e.vt === src.team && G.time - e.t < 3 && !e.traded) { e.traded = true; isTrade = true; byId(e.v).stats.trd++; }
-    if (isTrade) src.stats.tr++;
+    if (isTrade) { src.stats.tr++; if (G.phase === 'live') sayOnce(src.team, src, '补了！', 'trade', 'traded', 2); }
     G.kills.push({ k: src.id, v: t.id, vt: t.team, t: G.time, traded: false, blind: G.time < t.blindUntil + 0.3 });
     // 对枪统计：架枪 vs 拉枪
     const ks = src.spot[t.id], vs = t.spot[src.id];
@@ -328,7 +328,7 @@ function kill(t, src, head, wname) {
       const dec = tradeDecision(m, src, t);
       m.trade = { x: src.x, y: src.y, vx: t.x, vy: t.y, id: src.id, until: G.time + (dec.act === 'swing' ? 2.5 : 3.5), aimOnly: dec.act !== 'swing', act: dec.act };
       if (dec.act === 'fall') { const r = retreatPoint(m, src); m.trade.back = r; }
-      if (!logged && (dec.act !== 'swing' || rng() < 0.5)) { logged = true; log(`${m.name} ${dec.why}`, 'trade', m.team); }
+      if (!logged && (dec.act !== 'swing' || rng() < 0.5)) { logged = true; if (!canSeeAnyEnemy(m) && !stalled(m)) voiceTrade(m, dec.act); log(`${m.name} ${dec.why}`, 'trade', m.team); }
     }
   }
   G.feed.unshift({ k: src ? src.name : wname === '爆炸' ? '炸弹' : '燃烧', kt: src ? src.team : -1, v: t.name, vt: t.team, w: wname || '', head, t: G.time, how: t.killedHow || '' });
@@ -361,6 +361,7 @@ function kill(t, src, head, wname) {
 // 补枪权衡：拉出补枪 / 架住出口 / 后撤
 function tradeDecision(m, k, victim) {
   if (m.spot[k.id] && m.spot[k.id].vis) return { act: 'swing', why: `已在对枪 ${k.name}` };
+  if (stalled(m)) return { act: 'hold', why: `听指挥不对枪，架住 ${k.name} 的出口` };
   const now = G.time;
   const reasons = [];
   let sc = 0.35 + 0.35 * m.st.team / 100 + 0.15 * m.st.aggr / 100;
@@ -452,7 +453,7 @@ function landProj(pr) {
     }
     if (hits && o) log(`${o.name} 的闪光致盲了 ${hits} 名敌人`, 'util', o.team);
   } else if (pr.type === 'recon') {
-    G.recons.push({ x: pr.x, y: pr.y, team: pr.team, pulses: [G.time + 0.5, G.time + 2.2], t0: G.time });
+    G.recons.push({ x: pr.x, y: pr.y, team: pr.team, owner: pr.owner, pulses: [G.time + 0.5, G.time + 2.2], t0: G.time });
   }
 }
 function updatePenalty() {
@@ -523,6 +524,7 @@ function utilStep() {
         if (!e.alive || e.team === r.team) continue;
         if (D(e, r) < UTIL.recon.r && losGrid(r.x, r.y, e.x, e.y)) { reportContact(r.team, e, 'recon'); e.revealedUntil = G.time + 1.3; n++; }
       }
+      if (n) sayOnce(r.team, byId(r.owner), `箭探到${cnN(n)}个，${placeOf(r.x, r.y)}`, 'info', 'recon', 3);
       if (n) log(`侦察箭发现 ${n} 名敌人（${zoneName(r.x, r.y)}）`, 'util', r.team);
     }
   }
@@ -536,6 +538,7 @@ function utilStep() {
         w.on = false; e.slowUntil = G.time + 1.6; e.revealedUntil = G.time + 2;
         reportContact(w.team, e, 'wire');
         for (const m of alive(e.team)) if (D(m, e) < 6) reportContact(w.team, m, 'wire');
+        if (G.phase === 'live') sayOnce(w.team, byId(w.owner), `绊线响了，${placeOf(e.x, e.y)}有人`, 'info', 'wire', 3);
         log(`绊线在 ${zoneName(e.x, e.y)} 触发：${e.name}`, 'util', w.team);
         G.fx.push({ k: 'pulse', x: e.x, y: e.y, t: G.time, team: w.team });
         break;

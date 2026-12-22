@@ -153,7 +153,7 @@ function pairTick(br, team, ps) {
     const two = ps.filter(p => br.area[p.id] === site);
     if (two.length !== 2) continue;
     if (br.push && br.push.site === site && !br.push.done) continue;
-    if (br.rush && br.rush.site === site) continue;
+    if ((br.rush && br.rush.site === site) || (cmdOf(br) && br.cmd.site === site)) continue;
     const S = SITES[site];
     // 两人都得已经在这个点附近；对方已经进点了就不是"守入口"的局面，交给现有的回防/补防
     if (two.some(p => D(p, S.center) > 15)) continue;

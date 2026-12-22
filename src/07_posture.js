@@ -9,7 +9,7 @@ const formOf = (br, team) => ['A', 'mid', 'B'].map(a => alive(team).filter(p => 
 // 除了"刚换过架点"以外都空闲
 const postureFree = p => !canSeeAnyEnemy(p) && !(p.trade && G.time < p.trade.until) && !p.defusing && !p.saving && !p.hunting && !p.blastEsc
   && G.time - p.lastShotT > 2 && !(p.pairUntil > G.time) && !(p.task && (p.task.fwdUntil || p.task.supp || p.task.fwdBuddy));
-const siteBusy = (br, site) => (br.push && !br.push.done && br.push.site === site) || (br.rush && br.rush.site === site);
+const siteBusy = (br, site) => (br.push && !br.push.done && br.push.site === site) || (br.rush && br.rush.site === site) || !!(cmdOf(br) && br.cmd.site === site);
 
 // ---- 加一人 / 调回来 ----
 function reinforceTick(br, team, ps) {
@@ -81,7 +81,8 @@ function posture(br, team, ps, why, f0, v) {
     const slots = slotsOf(team, site, mem.length), left = [];
     const take = e => { const i = slots.indexOf(e); if (i < 0) return false; slots.splice(i, 1); return true; };
     const wantX = noMid && mem.length >= 2 && HOLDS[site].cross.length > 0;
-    const plan = p => p.order ? p.order.ent : entOf(p.task, site);
+    // 刚被点名调过来的人，手上还是原来那个点的任务（看 B大 ≠ 看 A大）：一定要给他新任务
+    const plan = p => v && v.id === p.id ? null : p.order && p.order.site === site ? p.order.ent : entOf(p.task, site);
     // 先留住已经在看对应位置的人（动不了的人先占位）
     let needX = wantX;
     for (const p of [...mem].sort((a, b) => postureFree(a) - postureFree(b) || !!(b.task && b.task.cross) - !!(a.task && a.task.cross))) {
@@ -132,8 +133,22 @@ function orderTick(br, team, ps) {
   for (const p of ps) {
     const o = p.order;
     if (!o) continue;
-    if (o.r !== G.round || br.area[p.id] !== o.site || G.time - o.at > 6 || (o.site !== 'mid' && siteBusy(br, o.site))) { p.order = null; continue; }
+    if (o.r !== G.round || br.area[p.id] !== o.site || G.time - o.at > (o.go ? 15 : 6)) { p.order = null; continue; }
+    const busy = o.site !== 'mid' && siteBusy(br, o.site);
+    if (busy && !(o.go && !inSiteArea(p, o.site))) { p.order = null; continue; }
     if (G.time < o.at || !postureFree(p)) continue;
+    // 被点名过去的人还在路上（或还没动身），那边已经打起来了：不再细分看哪里，直接去跟大家集合
+    if (busy) {
+      const on = br.push && !br.push.done && br.push.site === o.site;
+      p.order = null;
+      if (on && br.push.ids.includes(p.id)) continue; // 集合回防已经叫过他
+      if (on) br.push.ids.push(p.id); else br.push = { site: o.site, ids: [p.id], t0: G.time };
+      voiceOK(p, o.go, G.time - o.at > 1.5);
+      p.laneT = G.time;
+      setTask(p, goTask(nearestRetake(p, o.site), SITES[o.site].center, `回防集合 ${o.site}`, 'run'));
+      G.v13.late++;
+      continue;
+    }
     if (o.wait && G.time < o.wait.until && !o.wait.ids.every(id => { const q = byId(id); return !q.alive || (q.task && q.task.cross && D(q, q.task.pos) < 1.5); })) continue;
     voiceOK(p, o.go, G.time - o.at > 1.5);
     p.order = null; p.laneT = G.time; p.holdSite = o.site === 'mid' ? null : o.site;

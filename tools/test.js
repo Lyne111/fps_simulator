@@ -22,7 +22,7 @@ for (let s = S0; s < S0 + N; s++) {
   { const v = out.v9 || (out.v9 = { dry: 0, better: 0, pdry: 0, pref: 0, pickK: 0, kills: 0, xs: 0 }); v.dry += G.v9.dry; v.better += G.v9.pick.better; v.pdry += G.v9.pick.dry; v.pref += G.v9.pick.pref; v.swap = (v.swap || 0) + G.v9.pick.swap; v.pdie = (v.pdie || 0) + G.v9.pickDie; v.pickK += G.v9.pickK; v.kills += G.players.reduce((a, p) => a + p.stats.k, 0); v.xs += G.v9.xsite || 0; }
   { const add = (o, x) => { for (const k in x) { if (typeof x[k] === 'object') add(o[k] = o[k] || (Array.isArray(x[k]) ? [] : {}), x[k]); else o[k] = (o[k] || 0) + x[k]; } }; add(out.v11 = out.v11 || {}, G.v11); add(out.v12 = out.v12 || {}, G.v12); add(out.v13 = out.v13 || {}, G.v13); }
   { const v = out.v10 || (out.v10 = {}); for (const k in G.v10) { const x = G.v10[k]; if (Array.isArray(x)) { v[k] = v[k] || x.map(() => 0); x.forEach((y, i) => v[k][i] += y); } else v[k] = (v[k] || 0) + x; } }
-  out.stuck += G.stuck; out.duel.n += G.duel.n; out.duel.hw += G.duel.hw;
+  out.stuck += G.stuck; out.turn = (out.turn || 0) + (G.turnBack || 0); out.duel.n += G.duel.n; out.duel.hw += G.duel.hw;
   for (const l of G.log) if (l.kind === 'trade') { const k = l.msg.split(' ').slice(1).join(' ').replace(/[ →].*$/, '').slice(0, 8); out.tradeLog[k] = (out.tradeLog[k] || 0) + 1; }
   for (const p of G.players) {
     const o = out.players[p.name] || (out.players[p.name] = { k: 0, d: 0, a: 0, dmg: 0, r: 0, hs: 0, hits: 0, fk: 0, tr: 0, trd: 0, hw: 0, hl: 0, pw: 0, pl: 0 });
@@ -50,7 +50,7 @@ const bp = {};
 for (const r of R) { const o = bp[r.plan] || (bp[r.plan] = [0, 0]); o[0]++; if (r.atkWin) o[1]++; }
 console.log('战术', Object.entries(bp).map(([k, v]) => `${k} ${v[0]}局 胜${pct(v[1], v[0])}`).join('  '));
 console.log('道具', JSON.stringify(res.util));
-console.log('卡住次数', res.stuck);
+console.log('卡住次数', res.stuck, ' 掉头', res.turn);
 { const v = res.v7; console.log(`v7 站定贴掩体 ${(v.covY / Math.max(1, v.covN) * 100).toFixed(1)}%（${v.covN}）  防守在敌烟里 ${v.smkN} 次 平均 ${(v.smkT / Math.max(1, v.smkN)).toFixed(2)}s`);
   const R = res.rounds, wr = f => { const rr = R.filter(f); return rr.length + '局 进攻胜' + (rr.filter(r => r.atkWin).length / Math.max(1, rr.length) * 100).toFixed(0) + '%'; };
   console.log(`v7 出烟进点 ${wr(r => r.info.smkOut)}  退出放点 ${wr(r => r.info.smkBack)}  进攻默认 ${wr(r => r.info.atkDef)}（抢点 ${R.reduce((a, r) => a + (r.info.atkDef || 0), 0)} 有接触 ${R.reduce((a, r) => a + (r.info.atkDefHit || 0), 0)}） 防守默认道具 ${R.reduce((a, r) => a + (r.info.defDef || 0), 0)}  默认道具(攻) ${R.reduce((a, r) => a + (r.info.defUtilA || 0), 0)}`); }
@@ -125,7 +125,9 @@ console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回�
 { const v = res.v13, M = res.matches.length, f = x => (x / M).toFixed(1);
   console.log(`v13 报点/场 至少 ${f(v.rep.least)} 确切 ${f(v.rep.exact)} 没人 ${f(v.rep.empty)}  指挥整理 ${f(v.igl)}  指挥人数核对→全员转点 ${v.acc}  个人自己对上→直接回防 ${v.self}  看的位置没人→去支援 ${v.selfSup}  自己判断大举进攻→先回防 ${v.selfRot}  换防区被承诺拦下 ${v.held} 发现被骗掉头 ${v.turn}`);
   console.log(`v13.4 动态防守/场 加一人 ${f(v.add)} 调回 ${f(v.back)} 确认进攻→集合回防 ${f(v.sure)} 重新分工 ${f(v.post)} 人次 架过点 ${f(v.cross)}`);
-  { const V = v.voice, q = x => (x / 2 / V.rounds).toFixed(1); console.log(`v13.5 队内语音 每队每回合 ${q(V.rep + V.ack + V.call + V.reply + V.self)} 句：报点 ${q(V.rep)} 收到 ${q(V.ack)} 指挥决策 ${q(V.call)} 答应 ${q(V.reply)} 自己决定 ${q(V.self)}`); } }
+  { const V = v.voice, q = x => (x / 2 / V.rounds).toFixed(1); console.log(`v13.5 队内语音 每队每回合 ${q(Object.entries(V).reduce((a, [k, n]) => a + (k === 'rounds' || k === 'drop' ? 0 : n), 0))} 句：报点 ${q(V.rep + V.info)} 收到 ${q(V.ack)} 指挥决策 ${q(V.call)} 确认和命令 ${q(V.order)} 答应 ${q(V.reply)} 自己决定 ${q(V.self)} 补枪 ${q(V.trade)} 道具 ${q(V.util)} 经济 ${q(V.eco)} 包 ${q(V.spike)} 保枪搜人 ${q(V.save + V.hunt)}  没抢到话 ${q(V.drop)}`);
+    const c = v.con, m = v.cmd; console.log(`v13.6 指挥/场 看到了都对上 ${f(c.sure)}（准 ${pct(c.sureOK, c.sure)}） 凭脚步推断 ${f(c.guess)}（准 ${pct(c.guessOK, c.guess)}） 差一个 ${f(c.miss)} 改口 ${f(c.fix)}  命令：一起架 ${f(m.hold)}（${f(v.holdN)} 人次） 别对 ${f(m.stall)}（${f(v.stallN)} 人次） 转点 ${f(m.turn)} 换边回防 ${f(m.retake)} 人到了 ${f(m.free)}  违抗 ${f(v.defy)}`);
+    console.log(`v13.6 移动/场 保留原路线 ${f(v.keepPath)}  调人途中改去集合 ${f(v.late)}`); } }
 { const v = res.v10, M = res.matches.length, ex = v.expo, en = ex.reduce((a, b) => a + b, 0);
   console.log(`v10 首次看到敌人准星在位 移动方 ${pct(v.movOn, v.movN)}（${v.movN}） 站定方 ${pct(v.holdOn, v.holdN)}（${v.holdN}）  阵亡时枪线 0:${pct(ex[0], en)} 1:${pct(ex[1], en)} 2:${pct(ex[2], en)} 3+:${pct(ex[3], en)}  一打多 击杀 ${v.multiK} 阵亡 ${v.multiD}`);
   console.log(`v10 预瞄 平滑 ${v.smooth} 分段 ${v.seg}（停顿 ${v.segStop}） 大拉补枪 ${v.swing}  拆枪线 ${v.split}（拆开 ${v.splitOK}）  每场耗时 ${(res.ms / M / 1000).toFixed(1)}s`); }
