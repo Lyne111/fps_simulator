@@ -531,7 +531,7 @@ function startExecute(br, team) {
   const order = [];
   // 进点顺序：突破手先，按侵略性排；背包的人最后进（保护炸弹）
   const isC = p => G.spike.state === 'carried' && G.spike.carrier === p.id;
-  // v14.1 残血的不打头阵，排到后面补枪
+  // v14.0 残血的不打头阵，排到后面补枪
   const sortG = g => [...g].sort((a, b) => (isC(a) - isC(b)) || (isHurt(a) - isHurt(b)) || ((b.role === 'entry') - (a.role === 'entry')) || (b.st.aggr - a.st.aggr));
   // 补枪间距：后一个人在前一人身后约 2.5–4 格（约 0.8–1.2s），能补上又不会被一梭子带走两个
   // v12.4 双人进点：第二个人紧跟突破手（错开约 0.55–0.7s，约 2 格），突破手被打时他就在旁边当场能补；
@@ -821,7 +821,7 @@ function pickCross(list, first, choke, used) {
   const h = ok[0]; used.push(h); return h;
 }
 // 一个人守一个点：退到后点，同时看两个入口，不赌近位（v13.4）；没有合适的后点才站近位轮流看
-// v14.1 能同时看两个入口、又撤得掉的位置才两边都看；没有就站真正的后点架一个入口、听另一个，有动静再换（tierTick）
+// v14.0 能同时看两个入口、又撤得掉的位置才两边都看；没有就站真正的后点架一个入口、听另一个，有动静再换（tierTick）
 function soloHold(p, site, used, announce, side) {
   const B = HOLDS[site].both, good = side ? [] : B.deep.filter(q => q.tier === 'back' && !isBurnedSpot(p.team, q) && used.every(u => D(u, q) > 2.2));
   if (!good.length) {

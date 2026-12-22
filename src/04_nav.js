@@ -312,7 +312,7 @@ function genCrossHolds(k, avoid) {
   return list.sort((a, b) => b.sc + (b.mid ? 1.5 : 0) - a.sc - (a.mid ? 1.5 : 0)).slice(0, 6);
 }
 let HOLDS = null, CTRL_SPOTS = null, PROBES = null, CLEAR_PTS = null;
-// v14.1 过点位：对方从集合点走到包点，只在一小段路上横着露出来（≤ 4 格），整条路上最多看到 8 格
+// v14.0 过点位：对方从集合点走到包点，只在一小段路上横着露出来（≤ 4 格），整条路上最多看到 8 格
 function genPassHolds(k, ent, avoid) {
   const S = SITES[k], r = S.rect, way = [], path = findPath(S.entries[ent].staging, S.center) || [];
   path.forEach((q, i) => { const b = path[i - 1] || q, n = Math.max(1, Math.ceil(D(b, q) * 2)); for (let j = 1; j <= n; j++) way.push(P(lerp(b.x, q.x, j / n), lerp(b.y, q.y, j / n))); });
