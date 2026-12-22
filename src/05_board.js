@@ -7,7 +7,7 @@
 //   每个报点的人自己先去重（同一个敌人只算在他最新出现的区域）；
 //   不同的人报的不相加（分不清是不是同一批），取最大的；
 //   再和"已经认出来的不同敌人数"取大，最后按计分板上的存活人数封顶。
-const BOARD_SEEN_AGE = 6, BOARD_HEARD_AGE = 4, TRACK_AGE = 4;
+const BOARD_SEEN_AGE = 6, BOARD_HEARD_AGE = 4;
 function mkBoard() { return { ev: [], last: new Map(), trk: new Map(), fx: [] }; }
 // 某条信息（报点 / 交火 / 阵亡）p 处理完了没有：自己的立刻知道，别人的要过他自己的处理时间
 const gotIt = (r, p) => r.by === p.id || G.time >= r.t + procDelay(p);
@@ -26,28 +26,67 @@ function boardPush(team, z, n, exact, ids, src, by) {
   voiceReport(team, r);
   if (G.phase === 'live' && G.v13 && (n || exact)) { const R = G.v13.rep; if (exact && n === 0) R.empty++; else if (exact) R.exact++; else R.least++; }
 }
-// 报点的人心里记着"我看到/听到的每个敌人最后在哪个区域"，所以同一个人从 B 大厅走到 B 主道不会报成两个人
-function trackMove(team, by, id, z, seen) {
+// 目击才有身份。每名听者独立关联声源，不能用发声者的真实编号或位置。
+const trackFresh = v => G.time - v.t <= (v.seen ? 1.5 : 2.2);
+function trackMove(team, by, id, z, seen, err = 0, kind = 'seen') {
   const B = G.board[team];
   let T = B.trk.get(by); if (!T) B.trk.set(by, T = new Map());
-  for (const [key, v] of T) if (G.time - v.t >= TRACK_AGE) T.delete(key);
-  // 匿名声源只按相邻区域、时间与距离合并，不取真实玩家键。
+  for (const [k, v] of T) if (!trackFresh(v) || (v.seen && !byId(k).alive)) T.delete(k);
   const pos = seen ? byId(by).spot[id] : id;
-  let key = seen ? id : null, best = 2.5;
-  for (const [k, v] of T) {
-    if (v.seen || G.time - v.t > 1.5) continue;
-    const d = D(v, pos);
-    if (d >= best || (v.z !== z && !losGrid(pos.x,pos.y,v.x,v.y))) continue;
-    best = d; key = k;
+  const old = new Set();
+  const linked = v => v.z === z || losGrid(pos.x, pos.y, v.x, v.y);
+  const reach = v => (G.time - v.t) * RULES.runSpeed;
+  if (seen) {
+    if (T.has(id)) old.add(T.get(id).z);
+    // 同一目标可能在分区边缘留下多条匿名记录。一次撤回所有被目击解释的旧区。
+    for (const [k, v] of T) {
+      if (v.seen || D(v, pos) > (v.err || 1.2) + reach(v) + 2.5 || !linked(v)) continue;
+      old.add(v.z);
+      T.delete(k);
+    }
+    T.set(id, { x: pos.x, y: pos.y, z, t: G.time, seen, err, kind });
+  } else {
+    // 先用新鲜目击解释声音。同区不延长目击寿命，仍在视野内时也不让误差把人挪过区界。
+    let key = null, best = Infinity;
+    for (const [k, v] of T) {
+      if (!v.seen) continue;
+      if (v.z === z) return z;
+      const d = D(v, pos);
+      if (d < best && d <= err + reach(v) + 2.5 && linked(v)) { key = k; best = d; }
+    }
+    if (key != null) {
+      const v = T.get(key);
+      if (byId(by).spot[key]?.vis) return v.z;
+      // 跨区只有声音支持，撤回旧目击，不把身份带到新的声源上。
+      old.add(v.z);
+      T.delete(key);
+    }
+    key = null; best = Infinity;
+    for (const [k, v] of T) {
+      if (v.seen) continue;
+      const dt = G.time - v.t;
+      // 跑步每步约 0.33 秒，同时响起的两串脚步分开记。连发枪声不受此限。
+      if (kind === 'heard' && v.kind === 'heard' && dt < 0.16) continue;
+      const radius = Math.min(9.5, (v.err || 1.2) + err + reach(v) + 1.5);
+      const d = D(v, pos);
+      if (d < best && d <= radius && linked(v)) { key = k; best = d; }
+    }
+    const v = T.get(key);
+    if (v) old.add(v.z);
+    T.set(key ?? Symbol(), {
+      x: v ? lerp(v.x, pos.x, 0.5) : pos.x, y: v ? lerp(v.y, pos.y, 0.5) : pos.y,
+      z, t: G.time, seen, err: v ? (v.err + err) / 2 : err, kind
+    });
   }
-  const prevIdZ = seen ? T.get(id)?.z ?? -1 : -1, prevKeyZ = T.get(key)?.z ?? -1;
-  if (seen && key !== id) T.delete(key);
-  T.set(seen ? id : key ?? Symbol(), { x: pos.x, y: pos.y, z, t: G.time, seen });
-  for (const oz of new Set([prevIdZ, prevKeyZ])) if (oz >= 0 && oz !== z) { const c = trackCount(team, by, oz); boardPush(team, oz, c.n, false, c.ids, c.src, by); }
+  for (const oz of old) if (oz >= 0 && oz !== z) {
+    const c = trackCount(team, by, oz);
+    boardPush(team, oz, c.n, false, c.ids, c.src, by);
+  }
+  return z;
 }
 function trackCount(team, by, z) {
   const ids = []; let n = 0;
-  for (const [id, k] of G.board[team].trk.get(by) || []) if (k.z === z && G.time - k.t < TRACK_AGE && (!k.seen || byId(id).alive)) { n++; if (k.seen) ids.push(id); }
+  for (const [id, k] of G.board[team].trk.get(by) || []) if (k.z === z && trackFresh(k) && (!k.seen || byId(id).alive)) { n++; if (k.seen) ids.push(id); }
   return { n, ids, src: ids.length ? 'seen' : 'heard' };
 }
 // p 已经收到的报点：每个报点的人对每个区域只留最新一条
@@ -112,7 +151,7 @@ function boardStep() {
     for (const id in p.spot) {
       const e = byId(+id);
       if (!e.alive || !p.spot[id].vis) continue;
-      const z = zIdx(e);
+      const z = zIdx(p.spot[id]);
       if (z < 0) continue;
       trackMove(p.team, p.id, e.id, z, true);
       if (!seen.has(z)) seen.set(z, []);
@@ -131,27 +170,29 @@ function boardStep() {
   iglStep();
 }
 // 听到脚步：认不出是谁，只知道那个区域有人；听得出是几串不同的脚步
-function boardHeard(team, x, y, by) {
+function boardHeard(team, x, y, by, err = 1.5, kind = 'heard') {
   if (!G.board || by < 0) return;
-  const z = zIdx(P(x, y));
-  if (z < 0) return;
-  trackMove(team, by, P(x, y), z, false);
+  let z = zIdx(P(x, y));
+  if (!(z >= 0)) return;
+  z = trackMove(team, by, P(x, y), z, false, err, kind);
   const c = trackCount(team, by, z);
   boardPush(team, z, c.n, false, c.ids, c.src, by);
+  return { z, n: c.n };
 }
 // 击杀提示：不用报点也知道是谁打死了队友、队友死在哪（击杀者在能看到阵亡者的地方）
 function boardKill(t, src) {
   if (!G.board || !src || src.team === t.team) return;
   const spot = t.spot[src.id], shot = G.intel[t.team].shots.get(src.id);
   const pos = spot?.vis ? spot : shot && G.time - shot.t <= 0.5 ? shot : null;
-  const z = pos ? zIdx(pos) ?? -1 : -1;
+  let z = pos ? zIdx(pos) ?? -1 : -1;
   let n = 0;
-  if (z >= 0) {
-    const seen = !!spot?.vis;
-    trackMove(t.team, t.id, seen ? src.id : pos, z, seen);
+  if (z >= 0 && spot?.vis) {
+    trackMove(t.team, t.id, src.id, z, true);
     const c = trackCount(t.team, t.id, z);
     n = c.n;
-    boardPush(t.team, z, n, false, seen ? c.ids : [], seen ? 'kill' : 'heard', t.id);
+    boardPush(t.team, z, n, false, c.ids, 'kill', t.id);
+  } else if (z >= 0) {
+    ({ z, n } = boardHeard(t.team, shot.x, shot.y, t.id, shot.err, 'shot'));
   }
   voiceDeath(t, z, n);
   G.board[t.team].fx.push({ k: 'died', by: t.id, x: t.x, y: t.y, t: G.time });

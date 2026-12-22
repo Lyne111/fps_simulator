@@ -16,6 +16,40 @@ const missing = [...new Set(calls)].filter(k => !(k in globalThis) &&
 assert.deepEqual(missing, []);
 const [,, map = 'port', count = 10, seed = 501] = process.argv;
 const run = (body, ...args) => Function('M0','N','S0','SKIP','SPLIT',code+'\n'+body)(map,+count,+seed,...args);
+// 用固定观测序列隔离报点逻辑，不让战术分支或种子变化掩盖重复计数。
+run(`
+loadMap(M0);
+newMatch(S0);
+const observer = byId(0), z = zIdx(SITES.A.center), pos = SITES.A.center;
+const count = () => trackCount(0, observer.id, z);
+const sound = (dx, kind, dt, err) => {
+  G.time += dt;
+  trackMove(0, observer.id, P(pos.x + dx, pos.y), z, false, err, kind);
+};
+sound(-2.4, 'heard', 0, 2.4);
+sound(2.4, 'heard', 1/3, 2.4);
+if (count().n !== 1 || count().ids.length) throw Error('同一串脚步分裂或被识别');
+sound(1, 'heard', 0.05, 1.5);
+if (count().n !== 2) throw Error('同时脚步被吞');
+observer.spot[5] = { ...pos, vis: true };
+trackMove(0, observer.id, 5, z, true);
+for (let i = 0; i < 5; i++) sound(i % 2 ? 1 : -1, 'shot', 0.08, 1);
+if (count().n !== 1 || count().ids[0] !== 5) throw Error('目击和枪响重复计数');
+G.time += 3;
+sound(-1, 'shot', 0, 1);
+sound(1, 'shot', 0.08, 1);
+if (count().n !== 1 || count().ids.length) throw Error('连发枪声分裂或继承过期目击');
+// 在地图上找一对跨区且互通的相邻格。
+let edge;
+for (let y = 1; !edge && y < MH - 1; y++) for (let x = 1; x < MW - 2; x++) {
+  const a = P(x + 0.5, y + 0.5), b = P(x + 1.5, y + 0.5);
+  if (walk(x,y) && walk(x+1,y) && zIdx(a) >= 0 && zIdx(b) >= 0 && zIdx(a) !== zIdx(b)) { edge = [a, b]; break; }
+}
+G.time += 3;
+for (const q of edge) boardHeard(0, q.x, q.y, observer.id, 1, 'shot');
+if (G.board[0].last.get(zIdx(edge[0]))?.n !== 0 || trackCount(0, observer.id, zIdx(edge[1])).n !== 1)
+  throw Error('跨区声源未撤回旧区');
+`);
 const iso = run(`
 loadMap(M0);const t0=Date.now();
 const sig=()=>{let n=0;const s=JSON.stringify([G.score,G.log.map(l=>l.msg+l.t),G.players.map(p=>[p.x,p.y,p.money,p.stats])]);for(let i=0;i<s.length;i++)n=(Math.imul(n,31)+s.charCodeAt(i))|0;return n>>>0;};

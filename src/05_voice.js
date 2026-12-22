@@ -130,7 +130,9 @@ function voiceStep() {
       if (!p.alive) { V.pend.delete(by); continue; }
       if (G.time - (V.last.get(by) || -99) < VOICE_GAP || !voiceFree(team, 2)) continue;
       V.pend.delete(by);
-      const reps = [...m.values()].filter(r => G.time - r.t < 1.5 && voiceNews(team, r)).slice(-2);
+      // 排队时声源可能已合并、换区或被目击纠正。撤回本身不播报，也不能再说旧人数。
+      const reps = [...m.values()].filter(r => G.time - r.t < 1.5 &&
+        G.board[team].last.get(by * 100 + r.z) === r && voiceNews(team, r)).slice(-2);
       if (reps.length) voiceSpeak(team, p, reps);
     }
     if (V.ack && G.time >= V.ack.at) { V.ack = null; V.lastAck = G.time; if (!teamFighting(team)) say(team, byId(G.igl[team]), '收到', 'ack'); }

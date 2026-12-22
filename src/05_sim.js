@@ -61,7 +61,7 @@ function reportContact(team, e, src, dist = 0, by = -1) {
     if (err > 0) {
       if (byMask && !(prev.byMask & byMask)) {
         prev.byMask |= byMask;
-        boardHeard(team, prev.x, prev.y, by);
+        boardHeard(team, prev.x, prev.y, by, prev.err, prev.src);
       }
       return;
     }
@@ -71,7 +71,7 @@ function reportContact(team, e, src, dist = 0, by = -1) {
   if (same && err && !prev.anon) {
     const shot = I.shots.get(e.id);
     if (shot?.t === G.time) {
-      if (!(shot.byMask & byMask)) boardHeard(team, shot.x, shot.y, by);
+      if (!(shot.byMask & byMask)) boardHeard(team, shot.x, shot.y, by, shot.err, shot.src);
       shot.byMask |= byMask;
       prev.sound = shot;
       return;
@@ -82,7 +82,7 @@ function reportContact(team, e, src, dist = 0, by = -1) {
     ageContact(sound);
     prev.sound = sound;
     I.shots.set(e.id, sound);
-    boardHeard(team, sound.x, sound.y, by);
+    boardHeard(team, sound.x, sound.y, by, sound.err, sound.src);
     return;
   }
   if (src === 'heard' && (!prev || G.time - prev.t > 4)) { G.teamInfo[team].heard++; if (team === G.atk) G.rinfo.heardAtk++; else G.rinfo.heardDef++; }
@@ -102,7 +102,7 @@ function reportContact(team, e, src, dist = 0, by = -1) {
   ageContact(contact);
   I.c.set(e.id, contact);
   if (src === 'shot') I.shots.set(e.id, contact);
-  if (anon) boardHeard(team, nx, ny, by);
+  if (anon) boardHeard(team, nx, ny, by, err, src);
   else { // v13.3 认出来的人单独记，后来的脚步不会把它盖掉（留几条旧的，新的还没传到队友那里时先用旧的）
     let l = I.ident.get(e.id); if (!l) I.ident.set(e.id, l = []);
     const o = l[l.length - 1];
