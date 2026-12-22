@@ -1,6 +1,6 @@
 // ======================= 教练 UI =======================
 const $ = id => document.getElementById(id);
-const UI = { speed: 2, paused: false, cards: [], tab: 0, seen: [0, 0, 0], histN: -1, sumShown: false, feedKey: '' };
+const UI = { speed: 2, paused: false, cards: [], tab: 0, logView: null, seen: [0, 0, 0], histN: -1, sumShown: false, feedKey: '' };
 const PHASE_NAMES = { setup: '准备', control: '控图拿信息', gather: '集合', exec: '执行进攻', reset: '停手重整', post: '守包', fake: '佯攻' };
 const UTIL_SHORT = { smoke: '烟', flash: '闪', molly: '火', recon: '侦', wire: '线', dash: '冲' };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -33,19 +33,31 @@ function buildUI() {
         <div class="r1"><span><span class="nm">${esc(d.name)}</span><span class="role">${ROLES[d.role].name}</span></span><span class="money"></span></div>
         <div class="bar"><i></i><u></u></div>
         <div class="r2"><span class="wpn"><span class="gun"></span><span class="gtx"></span><span class="gic"></span></span><span class="kda"></span></div>
-        <div class="intent"></div><div class="ut"></div></button>`).join('');
+        <div class="status"><div class="intent"></div><span class="form"></span></div><div class="ut"></div></button>`).join('');
     $(t ? 'tsR' : 'tsL').innerHTML = t
       ? `<div class="num" id="sc1" style="color:${T.color}">0</div><div><div class="tn" title="团队沟通 ${T.comm}（越高，指挥整理信息越勤）">${esc(T.name)}</div><span class="sideTag" id="sd1"></span></div>`
       : `<div><div class="tn" title="团队沟通 ${T.comm}（越高，指挥整理信息越勤）">${esc(T.name)}</div><span class="sideTag" id="sd0"></span></div><div class="num" id="sc0" style="color:${T.color}">0</div>`;
   }
   UI.cards = G.players.map(p => {
     const el = $('c' + p.id);
-    el.addEventListener('click', () => { R.follow = R.follow === p.id ? -1 : p.id; if (R.follow >= 0) setDirector(false); onSelect(R.follow); });
-    return { el, money: el.querySelector('.money'), hp: el.querySelector('.bar i'), ar: el.querySelector('.bar u'), gun: el.querySelector('.gun'), gtx: el.querySelector('.gtx'), gic: el.querySelector('.gic'), gunKey: '', icKey: '', kda: el.querySelector('.kda'), intent: el.querySelector('.intent'), ut: el.querySelector('.ut'), utKey: '' };
+    el.addEventListener('click', () => {
+      if (!p.alive || (R.view >= 0 && !teamSees(R.view, p))) return;
+      R.follow = R.follow === p.id ? -1 : p.id;
+      if (R.follow >= 0) setDirector(false);
+      onSelect(R.follow);
+    });
+    return { el, form: el.querySelector('.form'), money: el.querySelector('.money'), hp: el.querySelector('.bar i'), ar: el.querySelector('.bar u'), gun: el.querySelector('.gun'), gtx: el.querySelector('.gtx'), gic: el.querySelector('.gic'), gunKey: '', icKey: '', kda: el.querySelector('.kda'), intent: el.querySelector('.intent'), ut: el.querySelector('.ut'), utKey: '' };
   });
 }
 function onSelect(id) { UI.cards.forEach((c, i) => c.el.classList.toggle('sel', i === id)); }
 
+function cardIntent(p) {
+  const now = G.time;
+  const state = p.blindUntil > now ? '致盲' : p.dodge ? '背闪' : showingBait(p, now) ? '假拆' :
+    p.soundMask ? '借声' : p.antiFlash ? '防闪' : now < p.baitOpUntil ? '骗狙' : p.reloadUntil ? '换弹' : p.switchUntil > now ? '转火' : p.tagUntil > now ? '受击' : '';
+  const text = p.intent.replace(/（[^）]*）/g, '').replace('静步 · ', '◦');
+  return ((state && !text.includes(state) ? state + ' · ' : '') + text).split(' · ').slice(0, 2).join(' · ');
+}
 function updateUI() {
   const now = G.time;
   // 顶部
@@ -55,7 +67,7 @@ function updateUI() {
     const atk = t === G.atk;
     sd.textContent = atk ? '进攻' : '防守';
     sd.className = 'sideTag ' + (atk ? 'atk' : 'def');
-    $('ec' + t).textContent = G.brains[t].econ ? ECON_NAMES[G.brains[t].econ] : '';
+    $('ec' + t).textContent = (R.view < 0 || t === R.view) && G.brains[t].econ ? ECON_NAMES[G.brains[t].econ] : '';
   }
   const half = G.round <= 12 ? '上半场' : G.round <= 24 ? '下半场' : '加时';
   $('rnd').textContent = `${MAP_NAME} · 第 ${G.round} 回合 · ${half}`;
@@ -63,7 +75,7 @@ function updateUI() {
   if (G.phase === 'buy') { clock.textContent = fmtT(G.phaseT); clock.className = ''; ph.textContent = '购买阶段'; }
   else if (G.phase === 'live') {
     if (G.spike.state === 'planted') { clock.textContent = fmtT(RULES.spikeTime - (now - G.spike.plantT)); clock.className = 'spike'; ph.textContent = `炸弹已安放 · ${G.spike.site} 点`; }
-    else { clock.textContent = fmtT(RULES.roundTime - G.t); clock.className = ''; ph.textContent = G.spike.state === 'dropped' ? '炸弹掉落' : ''; }
+    else { clock.textContent = fmtT(RULES.roundTime - G.t); clock.className = ''; ph.textContent = G.spike.state === 'dropped' && (R.view < 0 || R.view === G.atk || G.spike.known?.[R.view]) ? '炸弹掉落' : ''; }
   } else if (G.phase === 'end') { ph.textContent = '回合结束'; }
   else if (G.phase === 'over') { ph.textContent = '比赛结束'; clock.textContent = `${G.score[0]} : ${G.score[1]}`; clock.className = ''; }
 
@@ -93,7 +105,7 @@ function updateUI() {
       const nm = SITES[site].entries[ent].name;
       if (n >= 2) return `${nm} ${n}（交叉）`;
       if (n === 1) return `${nm} 1`;
-      if (both) return `${nm} ${both.task.watch ? '轮看' : '深位'}`;
+      if (both) return both.task.solo ? (both.task.solo === ent ? '架 ' : '听 ') + nm : nm + ' 轮看';
       return `${nm} 0`;
     };
     const mid = dps.filter(p => db.area && db.area[p.id] === 'mid').length;
@@ -102,13 +114,17 @@ function updateUI() {
   let ih = '';
   if (G.phase === 'live' && G.heat) {
     const loc = [0, 1].map(t => `${TEAMS[t].name} 已定位 ${G.located[t]}/${alive(1 - t).length}`).join(' · ');
-    const mc = Math.max(G.ctrl[ZK.mid], G.ctrl[ZK.midtop]) > 0.3 ? G.atk : Math.min(G.ctrl[ZK.mid], G.ctrl[ZK.midtop]) < -0.3 ? 1 - G.atk : -1;
-    ih = `${loc} · 中路图权 ${mc >= 0 ? TEAMS[mc].name : '争夺中'}`;
+    ih = loc;
     const ab = G.brains[G.atk];
     if (ab.plan === 'default' && G.spike.state !== 'planted') {
       if (ab.phase === 'control') ih += ` ｜ 控图 · 小拉 ${G.rinfo.jig}/${G.rinfo.jigInfo} · 决策中…`;
       else if (ab.why) ih += ` ｜ ${ab.why}`;
     }
+  }
+  if (R.view >= 0) {
+    if (R.view !== G.atk) ah = '对手战术未知';
+    else { dh = '对手战术未知'; ch = ''; }
+    ih = G.phase === 'live' ? '本队报点 · 虚线圈为位置估计，圈越淡可信度越低' : '';
   }
   $('board').innerHTML = `<div><b style="background:${TEAMS[G.atk].color}">进攻</b><span>${esc(TEAMS[G.atk].name)}：${esc(ah)}</span></div>
     <div><b style="background:${TEAMS[1 - G.atk].color}">防守</b><span>${esc(TEAMS[1 - G.atk].name)}：${esc(dh)}</span></div>` +
@@ -119,30 +135,52 @@ function updateUI() {
   for (const p of G.players) {
     const c = UI.cards[p.id];
     c.el.classList.toggle('dead', !p.alive);
-    c.money.textContent = '¤' + p.money;
-    c.hp.style.width = (p.alive ? p.hp : 0) * 0.8 + '%';
-    c.hp.style.background = p.hp > 50 ? '#7ee081' : p.hp > 25 ? '#ffd166' : '#ff5a4a';
-    c.ar.style.width = (p.alive ? p.armor : 0) * 0.4 + '%';
-    const w = WEAPONS[p.weapon];
-    if (c.gunKey !== p.weapon) { c.gunKey = p.weapon; c.gun.innerHTML = GUN_SVG[p.weapon] || ''; c.gun.title = w.name; }
-    c.gtx.textContent = `${w.name}${p.pickedW ? '·捡' : ''} ${p.dry ? '没子弹' : p.mag + '/' + p.ammo}`;
-    const ik = (p.armor >= 50 ? 'H' : p.armor > 0 ? 'L' : '') + (G.spike.state === 'carried' && G.spike.carrier === p.id ? 'B' : '');
+    const foe = R.view >= 0 && R.view !== p.team, own = !foe;
+    c.el.classList.toggle('igl', own && G.igl[p.team] === p.id);
+    const prefix = foe ? 'f:' : 'o:';
+    c.money.textContent = foe ? '¤?' : '¤' + p.money;
+    c.hp.style.width = (p.alive ? (foe ? 100 : p.hp) : 0) * 0.8 + '%';
+    c.hp.style.background = foe ? '#5d6b70' : p.hp > 50 ? '#7ee081' : p.hp > 25 ? '#ffd166' : '#ff5a4a';
+    c.ar.style.width = (own && p.alive ? p.armor : 0) * 0.4 + '%';
+    const weapon = foe ? null : p.weapon;
+    const w = WEAPONS[weapon], gunKey = prefix + weapon;
+    if (c.gunKey !== gunKey) { c.gunKey = gunKey; c.gun.innerHTML = GUN_SVG[weapon] || ''; c.gun.title = w?.name || '?'; }
+    c.gtx.textContent = foe ? (w?.name || '?') : `${w.name}${p.pickedW ? '·捡' : ''} ${p.dry ? '没子弹' : p.mag + '/' + p.ammo}`;
+    const ik = foe ? prefix : prefix + (p.armor >= 50 ? 'H' : p.armor > 0 ? 'L' : '') + (G.spike.state === 'carried' && G.spike.carrier === p.id ? 'B' : '');
     if (ik !== c.icKey) { c.icKey = ik; c.gic.innerHTML = (ik.includes('H') ? ICON.heavy : ik.includes('L') ? ICON.light : '') + (ik.includes('B') ? ICON.bomb : ''); }
-    c.kda.textContent = `${p.stats.k} / ${p.stats.d} / ${p.stats.a}`;
-    c.el.classList.toggle('igl', !!G.igl && G.igl[p.team] === p.id);
-    c.intent.textContent = p.alive ? (G.phase === 'buy' ? '购买中' : p.intent) : '阵亡';
-    const uk = Object.entries(ROLES[p.role].util).map(([k, max]) => k + (p.util[k] || 0)).join();
+    c.kda.textContent = `${p.stats.k}/${p.stats.d}/${p.stats.a}`;
+    const form = foe ? 0 : currentForm(p);
+    c.form.textContent = !p.alive ? '' : form >= 2 ? '火热' : form <= -2 ? '慢热' : '';
+    c.form.title = foe ? '' : '手感与信心对瞄准的修正 ' + (form > 0 ? '+' : '') + form.toFixed(1);
+    c.form.classList.toggle('hot', form >= 2);
+    c.el.classList.toggle('tagged', own && p.alive && now < p.tagUntil);
+    c.el.title = foe ? p.name : p.name + ' · ' + p.hp + ' HP · ' + p.armor + ' 甲' + ' · ' + p.intent;
+    c.el.classList.toggle('paired', own && p.alive && G.phase === 'live' && G.comms.some(call =>
+      call.team === p.team && now - call.t < 1.4 && call.to != null && call.from != null &&
+      (call.from === p.id || call.to === p.id) && byId(call.from).alive && byId(call.to).alive));
+    c.intent.textContent = !p.alive ? '阵亡' : !own ? '对手' : G.phase === 'buy' ? '购买中' :
+      cardIntent(p);
+    const uk = foe ? prefix : prefix + Object.entries(ROLES[p.role].util).map(([k, max]) => k + (p.util[k] || 0)).join();
     if (uk !== c.utKey) {
       c.utKey = uk;
-      c.ut.innerHTML = Object.entries(ROLES[p.role].util).map(([k, max]) => `<span class="${p.util[k] ? '' : 'z'}">${UTIL_SHORT[k]}×${p.util[k] || 0}</span>`).join('');
+      c.ut.innerHTML = foe ? '道具 ?' : Object.entries(ROLES[p.role].util).map(([k, max]) => `<span class="${p.util[k] ? '' : 'z'}">${UTIL_SHORT[k]}×${p.util[k] || 0}</span>`).join('');
     }
   }
 
   // 击杀播报
-  const fk = G.feed.map(f => f.t).join();
+  const feed = G.feed.filter(f => now - f.t < 6).slice(0, 5);
+  const fk = R.view + ':' + feed.map(f => f.t + f.v).join();
   if (fk !== UI.feedKey) {
     UI.feedKey = fk;
-    $('feed').innerHTML = G.feed.map(f => `<div class="kf"><span style="color:${f.kt >= 0 ? TEAMS[f.kt].light : '#ffb38a'}">${esc(f.k)}</span>${f.how ? `<span class="how">${esc(f.how)}</span>` : ''}<span class="w">${esc(f.w)}</span>${f.head ? '<span class="hs">爆头</span>' : ''}<span style="color:${TEAMS[f.vt].light}">${esc(f.v)}</span></div>`).join('');
+    $('feed').innerHTML = feed.map(f => {
+      const color = f.kt >= 0 ? TEAMS[f.kt].light : '#ffb38a';
+      const tags = [f.trade && '补枪', f.smoke && '穿烟', f.blind && '盲杀'].filter(Boolean);
+      if (!tags.length && f.how) tags.push(f.how === '闪光' ? '敌方被闪' : f.how);
+      return `<div class="kf" style="--side:${color}"><b style="color:${color}">${esc(f.k)}</b>
+        <span class="w">${esc(f.w)}</span>${f.head ? '<span class="hs">爆头</span>' : ''}
+        ${tags.map(t => '<span class="how">' + esc(t) + '</span>').join('')}
+        <b style="color:${TEAMS[f.vt].light}">${esc(f.v)}</b></div>`;
+    }).join('');
   }
 
   // 横幅
@@ -166,7 +204,9 @@ function updateUI() {
 
 // ---- 文字播报：两队语音频道 + 解说 ----
 // 只画当前打开的标签；没打开的有新消息就在标签上亮一个小圆点
-const logList = tab => tab < 2 ? G.voice[tab] : G.log;
+const tabHidden = tab => R.view >= 0 && tab < 2 && tab !== R.view;
+const logList = tab => tab < 2 ? (tabHidden(tab) ? [] : G.voice[tab]) :
+  R.view < 0 ? G.log : G.log.filter(l => l.kind === 'big' || !(l.team >= 0) || l.team === R.view);
 const lastId = L => L.length ? L[L.length - 1].id : 0;
 function logLine(tab, l) {
   const p = document.createElement('p'), em = document.createElement('em');
@@ -187,7 +227,21 @@ function logLine(tab, l) {
   p.append(l.text);
   return p;
 }
-function renderLog() {
+function renderLog(reset = false) {
+  if (tabHidden(UI.tab)) UI.tab = R.view;
+  if (reset || UI.logView !== R.view) {
+    UI.logView = R.view;
+    UI.seen[UI.tab] = 0;
+    $('log').replaceChildren();
+    for (const k of [0, 1, 2]) {
+      const b = $('lt' + k);
+      b.hidden = tabHidden(k);
+      b.setAttribute('aria-hidden', b.hidden);
+      b.classList.toggle('on', k === UI.tab);
+      b.setAttribute('aria-selected', k === UI.tab);
+      b.classList.remove('new');
+    }
+  }
   const el = $('log'), L = logList(UI.tab), id = lastId(L);
   if (id > UI.seen[UI.tab]) {
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
@@ -199,14 +253,12 @@ function renderLog() {
     while (el.childElementCount > (UI.tab === 2 ? 400 : VOICE_KEEP)) el.firstElementChild.remove();
     if (atBottom) el.scrollTop = el.scrollHeight;
   }
-  for (const t of [0, 1, 2]) $('lt' + t).classList.toggle('new', t !== UI.tab && lastId(logList(t)) > UI.seen[t]);
+  for (const t of [0, 1, 2]) if (!tabHidden(t)) $('lt' + t).classList.toggle('new', t !== UI.tab && lastId(logList(t)) > UI.seen[t]);
 }
 function setLogTab(t) {
-  UI.tab = t; UI.seen[t] = 0;
-  for (const k of [0, 1, 2]) { $('lt' + k).classList.toggle('on', k === t); $('lt' + k).setAttribute('aria-selected', k === t); }
-  $('log').innerHTML = '';
-  renderLog();
-  $('log').scrollTop = $('log').scrollHeight;
+  if (tabHidden(t)) return;
+  UI.tab = t;
+  renderLog(true);
 }
 
 function showSummary() {
@@ -235,7 +287,7 @@ const randSeed = () => 1000 + (seedStep = (seedStep + 104729) % 900000);
 function startMatch(seed) {
   newMatch(seed);
   UI.seen = [0, 0, 0]; UI.histN = -1; UI.sumShown = false; UI.feedKey = '';
-  $('log').innerHTML = ''; $('feed').innerHTML = '';
+  UI.logView = null; $('feed').innerHTML = '';
   $('sum').classList.remove('show');
   $('seed').value = seed;
   R.follow = -1; onSelect(-1);
@@ -287,7 +339,14 @@ function boot(saved) {
   window.onDirector = on => { $('dirb').classList.toggle('on', on); $('dirb').setAttribute('aria-pressed', on); $('dirb').textContent = on ? '导播：开' : '导播：关'; };
   if (saved.director === false) setDirector(false); else onDirector(true);
   $('vw0').textContent = TEAMS[0].name; $('vw1').textContent = TEAMS[1].name;
-  const setView = v => { R.view = v; document.querySelectorAll('.vw').forEach(b => { const on = +b.dataset.v === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); };
+  const setView = v => {
+    R.view = v; resetTags();
+    const p = G.players[R.follow];
+    if (p && v >= 0 && (!p.alive || !teamSees(v, p))) { R.follow = -1; onSelect(-1); }
+    R.dir.shot = null; R.dir.nextT = 0; R.dir.label = ''; R.dir.slowK = 1;
+    updateUI();
+    document.querySelectorAll('.vw').forEach(b => { const on = +b.dataset.v === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  };
   document.querySelectorAll('.vw').forEach(b => b.addEventListener('click', () => setView(+b.dataset.v)));
   if (saved.view === 0 || saved.view === 1) setView(saved.view);
   addEventListener('keydown', e => {
@@ -301,10 +360,12 @@ function boot(saved) {
   setSpeed(saved.speed || 2);
   startMatch(G.seed);
   window.claude?.hot?.snapshot?.(() => ({ map: MAP_ID, seed: G.seed, speed: UI.speed, cones: R.cones, labels: R.labels, view: R.view, director: R.dir.on }));
-  let last = performance.now();
+  let last;
   UI.acc = 0;
   const frame = t => {
-    const dt = Math.min(0.1, (t - last) / 1000); last = t;
+    // 浏览器帧间隔只驱动播放和相机插值，比赛逻辑始终以 DT 前进。
+    const dt = Math.min(0.1, (t - (last ?? t)) / 1000); last = t;
+    R.frameDelta = dt;
     if (!UI.paused && G.phase !== 'over') {
       UI.acc += dt * UI.speed * (R.dir.on && R.follow < 0 ? R.dir.slowK : 1);
       let n = 0;
