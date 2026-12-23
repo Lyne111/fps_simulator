@@ -3521,7 +3521,6 @@ function initAttack(br, team) {
   // 选点：避开最近失败的点，偏向对手防守薄弱处
   const sa = 1 + (mem.siteLoss.B - mem.siteLoss.A) * 0.25 + (mem.defStack.B - mem.defStack.A) * 0.2;
   br.site = rng() < clamp(sa / 2, 0.2, 0.8) ? 'A' : 'B';
-  br.lt = null;
   br.phase = 'setup'; br.saveChecked = false; br.phaseT = 0; br.groups = null; br.exec = null; br.decided = false; br.didReset = false; br.resetT = 0;
   // 进攻节奏（v11.2）：每个战术有一个计划的开打时间，越保守的队伍越晚；读秒时由 attackClock 兜底
   { const slow = 1.15 - aggr * 0.3;
@@ -3673,11 +3672,10 @@ function collapse(br, team, ps) {
   br.lurker = lurker ? lurker.id : null;
   const rest = ps.filter(p => p !== lurker);
   const main = [], link = [];
-  // 中路在手才分一路走连廊夹击，否则全部从主道打
-  const midOk = owns(team, 'mid');
+  // 离连廊近的人走连廊夹击，其余走主道（有没有图权不影响打不打）
   for (const p of rest) {
     const dm = travelDist(p, S.entries.main.staging), dl = travelDist(p, S.entries.link.staging);
-    if (!midOk || mySide(p.ctrlZone) || dm <= dl + 2) main.push(p); else link.push(p);
+    if (mySide(p.ctrlZone) || dm <= dl + 2) main.push(p); else link.push(p);
   }
   while ((main.length < 2 || link.length > 2) && link.length) main.push(link.shift());
   br.groups = { main: main.map(p => p.id), link: link.map(p => p.id) };
@@ -3830,13 +3828,6 @@ function attackTick(br, team) {
     }
     const timeout = rush ? (br.firstArrive != null && G.t - br.firstArrive > waitMax) : G.t - br.gatherT0 > 22;
     const need = attackNeed(br, team, ps);
-    // v14.2 要夹击，先把去小道的路拿到手（提前 8 秒开始）
-    let link = 'go';
-    if (!rush && br.groups.link.length) {
-      if (br.goNow || tl < need) { if (!linkOwned(team, S)) dropLink(br, team, '等不了了'); }
-      else if ((br.lt && br.lt.site === br.site && !br.lt.done) || ((groupsReady || timeout) && G.t >= br.execAt - 8)) link = takeLink(br, team, ps, tl);
-    }
-    if (link === 'wait') return;
     if (br.goNow) startExecute(br, team);
     else if (tl < need) {
       if (!br.lateCall) { br.lateCall = G.time; G.rinfo.lateExec = 1; log(`读秒：只剩 ${Math.ceil(tl)} 秒（进点下包至少要 ${Math.ceil(need)} 秒），不等了，进 ${br.site} 点`, 'call', team); }
@@ -4027,6 +4018,7 @@ function startExecute(br, team) {
   if (ent && ent !== flasherMain && ent.util.flash) reqUtil(ent, 'flash', S.entries.main.flash, now + 2.2);
   const flasherLink = linkGroup.find(p => p.util.flash);
   if (flasherLink) reqUtil(flasherLink, 'flash', S.entries.link.flash, now + 0.9);
+  if (!rush) linkBlind(team, S, linkGroup, now);
   const goAt = now + (rush ? 0.9 : 1.4);
   // 进点位置：分散到包点各处
   const spots = shuffle(CLEAR_PTS[br.site].slice(0, 9)).concat(S.plantSpots);
@@ -5407,54 +5399,17 @@ function freeStall(br, team) {
 }
 
 // ======================= v14.2 图权用在进攻和回防上 =======================
-// 攻方：从集合处到小道口的路在手里，才分两路夹击；不在手里就先由走小道的人带道具去拿，拿不到就都走大道。
-const LINK_TRY = 14; // 最多花这么久去拿
+// 攻方：图权只决定"知道多少"，不决定打不打得成战术。决定夹击就两路一起上；
+// 去小道的路还没看清时，走小道的人手里有侦察或闪光就先扔，走法和平时一样。
 const linkOwned = (team, S) => ownsPath(team, S.entries.link.staging, S.entries.link.choke);
-function dropLink(br, team, why) {
-  const S = SITES[br.site], ids = br.groups.link.filter(id => byId(id).alive);
-  const n0 = br.groups.main.length; // 接着大道那组往后排，不和他们挤同一个位置
-  br.groups.main.push(...ids); br.groups.link = [];
-  br.lt = { ...(br.lt || {}), done: true };
-  if (!ids.length) return;
-  ids.forEach((id, i) => setTask(byId(id), goTask(spread(S.entries.main.staging, n0 + i), S.entries.main.choke, `转进 ${S.entries.main.name}`, 'auto', { quiet: true, quietR: 14 })));
-  G.v14.linkDrop++;
-  voiceCall(team, `${S.entries.link.name}没拿到，都走${S.entries.main.name}`);
-  log(`${S.entries.link.name} 没拿到（${why}）→ 不夹击，都走 ${S.entries.main.name}`, 'call', team);
-}
-// 进点前调用：'go' 可以打了；'wait' 还在拿小道
-function takeLink(br, team, ps, tl) {
-  const S = SITES[br.site], E = S.entries.link, link = br.groups.link.map(byId).filter(p => p.alive), need = attackNeed(br, team, ps);
-  if (!link.length) { br.groups.link = []; return 'go'; }
-  const L = br.lt && br.lt.site === br.site ? br.lt : null;
-  if (linkOwned(team, S)) {
-    if (L && !L.ok) { L.ok = true; G.v14.linkGot++; voiceCall(team, `${E.name}拿到了，可以夹`); log(`去 ${E.name} 的路已经确定没人 → 可以两边夹 ${br.site} 点`, 'call', team); }
-    return 'go';
-  }
-  if (!L) {
-    if (tl < need + LINK_TRY || ps.length < 3) { dropLink(br, team, ps.length < 3 ? '人手不够' : '没时间去拿了'); return 'go'; }
-    if (link.length < 2) { // 一个人去拿太冒险，从大道那组叫一个近的
-      const m = br.groups.main.map(byId).filter(p => p.alive && G.spike.carrier !== p.id && travelDist(p, E.staging) < 22).sort((a, b) => travelDist(a, E.staging) - travelDist(b, E.staging))[0];
-      if (!m || br.groups.main.length < 3) { dropLink(br, team, '只有一个人能去'); return 'go'; }
-      br.groups.main = br.groups.main.filter(id => id !== m.id); br.groups.link.push(m.id); link.push(m);
-    }
-    // 走到小道口前、点里还看不到的地方
-    const path = findPath(E.staging, E.choke) || [E.choke];
-    let at = P(E.staging.x, E.staging.y), c = E.staging;
-    for (const q of path) { const k = Math.max(1, Math.ceil(D(c, q))); for (let i = 1; i <= k; i++) { const m = P(lerp(c.x, q.x, i / k), lerp(c.y, q.y, i / k)); if (D(m, E.choke) > 4 && walkP(m.x, m.y) && !losGrid(m.x, m.y, S.center.x, S.center.y)) at = m; } c = q; }
-    br.lt = { site: br.site, t: G.time, at, n: link.length };
-    G.v14.linkTry++;
-    const f = link.find(p => p.util.flash), r = link.find(p => p !== f && p.util.recon);
-    if (f) reqUtil(f, 'flash', MID.choke, G.time + 0.8);
-    if (r) reqUtil(r, 'recon', P((at.x + E.choke.x) / 2, (at.y + E.choke.y) / 2), G.time + 0.3);
-    link.sort((a, b) => isHurt(a) - isHurt(b) || b.st.aggr - a.st.aggr).forEach((p, i) => setTask(p, goTask(i ? spread(at, i) : at, E.choke, `${i ? '跟着补枪 · ' : ''}拿 ${E.name} 图权`, 'auto', { quiet: true, quietR: 99 })));
-    voiceCall(team, `${vNames(team, link)}先把${E.name}拿下来，再一起打${br.site}`);
-    log(`去 ${E.name} 的路上可能有人，现在夹不了 → ${link.map(p => p.name).join('、')} 先去拿，其他人在 ${S.entries.main.name} 等`, 'call', team);
-    return 'wait';
-  }
-  const foes = contactsOf(team, 3).filter(c => D(c, L.at) < 14).length;
-  const why = link.length < L.n && foes >= link.length ? '人没了' : G.time - L.t > LINK_TRY ? '拖太久' : tl < need + 3 ? '没时间了' : '';
-  if (why) { dropLink(br, team, why); return 'go'; }
-  return 'wait';
+function linkBlind(team, S, link, now) {
+  if (!link.length || linkOwned(team, S)) return false;
+  const E = S.entries.link, r = link.find(p => p.util.recon), f = link.find(p => p !== r && p.util.flash) || (r ? null : link.find(p => p.util.flash));
+  if (r) reqUtil(r, 'recon', P((E.staging.x + E.choke.x) / 2, (E.staging.y + E.choke.y) / 2), now + 0.1);
+  if (f) reqUtil(f, 'flash', MID.choke, now + 0.3);
+  G.v14.linkBlind++;
+  log(`去 ${E.name} 的路还没看清，可能有人：${link.map(p => p.name).join('、')} ${r || f ? '先扔道具，' : ''}照样两路一起夹`, 'call', team);
+  return true;
 }
 // 选点参考：我方在哪一侧拿到的图权多（正数偏 A）
 const ctlLean = team => ['main', 'link'].reduce((s, e) => s + owns(team, 'A' + e) - owns(team, 'B' + e), 0);
@@ -6975,7 +6930,7 @@ function newMatch(seed) {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
-    log: [], voice: [[], []], feed: [], history: [], rs: [], stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0, ready: 0, turn: 0, stop: 0, tap: 0, out: 0, greed: 0, cut: 0, chase: 0, hunt: 0, map: 0, hug: 0, peekA: 0, peekD: 0, peekSee: 0, pkBurn: 0, pkMove: 0, guard: 0, fireWait: 0, ctlN: 0, linkTry: 0, linkGot: 0, linkDrop: 0, rtSplit: 0, giveUp: 0, giveTap: 0, giveHold: 0, lfGo: 0, lfBack: 0, noleak: 0, wave: 0, unsave: 0, unhunt: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
+    log: [], voice: [[], []], feed: [], history: [], rs: [], stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0, ready: 0, turn: 0, stop: 0, tap: 0, out: 0, greed: 0, cut: 0, chase: 0, hunt: 0, map: 0, hug: 0, peekA: 0, peekD: 0, peekSee: 0, pkBurn: 0, pkMove: 0, guard: 0, fireWait: 0, ctlN: 0, linkBlind: 0, rtSplit: 0, giveUp: 0, giveTap: 0, giveHold: 0, lfGo: 0, lfBack: 0, noleak: 0, wave: 0, unsave: 0, unhunt: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
     lossStreak: [0, 0],
     mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0 })),
   };

@@ -1,52 +1,15 @@
 // ======================= v14.2 图权用在进攻和回防上 =======================
-// 攻方：从集合处到小道口的路在手里，才分两路夹击；不在手里就先由走小道的人带道具去拿，拿不到就都走大道。
-const LINK_TRY = 14; // 最多花这么久去拿
+// 攻方：图权只决定"知道多少"，不决定打不打得成战术。决定夹击就两路一起上；
+// 去小道的路还没看清时，走小道的人手里有侦察或闪光就先扔，走法和平时一样。
 const linkOwned = (team, S) => ownsPath(team, S.entries.link.staging, S.entries.link.choke);
-function dropLink(br, team, why) {
-  const S = SITES[br.site], ids = br.groups.link.filter(id => byId(id).alive);
-  const n0 = br.groups.main.length; // 接着大道那组往后排，不和他们挤同一个位置
-  br.groups.main.push(...ids); br.groups.link = [];
-  br.lt = { ...(br.lt || {}), done: true };
-  if (!ids.length) return;
-  ids.forEach((id, i) => setTask(byId(id), goTask(spread(S.entries.main.staging, n0 + i), S.entries.main.choke, `转进 ${S.entries.main.name}`, 'auto', { quiet: true, quietR: 14 })));
-  G.v14.linkDrop++;
-  voiceCall(team, `${S.entries.link.name}没拿到，都走${S.entries.main.name}`);
-  log(`${S.entries.link.name} 没拿到（${why}）→ 不夹击，都走 ${S.entries.main.name}`, 'call', team);
-}
-// 进点前调用：'go' 可以打了；'wait' 还在拿小道
-function takeLink(br, team, ps, tl) {
-  const S = SITES[br.site], E = S.entries.link, link = br.groups.link.map(byId).filter(p => p.alive), need = attackNeed(br, team, ps);
-  if (!link.length) { br.groups.link = []; return 'go'; }
-  const L = br.lt && br.lt.site === br.site ? br.lt : null;
-  if (linkOwned(team, S)) {
-    if (L && !L.ok) { L.ok = true; G.v14.linkGot++; voiceCall(team, `${E.name}拿到了，可以夹`); log(`去 ${E.name} 的路已经确定没人 → 可以两边夹 ${br.site} 点`, 'call', team); }
-    return 'go';
-  }
-  if (!L) {
-    if (tl < need + LINK_TRY || ps.length < 3) { dropLink(br, team, ps.length < 3 ? '人手不够' : '没时间去拿了'); return 'go'; }
-    if (link.length < 2) { // 一个人去拿太冒险，从大道那组叫一个近的
-      const m = br.groups.main.map(byId).filter(p => p.alive && G.spike.carrier !== p.id && travelDist(p, E.staging) < 22).sort((a, b) => travelDist(a, E.staging) - travelDist(b, E.staging))[0];
-      if (!m || br.groups.main.length < 3) { dropLink(br, team, '只有一个人能去'); return 'go'; }
-      br.groups.main = br.groups.main.filter(id => id !== m.id); br.groups.link.push(m.id); link.push(m);
-    }
-    // 走到小道口前、点里还看不到的地方
-    const path = findPath(E.staging, E.choke) || [E.choke];
-    let at = P(E.staging.x, E.staging.y), c = E.staging;
-    for (const q of path) { const k = Math.max(1, Math.ceil(D(c, q))); for (let i = 1; i <= k; i++) { const m = P(lerp(c.x, q.x, i / k), lerp(c.y, q.y, i / k)); if (D(m, E.choke) > 4 && walkP(m.x, m.y) && !losGrid(m.x, m.y, S.center.x, S.center.y)) at = m; } c = q; }
-    br.lt = { site: br.site, t: G.time, at, n: link.length };
-    G.v14.linkTry++;
-    const f = link.find(p => p.util.flash), r = link.find(p => p !== f && p.util.recon);
-    if (f) reqUtil(f, 'flash', MID.choke, G.time + 0.8);
-    if (r) reqUtil(r, 'recon', P((at.x + E.choke.x) / 2, (at.y + E.choke.y) / 2), G.time + 0.3);
-    link.sort((a, b) => isHurt(a) - isHurt(b) || b.st.aggr - a.st.aggr).forEach((p, i) => setTask(p, goTask(i ? spread(at, i) : at, E.choke, `${i ? '跟着补枪 · ' : ''}拿 ${E.name} 图权`, 'auto', { quiet: true, quietR: 99 })));
-    voiceCall(team, `${vNames(team, link)}先把${E.name}拿下来，再一起打${br.site}`);
-    log(`去 ${E.name} 的路上可能有人，现在夹不了 → ${link.map(p => p.name).join('、')} 先去拿，其他人在 ${S.entries.main.name} 等`, 'call', team);
-    return 'wait';
-  }
-  const foes = contactsOf(team, 3).filter(c => D(c, L.at) < 14).length;
-  const why = link.length < L.n && foes >= link.length ? '人没了' : G.time - L.t > LINK_TRY ? '拖太久' : tl < need + 3 ? '没时间了' : '';
-  if (why) { dropLink(br, team, why); return 'go'; }
-  return 'wait';
+function linkBlind(team, S, link, now) {
+  if (!link.length || linkOwned(team, S)) return false;
+  const E = S.entries.link, r = link.find(p => p.util.recon), f = link.find(p => p !== r && p.util.flash) || (r ? null : link.find(p => p.util.flash));
+  if (r) reqUtil(r, 'recon', P((E.staging.x + E.choke.x) / 2, (E.staging.y + E.choke.y) / 2), now + 0.1);
+  if (f) reqUtil(f, 'flash', MID.choke, now + 0.3);
+  G.v14.linkBlind++;
+  log(`去 ${E.name} 的路还没看清，可能有人：${link.map(p => p.name).join('、')} ${r || f ? '先扔道具，' : ''}照样两路一起夹`, 'call', team);
+  return true;
 }
 // 选点参考：我方在哪一侧拿到的图权多（正数偏 A）
 const ctlLean = team => ['main', 'link'].reduce((s, e) => s + owns(team, 'A' + e) - owns(team, 'B' + e), 0);

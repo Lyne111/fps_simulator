@@ -30,7 +30,6 @@ function initAttack(br, team) {
   // 选点：避开最近失败的点，偏向对手防守薄弱处
   const sa = 1 + (mem.siteLoss.B - mem.siteLoss.A) * 0.25 + (mem.defStack.B - mem.defStack.A) * 0.2;
   br.site = rng() < clamp(sa / 2, 0.2, 0.8) ? 'A' : 'B';
-  br.lt = null;
   br.phase = 'setup'; br.saveChecked = false; br.phaseT = 0; br.groups = null; br.exec = null; br.decided = false; br.didReset = false; br.resetT = 0;
   // 进攻节奏（v11.2）：每个战术有一个计划的开打时间，越保守的队伍越晚；读秒时由 attackClock 兜底
   { const slow = 1.15 - aggr * 0.3;
@@ -182,11 +181,10 @@ function collapse(br, team, ps) {
   br.lurker = lurker ? lurker.id : null;
   const rest = ps.filter(p => p !== lurker);
   const main = [], link = [];
-  // 中路在手才分一路走连廊夹击，否则全部从主道打
-  const midOk = owns(team, 'mid');
+  // 离连廊近的人走连廊夹击，其余走主道（有没有图权不影响打不打）
   for (const p of rest) {
     const dm = travelDist(p, S.entries.main.staging), dl = travelDist(p, S.entries.link.staging);
-    if (!midOk || mySide(p.ctrlZone) || dm <= dl + 2) main.push(p); else link.push(p);
+    if (mySide(p.ctrlZone) || dm <= dl + 2) main.push(p); else link.push(p);
   }
   while ((main.length < 2 || link.length > 2) && link.length) main.push(link.shift());
   br.groups = { main: main.map(p => p.id), link: link.map(p => p.id) };
@@ -339,13 +337,6 @@ function attackTick(br, team) {
     }
     const timeout = rush ? (br.firstArrive != null && G.t - br.firstArrive > waitMax) : G.t - br.gatherT0 > 22;
     const need = attackNeed(br, team, ps);
-    // v14.2 要夹击，先把去小道的路拿到手（提前 8 秒开始）
-    let link = 'go';
-    if (!rush && br.groups.link.length) {
-      if (br.goNow || tl < need) { if (!linkOwned(team, S)) dropLink(br, team, '等不了了'); }
-      else if ((br.lt && br.lt.site === br.site && !br.lt.done) || ((groupsReady || timeout) && G.t >= br.execAt - 8)) link = takeLink(br, team, ps, tl);
-    }
-    if (link === 'wait') return;
     if (br.goNow) startExecute(br, team);
     else if (tl < need) {
       if (!br.lateCall) { br.lateCall = G.time; G.rinfo.lateExec = 1; log(`读秒：只剩 ${Math.ceil(tl)} 秒（进点下包至少要 ${Math.ceil(need)} 秒），不等了，进 ${br.site} 点`, 'call', team); }
@@ -536,6 +527,7 @@ function startExecute(br, team) {
   if (ent && ent !== flasherMain && ent.util.flash) reqUtil(ent, 'flash', S.entries.main.flash, now + 2.2);
   const flasherLink = linkGroup.find(p => p.util.flash);
   if (flasherLink) reqUtil(flasherLink, 'flash', S.entries.link.flash, now + 0.9);
+  if (!rush) linkBlind(team, S, linkGroup, now);
   const goAt = now + (rush ? 0.9 : 1.4);
   // 进点位置：分散到包点各处
   const spots = shuffle(CLEAR_PTS[br.site].slice(0, 9)).concat(S.plantSpots);
