@@ -164,7 +164,7 @@ function orderTick(br, team, ps) {
       if (on) br.push.ids.push(p.id); else br.push = { site: o.site, ids: [p.id], t0: G.time };
       voiceOK(p, o.go, G.time - o.at > 1.5);
       p.laneT = G.time;
-      setTask(p, goTask(nearestRetake(p, o.site), SITES[o.site].center, `回防集合 ${o.site}`, 'run'));
+      setTask(p, goTask(retakeSpot(p, o.site), SITES[o.site].center, `回防集合 ${o.site}`, 'run'));
       G.v13.late++;
       continue;
     }

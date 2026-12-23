@@ -213,7 +213,7 @@ function pairTick(br, team, ps) {
       if (free.includes(sup)) setTask(sup, goTask(E.choke, tgt || E.staging, `推 ${E.name} · 跟着补枪`, 'run', { quiet: true, quietR: 8 }));
       log(`夹击，但 ${E.name} 只有 ${n} 人、另一边 ${Math.max(nm, nl)} 人：${names} 一起推 ${E.name}，先吃掉人少的一边`, 'call', team);
     } else {
-      for (const p of free) setTask(p, goTask(nearestRetake(p, site), S.center, '两边都打不过，退后点保活', 'run'));
+      for (const p of free) setTask(p, goTask(retakeSpot(p, site), S.center, '两边都打不过，退后点保活', 'run'));
       for (const p of two) p.pairUntil = G.time + 20;
       log(`夹击，两边都至少 2 人（${nm}+${nl}）：${names} 不硬守，退到后点保活拖时间等回防`, 'call', team);
     }

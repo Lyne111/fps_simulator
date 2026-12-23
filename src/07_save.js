@@ -91,7 +91,7 @@ function unsaveTick(team) {
     if (br.retake.phase === 'save') br.retake.phase = 'go';
     G.v14.unsave++;
     // 队友已经进点了就直接去包边掩护，还在集合就去集合点
-    setTask(p, goTask(br.retake.phase === 'go' ? ringSpot(p, ang(G.spike, p)) : nearestRetake(p, G.spike.site), br.retake.phase === 'go' ? null : G.spike, '不保了，回去回防', 'run'));
+    setTask(p, goTask(br.retake.phase === 'go' ? ringSpot(p, ang(G.spike, p)) : retakeSpot(p, G.spike.site), br.retake.phase === 'go' ? null : G.spike, '不保了，回去回防', 'run'));
     say(team, p, '能打，我不保了，回来', 'save');
     log(`${p.name} 发现人数变成 ${ps.length}v${nA}，时间也够 → 不保枪了，回去回防`, 'call', team);
   }

@@ -174,8 +174,10 @@ function step() {
         b.x += rx * k; b.y += ry * k; pushOutWalls(b);
         continue;
       }
-      if (!fixA) { a.x -= ux * k; a.y -= uy * k; pushOutWalls(a); }
-      if (!fixB) { b.x += ux * k; b.y += uy * k; pushOutWalls(b); }
+      // v14.2 队友在下包 / 拆包不能动：走过来的人贴着他绕过去，不然正对着走会一直被顶回来
+      const w = a.team === b.team ? 1 : 0, wx = w ? ux * Math.cos(w) - uy * Math.sin(w) : ux, wy = w ? ux * Math.sin(w) + uy * Math.cos(w) : uy;
+      if (!fixA) { a.x -= wx * k; a.y -= wy * k; pushOutWalls(a); }
+      if (!fixB) { b.x += wx * k; b.y += wy * k; pushOutWalls(b); }
     }
   }
   utilStep();

@@ -14,7 +14,7 @@ function linkBlind(team, S, link, now) {
 // 选点参考：我方在哪一侧拿到的图权多（正数偏 A）
 const ctlLean = team => ['main', 'link'].reduce((s, e) => s + owns(team, 'A' + e) - owns(team, 'B' + e), 0);
 
-// 守方回防：不全从一个方向进。先各自在自己那边站住，再按路程错开出发、同一刻露头
+// 守方回防：不全从一个方向进（路上有没有图权不影响分不分，只避开已知的敌人）。先各自在自己那边站住，再按路程错开出发、同一刻露头
 function splitRally(team, grp, site, aim, left) {
   const S = SITES[site], R = MAP.nav.rally && MAP.nav.rally[site] ? MAP.nav.rally[site].map(q => P(q[0], q[1])) : S.retake, foes = contactsOf(team, 6);
   const far = grp.filter(p => p.alive && !p.saving && !inRect(p, S.rect) && D(p, S.center) > 9 && !canSeeAnyEnemy(p));
@@ -24,7 +24,7 @@ function splitRally(team, grp, site, aim, left) {
   if (n[0] && n[1]) return;
   const a = n[0] ? 0 : 1, b = 1 - a, to = R[b];
   const ok = far.map(p => ({ p, x: runT(p, to) - runT(p, R[a]) }))
-    .filter(o => o.x < 7 && runT(o.p, to) + runT(to, aim) + RULES.defuseTime + 4 < left && foes.every(f => D(f, to) > 7 && !losGrid(f.x, f.y, to.x, to.y)) && pathHidden(o.p, to, foes) && ownsPath(team, o.p, to, 0.5))
+    .filter(o => o.x < 7 && runT(o.p, to) + runT(to, aim) + RULES.defuseTime + 4 < left && foes.every(f => D(f, to) > 7 && !losGrid(f.x, f.y, to.x, to.y)) && pathHidden(o.p, to, foes))
     .sort((u, v) => u.x - v.x).slice(0, far.length >= 4 ? 2 : 1);
   if (!ok.length) return;
   for (const [i, { p }] of ok.entries()) setTask(p, goTask(i ? spread(to, i) : to, aim, `回防集合 ${site}（另一边）`, 'run'));

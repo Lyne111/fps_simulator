@@ -8,7 +8,8 @@ function setTask(p, t) {
   if (t && t.kind === 'go' && t.pos && !t.noCover && !p.saving) {
     const watch = [t.aim, ...(t.watch || [])].filter(Boolean);
     const q = coverSpot(t.pos, watch, p.team);
-    if (q !== t.pos) { t.pos = q; t.covered = true; }
+    // v14.2 挪到掩体边不能挪到队友的位置上
+    if (q !== t.pos && !G.players.some(m => m !== p && m.alive && m.team === p.team && m.task && m.task.kind === 'go' && m.task.pos && D(m.task.pos, q) < 0.8)) { t.pos = q; t.covered = true; }
   }
   if (t && t.kind === 'go') {
     if (t.hold === undefined && t.ent) t.hold = true; // 守某个入口的任务都算架枪
@@ -101,7 +102,13 @@ function ensurePath(p, pos) {
 }
 function pathLenP(path) { let l = 0; for (let i = 1; i < path.length; i++) l += D(path[i - 1], path[i]); return l; }
 // 前面这一步要不要踩进敌方燃烧区：不急就在边上等它烧完
+// v14.2 要不要踩火只在这里定：血够才踩，踩进去了就走到底（以前"踩"和"躲"各判各的，会在火边来回抖）
 function mollyUrgent(p) {
+  if (!mollyLate(p)) return false;
+  if (p.hp > 40) p.mollyThru = G.time;
+  return G.time - (p.mollyThru || -9) < 1.5;
+}
+function mollyLate(p) {
   if (G.spike.state === 'planted') return p.team !== G.atk && RULES.spikeTime - (G.time - G.spike.plantT) < RULES.defuseTime + 3;
   return p.team === G.atk && RULES.roundTime - G.t < 18;
 }
@@ -463,7 +470,7 @@ function playerUpdate(p) {
     const molly = inEnemyMolly(p);
     if (p.defusing && molly && !defuseCommit(p)) stopDefuse(p);
     if (!p.planting && !p.defusing) {
-      if (molly && !(mollyUrgent(p) && p.hp > 40)) { // 时间来不及了：血够就直接踩过去
+      if (molly && !mollyUrgent(p)) { // 时间来不及了：血够就直接踩过去
         const a = ang(molly, p);
         let q = P(molly.x + Math.cos(a) * (molly.r + 1.2), molly.y + Math.sin(a) * (molly.r + 1.2));
         if (!walkP(q.x, q.y)) q = p.trail.length ? p.trail[0] : q;

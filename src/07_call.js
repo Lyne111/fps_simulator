@@ -226,7 +226,7 @@ function cmdDefend(br, team, ps, k, zn) {
   if (!far) { const keep = mv.filter(p => br.area[p.id] === os).sort((a, b) => (b.role === 'sent') - (a.role === 'sent'))[0]; mv = mv.filter(p => p !== keep); }
   if (here.length && here.length < k.N && (mv.length || pushing)) {
     if (mv.length) {
-      for (const p of mv) { moveArea(br, p, s, 3); callTask(p, goTask(nearestRetake(p, s), S.center, `回防集合 ${s}`, 'run')); }
+      for (const p of mv) { moveArea(br, p, s, 3); callTask(p, goTask(retakeSpot(p, s), S.center, `回防集合 ${s}`, 'run')); }
       const prev = pushing ? br.push : null;
       br.push = { site: s, ids: [...new Set([...(prev ? prev.ids : []), ...mv.map(p => p.id)])], t0: prev ? prev.t0 : G.time };
       br.rot[s] = G.time; br.rotLevel[s] = 2; (br.accT || (br.accT = {}))[s] = G.time;
