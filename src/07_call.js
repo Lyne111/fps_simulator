@@ -246,7 +246,7 @@ function cmdRetake(br, team, ps, k, zn) {
   const R = br.retake;
   if (!R || R.phase !== 'gather') return null;
   const left = spikeLeft();
-  if (R.side) return null;
+  if (R.side || G.v14.rtSplitR === G.round) return null; // 已经分两边了，不再整队换边
   const S = SITES[R.site], rp = S.retake.slice().sort((a, b) => travelDist(b, k.c) - travelDist(a, k.c));
   if (travelDist(rp[0], k.c) < travelDist(rp[1], k.c) + 5) return null;
   // 绕过去还来得及拆才绕

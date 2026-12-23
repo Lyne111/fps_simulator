@@ -64,6 +64,8 @@ function crossHold(p, site, used) {
 // 某个点现在该有哪些分工；busyEnt 是动静更大的入口，多出来的人去那里交叉
 function slotsOf(team, site, n) {
   if (n <= 0) return [];
+  // v14.2 小道在我方手里（中路有人挡着）：不用留人看，都去大道摆交叉；第三个人才顺便看一眼
+  if (linkFree(team, site)) return ['main', 'main', 'link', 'main', 'main'].slice(0, n);
   if (n === 1) return ['both'];
   const busyEnt = entryCount(team, site, 'link') > entryCount(team, site, 'main') ? 'link' : 'main';
   const out = ['main', 'link'];
@@ -76,11 +78,18 @@ function posture(br, team, ps, why, f0, v) {
   let own = ''; // 被调动的人过去以后看哪里
   const delay = p => p.id === G.igl[team] ? 0 : procDelay(p); // 指挥一喊全队都听到，本人处理完才动
   const vn = p => vNames(team, [p]);
-  const crossers = [];
+  const crossers = [], why2 = [];
   for (const site of ['A', 'B']) {
     if (siteBusy(br, site)) continue;
     const mem = ps.filter(p => br.area[p.id] === site);
-    const slots = slotsOf(team, site, mem.length), left = [];
+    const slots = slotsOf(team, site, mem.length), full = slots.slice(), left = [];
+    const lf = linkFree(team, site), was = (br.lf = br.lf || {})[site], hurry = G.time - linkLostT(team, site) < 3;
+    br.lf[site] = lf;
+    if (was !== undefined && was !== lf && mem.length) {
+      why2.push(`${SITES[site].entries.link.name}${lf ? '安全了' : f[1] ? '不安全' : '没人挡着了'}`); G.v14[lf ? 'lfGo' : 'lfBack']++;
+      // 看大道的人换到不漏给小道的位置
+      if (!lf && mem.length >= 2) for (const p of mem) if (p.task && p.task.pos && entOf(p.task, site) === 'main' && !noLeak(p.task.pos, site, 'main')) p.leakT = G.time;
+    }
     const take = e => { const i = slots.indexOf(e); if (i < 0) return false; slots.splice(i, 1); return true; };
     const wantX = noMid && mem.length >= 2 && HOLDS[site].cross.length > 0;
     // 刚被点名调过来的人，手上还是原来那个点的任务（看 B大 ≠ 看 A大）：一定要给他新任务
@@ -102,15 +111,23 @@ function posture(br, team, ps, why, f0, v) {
       if (!p) break;
       left.splice(left.indexOf(p), 1);
       // 自己刚按这个分工换过位置就不再动
-      if (!why && G.time - (p.laneT || -99) < 6) continue;
+      if (!why && !hurry && G.time - (p.laneT || -99) < 6) continue;
       const cross = e === 'link' && needX; if (cross) needX = false;
-      p.order = { r: G.round, site, ent: e, cross, at: G.time + delay(p), go: !!v && v.id === p.id };
+      p.order = { r: G.round, site, ent: e, cross, ctl: !why && !hurry, at: G.time + delay(p), go: !!v && v.id === p.id };
       if (cross) crossers.push(p);
       const E = e === 'both' ? null : S.entries[e].name;
-      notes.push(e === 'both' ? `${p.name} 后点独守 ${site}` : cross ? `${p.name} 架 ${E}过点` : `${p.name} ${mem.length >= 3 && e !== 'link' ? '交叉架' : '看'} ${E}`);
-      const what = e === 'both' ? `守${site}后点` : cross ? `架${E}过点` : `${mem.length >= 3 && e !== 'link' ? '交叉架' : '看'}${E}`;
+      notes.push(e === 'both' ? `${p.name} 后点独守 ${site}` : cross ? `${p.name} 架 ${E}过点` : `${p.name} ${full.filter(q => q === e).length >= 2 ? '交叉架' : '看'} ${E}`);
+      const what = e === 'both' ? `守${site}后点` : cross ? `架${E}过点` : `${full.filter(q => q === e).length >= 2 ? '交叉架' : '看'}${E}`;
       if (v && v.id === p.id) own = what; else talk.push(vn(p) + what);
     }
+  }
+  // 还在看大道、但位置会漏给小道的人：小道有人看之后换一个不漏的
+  for (const p of ps) {
+    const s = br.area[p.id];
+    if (!p.leakT || G.time - p.leakT > 5) { p.leakT = 0; continue; }
+    if (p.order || !SITES[s] || siteBusy(br, s) || !postureFree(p) || entOf(p.task, s) !== 'main') continue;
+    p.leakT = 0; p.order = { r: G.round, site: s, ent: 'main', noleak: true, ctl: true, at: G.time + delay(p), go: false };
+    notes.push(`${p.name} 换到不漏给 ${SITES[s].entries.link.name} 的位置`);
   }
   // 中路：来补中路的人（或任务不是架中路的人）去架中路
   for (const p of ps) if (br.area[p.id] === 'mid' && !p.order && postureFree(p) && !(p.task && p.task.mid)) {
@@ -128,7 +145,7 @@ function posture(br, team, ps, why, f0, v) {
   br.callT = G.time;
   voiceCall(team, [v && v.text + (own && `，${own}`), talk.join('，')].filter(Boolean).join('；'));
   const weak = noMid ? ['A', 'B'].filter(s => !siteBusy(br, s) && f[s === 'A' ? 0 : 2] === 1).map(s => `${SITES[s].entries.link.name}是弱控`) : [];
-  if (why || changed) log([why || `指挥 ${byId(G.igl[team]).name}：重新分工`, changed && `阵型 ${f0.join('-')} → ${f.join('-')}`].filter(Boolean).join('，') + (notes.length ? `；${notes.join('，')}` : '') + (weak.length ? `（${weak.join('，')}）` : ''), 'call', team);
+  if (why || changed) log([why || `指挥 ${byId(G.igl[team]).name}：${why2.length ? why2.join('，') + ' → ' : ''}重新分工`, changed && `阵型 ${f0.join('-')} → ${f.join('-')}`].filter(Boolean).join('，') + (notes.length ? `；${notes.join('，')}` : '') + (weak.length ? `（${weak.join('，')}）` : ''), 'call', team);
 }
 // 收到指挥的话之后才动
 function orderTick(br, team, ps) {
@@ -163,10 +180,38 @@ function orderTick(br, team, ps) {
     else {
       const E = SITES[o.site].entries[o.ent], x = o.cross ? crossHold(p, o.site, used) : null;
       if (x) { G.v13.cross++; setTask(p, goTask(x, x.aim, `架过点 ${E.name}`, 'run', { ent: 'link', cross: true })); continue; }
+      if (o.noleak) {
+        const L = HOLDS[o.site].main.filter(h => noLeak(h, o.site, 'main')).concat(noLeakSpots(o.site, 'main')).filter(h => freeSpot(p, h) && travelDist(p, h) < 14).sort((a, b) => travelDist(p, a) - travelDist(p, b));
+        if (L[0] && pathHidden(p, L[0], contactsFor(p, 4))) { G.v14.noleak++; setTask(p, goTask(L[0], L[0].aim, `架 ${E.name}（不漏给${SITES[o.site].entries.link.name}）`, 'auto', { ent: 'main' })); }
+        continue;
+      }
       const m = ps.find(q => q !== p && br.area[q.id] === o.site && entOf(q.task, o.site) === o.ent);
       const { h, kind } = chooseHold(p, o.site, o.ent, used, m ? m.task.pos : null, false);
+      if (o.ctl && !pathHidden(p, h, contactsFor(p, 4))) continue; // 路上会露给已知的敌人：先不动
       setTask(p, goTask(h, h.aim, `${m ? '交叉枪线 · ' : ''}${holdLabel(kind, o.site, o.ent)}`, 'run', { ent: o.ent }));
     }
+  }
+}
+// v14.2 小道已经不安全、点里的人却都盯着大道（读到快攻时不重新分工）：大道没有大部队就回去一个人看小道
+function linkBack(br, team, ps) {
+  if (G.time - (br.lbT || -9) < 0.5) return;
+  br.lbT = G.time;
+  for (const site of ['A', 'B']) {
+    if (linkFree(team, site) || owns(team, site + 'link') || (br.push && !br.push.done && br.push.site === site)) continue;
+    const mem = ps.filter(p => br.area[p.id] === site && p.task && p.task.pos && inSiteArea(p, site));
+    if (mem.length < 2 || mem.some(p => p.order || entOf(p.task, site) !== 'main' || p.task.cmd) || entryCount(team, site, 'main') >= 3) continue;
+    const used = ps.filter(q => q.task && q.task.pos).map(q => q.task.pos), noMid = !ps.some(p => br.area[p.id] === 'mid');
+    const c = mem.filter(p => postureFree(p) && !stalled(p) && G.time - (p.laneT || -99) > 3).map(p => {
+      const L = [...(noMid ? HOLDS[site].cross : []), ...HOLDS[site].link.filter(h => h.tier === 'back'), ...noLeakSpots(site, 'link')].filter(h => freeSpot(p, h) && used.every(u => D(u, h) > 2) && travelDist(p, h) < 14);
+      const h = L.sort((a, b) => travelDist(p, a) - travelDist(p, b))[0];
+      return h && pathHidden(p, h, contactsFor(p, 4)) ? { p, h, d: travelDist(p, h) } : null;
+    }).filter(Boolean).sort((a, b) => a.d - b.d)[0];
+    if (!c) continue;
+    const E = SITES[site].entries.link;
+    c.p.laneT = G.time; G.v14.lfBack++;
+    setTask(c.p, goTask(c.h, c.h.aim || E.choke, `回看 ${E.name}`, 'run', { ent: 'link', cross: HOLDS[site].cross.includes(c.h) }));
+    say(team, c.p, `${E.name}没人看，我去`, 'self');
+    log(`${E.name} 已经不安全、又没人看 → ${c.p.name} 回去看 ${E.name}`, 'call', team);
   }
 }
 function postureTick(br, team, ps) {
@@ -193,4 +238,5 @@ function postureTick(br, team, ps) {
     posture(br, team, ps, filled ? `指挥 ${byId(G.igl[team]).name}：${filled}` : '', filled ? f : f0, fv);
   }
   orderTick(br, team, ps);
+  linkBack(br, team, ps);
 }

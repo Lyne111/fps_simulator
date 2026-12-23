@@ -303,6 +303,25 @@ function teamSees(T, e) {
   for (const q of G.players) if (q.alive && q.team === T && q.spot[e.id] && q.spot[e.id].vis) return true;
   return false;
 }
+// v14.2 图权：我方确定没人的区域涂队伍色；教练视角两队都画，都有把握的（其中一方被 timing 了）不画
+function drawControl(g, V) {
+  if (!R.labels || !G.ctl || G.phase !== 'live') return;
+  if (R.ctlMap !== CZ[0]) {
+    R.ctlMap = CZ[0];
+    R.ctlPaths = CZ.map(z => {
+      const pth = new Path2D();
+      for (const i of z.tiles) { const { x, y } = WALK[i]; [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]].forEach(([a, b], j) => { const [px, py] = iso(x + a, y + b); if (j) pth.lineTo(px, py); else pth.moveTo(px, py); }); pth.closePath(); }
+      return pth;
+    });
+  }
+  CZ.forEach((z, i) => {
+    const s = [0, 1].map(t => G.ctl.T[t].safe[i]);
+    const own = V >= 0 ? (s[V] ? V : -1) : s[0] === s[1] ? -1 : s[0] ? 0 : 1;
+    if (own < 0) return;
+    g.globalAlpha = 0.26; g.fillStyle = TEAMS[own].color; g.fill(R.ctlPaths[i]);
+  });
+  g.globalAlpha = 1;
+}
 function buildZonePaths() {
   R.zonePaths = ZONES.map(() => new Path2D());
   for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
@@ -426,6 +445,7 @@ function renderFrame() {
     g.drawImage(F.c, 0, 0); g.restore();
   }
   const V = R.view;
+  drawControl(g, V);
   const shown = G.players.map(p => p.alive && (V < 0 || teamSees(V, p)));
   // 情报热度：该队估计敌人在哪
   if (V >= 0 && G.heat && G.phase !== 'buy') {
@@ -670,9 +690,7 @@ function renderFrame() {
       g.fillStyle = 'rgba(90,50,25,0.55)';
       g.fillText(zn.n, sx, sy + 4);
       if (V >= 0 && G.heat && G.phase === 'live') {
-        // 图权小旗 + 该队估计的敌人数
-        const c = G.ctrl[i], own = c > 0 ? G.atk : 1 - G.atk;
-        if (Math.abs(c) > 0.3) { g.fillStyle = TEAMS[own].color; g.globalAlpha = Math.min(1, Math.abs(c)); g.fillRect(sx - 14, sy + 7, 28, 3); g.globalAlpha = 1; }
+        // 该队估计的敌人数
         const h = G.heat[V][i];
         // v13 指挥手里的报点：=1 就 1 个人 / ≥1 至少 1 人 / 0 没人；旧了变淡
         const cl = G.call && G.call[V] ? G.call[V].view.get(i) : null;

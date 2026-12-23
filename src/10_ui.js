@@ -94,7 +94,7 @@ function updateUI() {
       if (n >= 2) return `${nm} ${n}（交叉）`;
       if (n === 1) return `${nm} 1`;
       if (both) return `${nm} ${both.task.watchE ? (both.task.watchE === ent ? '后点独守' : '只听') : both.task.watch ? '轮看' : '深位'}`;
-      return `${nm} 0`;
+      return ent === 'link' && linkFree(1 - G.atk, site) ? `${nm} 安全` : `${nm} 0`;
     };
     const mid = dps.filter(p => db.area && db.area[p.id] === 'mid').length;
     ch = [part('A', 'main'), part('A', 'link'), `中 ${mid}`, part('B', 'link'), part('B', 'main')].join(' · ');
@@ -102,8 +102,8 @@ function updateUI() {
   let ih = '';
   if (G.phase === 'live' && G.heat) {
     const loc = [0, 1].map(t => `${TEAMS[t].name} 已定位 ${G.located[t]}/${alive(1 - t).length}`).join(' · ');
-    const mc = Math.max(G.ctrl[ZK.mid], G.ctrl[ZK.midtop]) > 0.3 ? G.atk : Math.min(G.ctrl[ZK.mid], G.ctrl[ZK.midtop]) < -0.3 ? 1 - G.atk : -1;
-    ih = `${loc} · 中路图权 ${mc >= 0 ? TEAMS[mc].name : '争夺中'}`;
+    const mc = midOwner();
+    ih = `${loc} · 图权 ${[0, 1].map(t => `${TEAMS[t].name} ${ctlCount(t)}`).join(' / ')} 处，中路 ${mc >= 0 ? TEAMS[mc].name : '争夺中'}`;
     const ab = G.brains[G.atk];
     if (ab.plan === 'default' && G.spike.state !== 'planted') {
       if (ab.phase === 'control') ih += ` ｜ 控图 · peek ${G.rinfo.jig}/${G.rinfo.jigInfo} · 决策中…`;

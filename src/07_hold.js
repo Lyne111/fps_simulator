@@ -162,7 +162,8 @@ function pairTick(br, team, ps) {
     if (!nm && !nl) continue;
     const mode = nm && nl ? (Math.max(nm, nl) >= 3 && Math.min(nm, nl) <= 1 ? 'push' : (nm >= 2 && nl >= 2 && nm + nl >= two.length + 2 ? 'fall' : 'split')) : 'cross';
     // v13.4 中路没人时不把两个人都调到同一个入口：另一个入口会漏，留一个人看着
-    if (mode === 'cross' && !ps.some(p => br.area[p.id] === 'mid')) continue;
+    // v14.2 直接看小道安不安全
+    if (mode === 'cross' && (nm ? !linkFree(team, site) : !ps.some(p => br.area[p.id] === 'mid'))) continue;
     const key = mode + (mode === 'cross' ? (nm ? 'main' : 'link') : mode === 'push' ? (nm < nl ? 'main' : 'link') : '');
     const cur = br.pair[site];
     if (cur && cur.key === key) continue; // 同一种局面只喊一次

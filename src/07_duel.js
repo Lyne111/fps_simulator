@@ -263,6 +263,8 @@ function duelCall(p, e) {
   let call = 'fight', why = edge || (trade ? '队友能补' : '');
   if (out) { call = 'out'; why = out; }
   else if (!edge && (!trade || long)) { call = 'tap'; why = trade ? '对了一阵没打死' : '没人能补'; }
+  // v14.2 说好打一枪就走的
+  if (call === 'fight' && p.give && p.give.r === G.round && p.give.k === 'tap') { call = 'tap'; why = '贪一枪就走'; }
   // 纪律差的人会高估自己：明明该收还是接着打（判断失误，不是随机乱动）
   if (call !== 'fight' && rng() < (1 - discOf(p) / 100) * 0.4) { G.v14.greed++; return set('fight', '觉得自己打得过'); }
   set(call, why); d.cov = cov;
