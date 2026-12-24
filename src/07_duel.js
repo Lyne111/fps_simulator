@@ -308,6 +308,7 @@ function chaseWhy(p) {
   const L = p.lastEnemy, e = byId(L.id);
   if (p.chaseK === L.t || !e.alive) return '';
   p.chaseK = L.t;
+  if (carryCare(p)) return ''; // v15 背包的人不追
   if (isHurt(p) || p.st.aggr < 45 || alive(p.team).length < alive(1 - p.team).length) return '';
   const lone = isLone(contactsFor(p, 8), { id: e.id, x: L.x, y: L.y }, p.team);
   const mate = alive(p.team).some(q => q !== p && !q.saving && D(q, L) < 20 && tradeAngle(q, L) <= 4.2);

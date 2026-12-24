@@ -7,6 +7,9 @@ const timeLeft = () => RULES.roundTime - G.t;
 // 集合时彼此错开站位（往身后方向排开）
 const SPREAD = [[0, 0], [-1, 1], [1, 1], [0, 2], [-1, 2.5], [1, 2.5]];
 const rallyTask = (pt, i, aim, label, mode, extra) => goTask(spread(pt, i), aim, label, mode, { ...extra, rally: true });
+// v15 一组人去集合：背包的人站在最后面
+const carrierLast = ps => [...ps].sort((a, b) => isCarrier(a) - isCarrier(b));
+const rallyFor = (p, pt, ...a) => rallyTask(isCarrier(p) && carryCare(p) ? backOf(pt, 3) : pt, ...a);
 // v14.4 集合位分完以后再错一次：避开所有队友（包括抢图位、佯攻的人）的位置，相隔 1.3 格，窄的地方退回 0.9 格
 function unstack(team) {
   const ps = alive(team).filter(p => p.task && p.task.kind === 'go' && p.task.pos);
@@ -70,7 +73,7 @@ function initAttack(br, team) {
   br.lurker = null;
   const S = SITES[br.site];
   if (br.plan === 'rush') {
-    ps.forEach((p, i) => setTask(p, rallyTask(S.entries.main.staging, i, S.entries.main.choke, `快攻集合 ${S.entries.main.name}`, 'run')));
+    carrierLast(ps).forEach((p, i) => setTask(p, rallyFor(p, S.entries.main.staging, i, S.entries.main.choke, `快攻集合 ${S.entries.main.name}`, 'run')));
     br.groups = { main: ps.map(p => p.id), link: [] };
     br.phase = 'gather'; br.gatherT = 0;
   } else if (br.plan === 'exec' || br.plan === 'split') {
@@ -83,12 +86,13 @@ function initAttack(br, team) {
     const fakers = [ctrl, fl].filter(Boolean);
     br.fakers = fakers.map(p => p.id);
     for (const [i, p] of fakers.entries()) setTask(p, rallyTask(F.entries.main.staging, i, F.entries.main.choke, `佯攻 ${F.entries.main.name}（跑动出声）`, 'run'));
-    ps.filter(p => !fakers.includes(p)).forEach((p, i) => setTask(p, rallyTask(S.entries.main.staging, i, S.entries.main.choke, `静步摸向 ${S.entries.main.name}`, 'walk')));
+    carrierLast(ps.filter(p => !fakers.includes(p))).forEach((p, i) => setTask(p, rallyFor(p, S.entries.main.staging, i, S.entries.main.choke, `静步摸向 ${S.entries.main.name}`, 'walk')));
     br.phase = 'fake'; br.fakeT = null; br.shift0 = G.rinfo.shift;
   } else {
     // 默认：分散控图
     const spots = shuffle(['Amain', 'Bmain', 'mid', rng() < 0.5 ? 'Awin' : 'Bgar']);
     const order = [...ps].sort((a, b) => (a.role === 'entry' ? -1 : 0) - (b.role === 'entry' ? -1 : 0));
+    order.splice(order.indexOf(carrier), 1); // v15 背包的人不占控图位，最后安排在队友身后
     const usedSpots = [];
     order.forEach((p, i) => {
       const k = i < 4 ? spots[i] : (rng() < 0.5 ? 'Amain' : 'Bmain');
@@ -98,6 +102,7 @@ function initAttack(br, team) {
       setTask(p, goTask(c, c.aim, `控图 ${CTRL_SPOTS[k].name}（${c.to ? '藏着听' : '掩体位'}）`, 'auto', { jiggle: true, quiet: true, lane: k, peek: c.to ? c : null }));
       p.ctrlZone = k;
     });
+    { const q = carrySpot(team, order, []); if (q) carryTask(carrier, q, `带包 · 跟在 ${q.m.name} 身后`); else { order.push(carrier); const c = ctrlSpot('mid', usedSpots); setTask(carrier, goTask(c, c.aim, '控图 中路', 'auto', { quiet: true, lane: 'mid' })); } }
     // 侦察者开局探点
     const ini = roleP(ps, 'init');
     if (ini && rng() < 0.35) {
@@ -198,8 +203,8 @@ function assignGroups(br, ps, nLink, team = G.atk) {
   const link = nLink > 0 ? sorted.slice(0, Math.min(nLink, ps.length - 1)) : [];
   const main = sorted.filter(p => !link.includes(p));
   br.groups = { main: main.map(p => p.id), link: link.map(p => p.id) };
-  main.forEach((p, i) => setTask(p, rallyTask(S.entries.main.staging, i, S.entries.main.choke, `集合 ${S.entries.main.name}`, 'auto')));
-  link.forEach((p, i) => setTask(p, rallyTask(S.entries.link.staging, i, MID.choke, `集合 中路→${S.entries.link.name}`, 'auto')));
+  carrierLast(main).forEach((p, i) => setTask(p, rallyFor(p, S.entries.main.staging, i, S.entries.main.choke, `集合 ${S.entries.main.name}`, 'auto')));
+  carrierLast(link).forEach((p, i) => setTask(p, rallyFor(p, S.entries.link.staging, i, MID.choke, `集合 中路→${S.entries.link.name}`, 'auto')));
   G.clearPts[team] = CLEAR_PTS[br.site].concat(link.length ? HOLDS.mid.slice(0, 4).map(h => P(h.x, h.y)) : []);
 }
 
@@ -220,8 +225,8 @@ function collapse(br, team, ps) {
   }
   while ((main.length < 2 || link.length > 2) && link.length) main.push(link.shift());
   br.groups = { main: main.map(p => p.id), link: link.map(p => p.id) };
-  main.forEach((p, i) => setTask(p, rallyTask(S.entries.main.staging, i, S.entries.main.choke, `转进 ${S.entries.main.name}`, 'auto', { quiet: true, quietR: 20 })));
-  link.forEach((p, i) => setTask(p, rallyTask(S.entries.link.staging, i, MID.choke, `转进 中路→${S.entries.link.name}`, 'auto', { quiet: true, quietR: 20 })));
+  carrierLast(main).forEach((p, i) => setTask(p, rallyFor(p, S.entries.main.staging, i, S.entries.main.choke, `转进 ${S.entries.main.name}`, 'auto', { quiet: true, quietR: 20 })));
+  carrierLast(link).forEach((p, i) => setTask(p, rallyFor(p, S.entries.link.staging, i, MID.choke, `转进 中路→${S.entries.link.name}`, 'auto', { quiet: true, quietR: 20 })));
   if (lurker) {
     // 牵制：留在另一侧，进点开始时出声，之后去堵回防
     const st = O.entries.main.staging;
@@ -258,6 +263,7 @@ function attackTick(br, team) {
     if (!r.go.length) br.saving = true;
   }
   if (br.saving) return;
+  carryTick(br, team, ps);
 
   if (br.phase === 'control') {
     const adv = ps.length - defAlive;
@@ -505,7 +511,12 @@ function attackTick(br, team) {
 function carrierCanGo(br, team, c, ps, nD, tl) {
   const S = SITES[br.site], dc = D(c, S.center);
   if (ps.length < 2 || tl < attackNeed(br, team, ps) + 3 || nD <= 1 || inRect(c, S.rect)) return true; // 只剩他自己：等也等不来人
-  return ps.some(q => q !== c && (inRect(q, S.rect) || (D(q, S.center) < dc + 1 && D(q, c) < 7)));
+  const near = q => D(q, S.center) < dc + 1 && D(q, c) < 7;
+  if (!carryCare(c)) return ps.some(q => q !== c && (inRect(q, S.rect) || near(q)));
+  // v15 队友先在点里站住（4 人以上要两个），入口也没有刚露过头的枪线，包才进去
+  const E = S.entries[br.groups && br.groups.link.includes(c.id) ? 'link' : 'main'].choke;
+  return ps.filter(q => q !== c && inRect(q, S.rect)).length >= (ps.length >= 4 ? 2 : 1)
+    && !contactsOf(team, 1.5).some(f => f.src !== 'heard' && losGrid(f.x, f.y, E.x, E.y));
 }
 
 // 读秒：从现在到下完包至少要多久（携包者走到包点 + 下包 + 打进去的余量）

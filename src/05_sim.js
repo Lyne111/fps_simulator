@@ -364,6 +364,7 @@ function kill(t, src, head, wname) {
 // 补枪权衡：拉出补枪 / 架住出口 / 后撤
 function tradeDecision(m, k, victim) {
   if (m.spot[k.id] && m.spot[k.id].vis) return { act: 'swing', why: `已在对枪 ${k.name}` };
+  if (carryCare(m)) return { act: 'hold', why: `背着炸弹，不拉出去，架住 ${k.name} 的出口` };
   if (stalled(m)) return { act: 'hold', why: `听指挥不对枪，架住 ${k.name} 的出口` };
   const now = G.time;
   const reasons = [];
