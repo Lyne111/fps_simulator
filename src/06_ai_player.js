@@ -278,6 +278,24 @@ function idleAim(p, moveDir, arrived) {
   return p.aim;
 }
 
+// v14.4 站着时准星不对着墙：正前方 1.6 格内是墙、左右 20° 又没有口子，就压到最近的墙边（最多转 75°）
+function offWall(p, a) {
+  const c = p.owC;
+  if (c && Math.abs(c.x - p.x) < 0.05 && Math.abs(c.y - p.y) < 0.05 && Math.abs(adiff(c.a, a)) < 0.01) return c.r;
+  let r = a;
+  if (rayHit(p.x, p.y, a, 1.6) < 1.55) {
+    const open = b => rayHit(p.x, p.y, b, 5) >= 4.9;
+    const s = p.task && p.task.peek; // 藏着听的人只往探头那一侧找
+    const side = s && D(p, s) < 0.6 ? Math.sign(adiff(a, ang(p, s.to))) : 0;
+    for (let k = 0.06; k <= 1.3; k += 0.06) {
+      const h = (side >= 0 && open(a + k) ? 1 : 0) - (side <= 0 && open(a - k) ? 1 : 0), both = side === 0 && open(a + k) && open(a - k);
+      if (h || both) { if (k > 0.36) { r = a + (h || 1) * k; G.v14.offWall++; } break; }
+    }
+  }
+  p.owC = { x: p.x, y: p.y, a, r };
+  return r;
+}
+
 // ---------- 捡枪 ----------
 const GUN_TIER = { pistol: 0, sentry: 1, magnum: 2, viper: 3, falcon: 5, longbow: 5 };
 // 近距离局面：残局（双方各 ≤ 2 人）、下包后、回防
@@ -523,6 +541,9 @@ function playerUpdate(p) {
           const u = p.utilReq[i];
           if (now < u.time) continue;
           if (now > u.time + 8 || !p.util[u.type]) { p.utilReq.splice(i--, 1); continue; }
+          const bad = utilClash(p, u);
+          if (bad) { if (u.w0 === undefined) u.w0 = now; if (now - u.w0 > bad) { G.v14.utilDrop++; p.utilReq.splice(i--, 1); } else u.time = now + 0.2; continue; }
+          if (u.type === 'flash' && u.w0 !== undefined && !flashFoes(p, u.at).length) { G.v14.utilDrop++; p.utilReq.splice(i--, 1); continue; } // 前一颗闪完了、又不知道那边还有谁：留着
           if (u.type === 'flash' && !u.aimed) { u.aimed = true; u.at = aimFlash(p, u.at); }
           if (!readyThrow(p, u)) continue; // 备战：手里拿着枪
           if (u.type === 'dash' || D(p, u.at) < 34) {
@@ -559,6 +580,8 @@ function playerUpdate(p) {
             // 架住击杀者的出口：能看到就原地站定（成为架枪方），否则边走边瞄
             wantAim = ang(p, tr);
             holdStill = losGrid(p.x, p.y, tr.x, tr.y);
+            // v14.4 要捡包、下包、拆包的人最多架一秒，之后边走边瞄
+            if (holdStill && p.task && ['plant', 'pickup', 'defuse'].includes(p.task.kind)) { if (tr.hs === undefined) tr.hs = now; holdStill = now - tr.hs < 1; }
             p.intent = `架住 ${byId(tr.id).name} 的出口`;
           } else p.trade = null;
           if (p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && !stalled(p) && !p.blastEsc && !(p.waitGrp > now) && (p.team === G.atk || G.spike.state === 'planted')) {
@@ -611,7 +634,7 @@ function playerUpdate(p) {
     if (G.spike.defProg >= RULES.defuseTime) { defuseSpike(p); return; }
   }
   // ---- 准星摆放：按搜点顺序预瞄（平滑 / 分段） ----
-  if (taskMove && G.phase === 'live' && wantAim === null) {
+  if (taskMove && G.phase === 'live' && wantAim === null && alive(1 - p.team).length) {
     if (p.path === null || !p.path) ensurePath(p, moveTo);
     const pa = preAim(p, curTask(p));
     if (pa) {
@@ -665,7 +688,7 @@ function playerUpdate(p) {
   } else { p.stuckT = 0; p.stuckR = 0; p.lastPos = P(p.x, p.y); }
 
   // ---- 转向 ----
-  if (wantAim === null) wantAim = idleAim(p, moved ? moveDir : null, !moveTo);
+  if (wantAim === null) { wantAim = idleAim(p, moved ? moveDir : null, !moveTo); if (!moved) wantAim = offWall(p, wantAim); }
   const rate = tgt ? 11 + 9 * (p.st.aimD / 100) : 5.5;
   p.aim += clamp(adiff(p.aim, wantAim), -rate * DT, rate * DT);
 }

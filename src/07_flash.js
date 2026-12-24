@@ -40,3 +40,15 @@ function siteFlash(p, site, foes) {
   const near = foes.length ? foes : CLEAR_PTS[site].slice().sort((a, b) => travelDist(p, a) - travelDist(p, b)).slice(0, 4);
   return flashSpot(p, near, p) || (foes.length ? siteFlash(p, site, []) : null);
 }
+// v14.4 这颗现在扔会不会撞上队友：返回最多等几秒（0 = 可以扔），等不到就留着
+function utilClash(p, u) {
+  if (u.type === 'flash') { // 同一处刚有一颗闪光：等它的效果过了再扔，不叠在一起
+    const hit = q => q.type === 'flash' && q.team === p.team && D(q, u.at) < 8;
+    return G.projs.some(hit) || (G.utilLog || []).some(q => hit(q) && G.time - q.t < 1) ? 3 : 0;
+  }
+  if (u.type === 'molly') { // 不烧队友
+    const r = UTIL.molly.r;
+    return matesOf(p).some(m => D(m, u.at) < r + 0.6 || (m.task && m.task.pos && D(m.task.pos, u.at) < r && D(m, u.at) < 7)) ? 2 : 0;
+  }
+  return 0;
+}

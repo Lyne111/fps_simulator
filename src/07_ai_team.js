@@ -6,6 +6,28 @@ const reqUtil = (p, type, at, time) => { if (p && p.alive && p.util[type] > 0) p
 const timeLeft = () => RULES.roundTime - G.t;
 // 集合时彼此错开站位（往身后方向排开）
 const SPREAD = [[0, 0], [-1, 1], [1, 1], [0, 2], [-1, 2.5], [1, 2.5]];
+const rallyTask = (pt, i, aim, label, mode, extra) => goTask(spread(pt, i), aim, label, mode, { ...extra, rally: true });
+// v14.4 集合位分完以后再错一次：避开所有队友（包括抢图位、佯攻的人）的位置，相隔 1.3 格，窄的地方退回 0.9 格
+function unstack(team) {
+  const ps = alive(team).filter(p => p.task && p.task.kind === 'go' && p.task.pos);
+  if (!ps.some(p => p.task.rally && !p.task.sp)) return;
+  for (const p of ps) {
+    const t = p.task;
+    if (!t.rally || t.sp) continue;
+    t.sp = true;
+    const T = ps.filter(q => q !== p && (!q.task.rally || q.task.sp)).map(q => q.task.pos), o = t.pos;
+    const free = (q, g) => T.every(u => D(u, q) >= g);
+    if (free(o, 1.3)) continue;
+    const L = [];
+    for (let y = Math.floor(o.y) - 4; y <= o.y + 4; y++) for (let x = Math.floor(o.x) - 4; x <= o.x + 4; x++) {
+      const q = P(x + 0.5, y + 0.5);
+      if (walk(x, y) && D(q, o) < 4 && clearLine(o.x, o.y, q.x, q.y) && !(t.aim && losGrid(q.x, q.y, t.aim.x, t.aim.y) && !losGrid(o.x, o.y, t.aim.x, t.aim.y))) L.push(q); // 原来藏着的，挪完也得藏着
+    }
+    L.sort((a, b) => D(a, o) - D(b, o));
+    const q = L.find(q => free(q, 1.3)) || (free(o, 0.9) ? null : L.find(q => free(q, 0.9)));
+    if (q) { t.pos = q; G.v14.unst++; }
+  }
+}
 function spread(pt, i) {
   // v14.2 每个序号的位置都不一样：贴墙时原来的偏移会缩到一起，改在旁边另找一格
   const ok = q => walkP(q.x, q.y) && walkP(q.x + 0.3, q.y) && walkP(q.x - 0.3, q.y), used = [];
@@ -48,7 +70,7 @@ function initAttack(br, team) {
   br.lurker = null;
   const S = SITES[br.site];
   if (br.plan === 'rush') {
-    ps.forEach((p, i) => setTask(p, goTask(spread(S.entries.main.staging, i), S.entries.main.choke, `快攻集合 ${S.entries.main.name}`, 'run')));
+    ps.forEach((p, i) => setTask(p, rallyTask(S.entries.main.staging, i, S.entries.main.choke, `快攻集合 ${S.entries.main.name}`, 'run')));
     br.groups = { main: ps.map(p => p.id), link: [] };
     br.phase = 'gather'; br.gatherT = 0;
   } else if (br.plan === 'exec' || br.plan === 'split') {
@@ -60,8 +82,8 @@ function initAttack(br, team) {
     const ctrl = roleP(ps, 'ctrl'), fl = ps.find(p => p !== ctrl && p.util.flash && p.role !== 'entry' && G.spike.carrier !== p.id);
     const fakers = [ctrl, fl].filter(Boolean);
     br.fakers = fakers.map(p => p.id);
-    for (const p of fakers) setTask(p, goTask(F.entries.main.staging, F.entries.main.choke, `佯攻 ${F.entries.main.name}（跑动出声）`, 'run'));
-    ps.filter(p => !fakers.includes(p)).forEach((p, i) => setTask(p, goTask(spread(S.entries.main.staging, i), S.entries.main.choke, `静步摸向 ${S.entries.main.name}`, 'walk')));
+    for (const [i, p] of fakers.entries()) setTask(p, rallyTask(F.entries.main.staging, i, F.entries.main.choke, `佯攻 ${F.entries.main.name}（跑动出声）`, 'run'));
+    ps.filter(p => !fakers.includes(p)).forEach((p, i) => setTask(p, rallyTask(S.entries.main.staging, i, S.entries.main.choke, `静步摸向 ${S.entries.main.name}`, 'walk')));
     br.phase = 'fake'; br.fakeT = null; br.shift0 = G.rinfo.shift;
   } else {
     // 默认：分散控图
@@ -176,8 +198,8 @@ function assignGroups(br, ps, nLink, team = G.atk) {
   const link = nLink > 0 ? sorted.slice(0, Math.min(nLink, ps.length - 1)) : [];
   const main = sorted.filter(p => !link.includes(p));
   br.groups = { main: main.map(p => p.id), link: link.map(p => p.id) };
-  main.forEach((p, i) => setTask(p, goTask(spread(S.entries.main.staging, i), S.entries.main.choke, `集合 ${S.entries.main.name}`, 'auto')));
-  link.forEach((p, i) => setTask(p, goTask(spread(S.entries.link.staging, i), MID.choke, `集合 中路→${S.entries.link.name}`, 'auto')));
+  main.forEach((p, i) => setTask(p, rallyTask(S.entries.main.staging, i, S.entries.main.choke, `集合 ${S.entries.main.name}`, 'auto')));
+  link.forEach((p, i) => setTask(p, rallyTask(S.entries.link.staging, i, MID.choke, `集合 中路→${S.entries.link.name}`, 'auto')));
   G.clearPts[team] = CLEAR_PTS[br.site].concat(link.length ? HOLDS.mid.slice(0, 4).map(h => P(h.x, h.y)) : []);
 }
 
@@ -198,8 +220,8 @@ function collapse(br, team, ps) {
   }
   while ((main.length < 2 || link.length > 2) && link.length) main.push(link.shift());
   br.groups = { main: main.map(p => p.id), link: link.map(p => p.id) };
-  main.forEach((p, i) => setTask(p, goTask(spread(S.entries.main.staging, i), S.entries.main.choke, `转进 ${S.entries.main.name}`, 'auto', { quiet: true, quietR: 20 })));
-  link.forEach((p, i) => setTask(p, goTask(spread(S.entries.link.staging, i), MID.choke, `转进 中路→${S.entries.link.name}`, 'auto', { quiet: true, quietR: 20 })));
+  main.forEach((p, i) => setTask(p, rallyTask(S.entries.main.staging, i, S.entries.main.choke, `转进 ${S.entries.main.name}`, 'auto', { quiet: true, quietR: 20 })));
+  link.forEach((p, i) => setTask(p, rallyTask(S.entries.link.staging, i, MID.choke, `转进 中路→${S.entries.link.name}`, 'auto', { quiet: true, quietR: 20 })));
   if (lurker) {
     // 牵制：留在另一侧，进点开始时出声，之后去堵回防
     const st = O.entries.main.staging;
@@ -1331,6 +1353,16 @@ function retakeTick(br, team, site) {
   }
   const R = br.retake;
   if (R.phase === 'save') return;
+  // v14.4 对面全倒了（击杀提示看得到）：离包最近的人直接跑去拆，不集合也不清点
+  if (!atkAlive && !ps.some(p => p.defusing)) {
+    const p = [...ps].sort((a, b) => travelDist(a, G.spike) - travelDist(b, G.spike))[0];
+    if (travelDist(p, G.spike) / RULES.runSpeed + RULES.defuseTime < spikeLeft) {
+      if (R.phase === 'gather') { R.phase = 'go'; R.goT = G.time; }
+      R.q = [];
+      if (!R.dash) { R.dash = true; p.chase = null; p.tuck = null; p.trade = null; if (!p.task || p.task.kind !== 'defuse') { setTask(p, { kind: 'defuse', pos: P(G.spike.x, G.spike.y), aim: G.spike, mode: 'run', label: '去拆包' }); G.v14.dash++; }
+        for (const q of ps) if (q !== p && q.task && q.task.kind === 'defuse') setTask(q, goTask(ringSpot(q, ang(G.spike, q)), null, '清点掩护', 'run')); }
+    }
+  }
   if (R.recheck && G.time > R.recheck) {
     R.recheck = 0;
     const free = ps.filter(p => !canSeeAnyEnemy(p) && !p.defusing);
