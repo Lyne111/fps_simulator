@@ -20,7 +20,7 @@ for (let s = S0; s < S0 + N; s++) {
   for (const p of G.players) for (const k of ['dive', 'bf', 'bfk', 'exitD']) out.smoke[k] = (out.smoke[k] || 0) + (p.stats[k] || 0);
   for (const k in G.v7) out.v7[k] = (out.v7[k] || 0) + G.v7[k];
   { const v = out.v9 || (out.v9 = { dry: 0, better: 0, pdry: 0, pref: 0, pickK: 0, kills: 0, xs: 0 }); v.dry += G.v9.dry; v.better += G.v9.pick.better; v.pdry += G.v9.pick.dry; v.pref += G.v9.pick.pref; v.swap = (v.swap || 0) + G.v9.pick.swap; v.pdie = (v.pdie || 0) + G.v9.pickDie; v.pickK += G.v9.pickK; v.kills += G.players.reduce((a, p) => a + p.stats.k, 0); v.xs += G.v9.xsite || 0; }
-  { const add = (o, x) => { for (const k in x) { if (typeof x[k] === 'object') add(o[k] = o[k] || (Array.isArray(x[k]) ? [] : {}), x[k]); else o[k] = (o[k] || 0) + x[k]; } }; add(out.v11 = out.v11 || {}, G.v11); add(out.v12 = out.v12 || {}, G.v12); add(out.v13 = out.v13 || {}, G.v13); }
+  { const add = (o, x) => { for (const k in x) { if (typeof x[k] === 'object') add(o[k] = o[k] || (Array.isArray(x[k]) ? [] : {}), x[k]); else o[k] = (o[k] || 0) + x[k]; } }; add(out.v11 = out.v11 || {}, G.v11); add(out.v12 = out.v12 || {}, G.v12); add(out.v13 = out.v13 || {}, G.v13); add(out.v14 = out.v14 || {}, G.v14); }
   { const v = out.v10 || (out.v10 = {}); for (const k in G.v10) { const x = G.v10[k]; if (Array.isArray(x)) { v[k] = v[k] || x.map(() => 0); x.forEach((y, i) => v[k][i] += y); } else v[k] = (v[k] || 0) + x; } }
   out.stuck += G.stuck; out.turn = (out.turn || 0) + (G.turnBack || 0); out.duel.n += G.duel.n; out.duel.hw += G.duel.hw;
   for (const l of G.log) if (l.kind === 'trade') { const k = l.msg.split(' ').slice(1).join(' ').replace(/[ →].*$/, '').slice(0, 8); out.tradeLog[k] = (out.tradeLog[k] || 0) + 1; }
@@ -51,6 +51,7 @@ for (const r of R) { const o = bp[r.plan] || (bp[r.plan] = [0, 0]); o[0]++; if (
 console.log('战术', Object.entries(bp).map(([k, v]) => `${k} ${v[0]}局 胜${pct(v[1], v[0])}`).join('  '));
 console.log('道具', JSON.stringify(res.util));
 console.log('卡住次数', res.stuck, ' 掉头', res.turn);
+console.log(`连续掉头 平时 ${res.v14.tbCalm} 交火或捡枪时 ${res.v14.tbFight}`);
 { const v = res.v7; console.log(`v7 站定贴掩体 ${(v.covY / Math.max(1, v.covN) * 100).toFixed(1)}%（${v.covN}）  防守在敌烟里 ${v.smkN} 次 平均 ${(v.smkT / Math.max(1, v.smkN)).toFixed(2)}s`);
   const R = res.rounds, wr = f => { const rr = R.filter(f); return rr.length + '局 进攻胜' + (rr.filter(r => r.atkWin).length / Math.max(1, rr.length) * 100).toFixed(0) + '%'; };
   console.log(`v7 出烟进点 ${wr(r => r.info.smkOut)}  退出放点 ${wr(r => r.info.smkBack)}  进攻默认 ${wr(r => r.info.atkDef)}（抢点 ${R.reduce((a, r) => a + (r.info.atkDef || 0), 0)} 有接触 ${R.reduce((a, r) => a + (r.info.atkDefHit || 0), 0)}） 防守默认道具 ${R.reduce((a, r) => a + (r.info.defDef || 0), 0)}  默认道具(攻) ${R.reduce((a, r) => a + (r.info.defUtilA || 0), 0)}`); }
@@ -78,7 +79,7 @@ const I = R.map(r => r.info).filter(Boolean);
 const fw = I.filter(i => i.fwd > 0);
 const fr = {}; for (const i of fw) fr[i.fwdRes || '-'] = (fr[i.fwdRes || '-'] || 0) + 1;
 console.log(`防守前顶 ${pct(fw.length, I.length)}回合  结果 ${JSON.stringify(fr)}  前顶回合防守胜 ${pct(R.filter(r => r.info && r.info.fwd && !r.atkWin).length, fw.length)}`);
-console.log(`进攻小拉 ${I.reduce((s, i) => s + i.jig, 0)} 次 看到人 ${I.reduce((s, i) => s + i.jigInfo, 0)}  控图推进 ${I.reduce((s, i) => s + i.space, 0)}  防守提前补位 ${I.reduce((s, i) => s + i.shift, 0)}`);
+console.log(`进攻 peek ${I.reduce((s, i) => s + i.jig, 0)} 次 拿到信息 ${I.reduce((s, i) => s + i.jigInfo, 0)}  控图推进 ${I.reduce((s, i) => s + i.space, 0)}  防守提前补位 ${I.reduce((s, i) => s + i.shift, 0)}`);
 const le = I.filter(i => i.locExec >= 0);
 console.log(`默认控图后决策时平均已定位 ${(le.reduce((s, i) => s + i.locExec, 0) / Math.max(1, le.length)).toFixed(2)} 人（${le.length}）`);
 console.log(`听声定位 进攻方 ${(I.reduce((s, i) => s + i.heardAtk, 0) / I.length).toFixed(2)}/回合 防守方 ${(I.reduce((s, i) => s + i.heardDef, 0) / I.length).toFixed(2)}/回合  跑步暴露 ${Object.entries(res.players).map(([n, o]) => n + ' ' + o.loud).join(' ')}`);
@@ -92,7 +93,7 @@ console.log(`开局交叉位 ${(I.reduce((s, i) => s + (i.cross || 0), 0) / I.le
   const why = {}; for (const i of I) if (i.why) why[i.why] = (why[i.why] || 0) + 1;
   const jg = I.reduce((s, i) => s + i.jig, 0), ji = I.reduce((s, i) => s + i.jigInfo, 0);
   const fk = R.filter(r => r.plan === 'fake');
-  console.log(`小拉信息率 ${pct(ji, jg)}  决策理由 ${JSON.stringify(why)}  牵制报转点 ${I.reduce((s, i) => s + (i.lurkCall || 0), 0)}  假打骗到补位 ${fk.filter(r => r.info && r.info.fakeBite).length}/${fk.length}`);
+  console.log(`peek 信息率 ${pct(ji, jg)}  决策理由 ${JSON.stringify(why)}  牵制报转点 ${I.reduce((s, i) => s + (i.lurkCall || 0), 0)}  假打骗到补位 ${fk.filter(r => r.info && r.info.fakeBite).length}/${fk.length}`);
 }
 {
   const fast = R.filter(r => ['rush', 'exec', 'split'].includes(r.plan));
@@ -122,6 +123,9 @@ console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回�
     console.log(`v12 架枪任务 预瞄位 ${v.hold.pre} 非预瞄位 ${v.hold.off}（${pc(v.hold.off, v.hold.pre + v.hold.off)}）  架枪位击杀/阵亡 预瞄 ${v.hk.pre}/${v.hd.pre}（${pc(v.hk.pre, v.hk.pre + v.hd.pre)}） 非预瞄 ${v.hk.off}/${v.hd.off}（${pc(v.hk.off, v.hk.off + v.hd.off)}）  击杀后2秒内被补 预瞄 ${pc(v.tr.pre, v.hk.pre)} 非预瞄 ${pc(v.tr.off, v.hk.off)}`);
     console.log(`v12.1 保活等队友 ${v.wait || 0} 次  打烟 ${v.bfN || 0} 次  前顶先给补枪角度 ${v.fwdSetup || 0} 次（到位顶出 ${v.fwdSetupGo || 0}）`);
     console.log(`v12 周旋 暴露后断开视线 ${v.burnLost} 次  换枪位 ${v.zx}（找不到位置 ${v.zxFail}）  原地再拉被打死 ${v.repeekD}  两人守点 交叉 ${v.pair.cross}（守方胜 ${pc(v.pairR.cross[1], v.pairR.cross[0])}） 各守 ${v.pair.split}（${pc(v.pairR.split[1], v.pairR.split[0])}） 推一边 ${v.pair.push}（${pc(v.pairR.push[1], v.pairR.push[0])}） 退后点 ${v.pair.fall}（${pc(v.pairR.fall[1], v.pairR.fall[0])}）`); }
+{ const v = res.v14, f = x => (x / res.matches.length).toFixed(1); console.log(`v14 选位/场 前点退后点 ${f(v.fall)} 退不掉留下 ${f(v.stay)} 独守换入口 ${f(v.soloTurn)} 残血架过点 ${f(v.hurtPass)} 残血退后点 ${f(v.hurtBack)}  备战 ${f(v.ready)} 转身架住 ${f(v.turn)} 路上站住等 ${f(v.stop)}  打一下就收 ${f(v.tap)} 脱离 ${f(v.out)} 高估自己 ${f(v.greed)} 道具断后 ${f(v.cut)} 追击 ${f(v.chase)}  劣势：抓落单 ${f(v.hunt)} 拿图权 ${f(v.map)} 抱团/退守 ${f(v.hug)}  攻方peek ${f(v.peekA)} 守方peek ${f(v.peekD)} 看到人 ${f(v.peekSee)} 被看到 ${f(v.pkBurn)} 换peek位 ${f(v.pkMove)}  留人看点 ${f(v.guard)} 等火灭 ${f(v.fireWait)}  先打一波 ${f(v.wave)} 不保了 ${f(v.unsave)} 放弃搜人 ${f(v.unhunt)}`); }
+{ const v = res.v14, f = x => (x / res.matches.length).toFixed(1); console.log(`v14.2 图权/场 小道安全→都看大道 ${f(v.lfGo)} 不安全→回看 ${f(v.lfBack)} 换到不漏的位置 ${f(v.noleak)}  被压 放掉 ${f(v.giveUp)} 贪一枪 ${f(v.giveTap)} 留下 ${f(v.giveHold)}  没看清小道照样夹 ${f(v.linkBlind)}  回防分两边 ${f(v.rtSplit)}`); }
+{ const v = res.v14; console.log(`v14.3 闪光命中 ${v.flHit}/${v.flN}（${(100 * v.flHit / Math.max(1, v.flN)).toFixed(0)}%） 照着已知敌人改落点 ${v.flAim}  开局不知道有没有人，留着没扔 ${v.flKeep}  看见人取消换弹 ${v.rlStop}`); console.log(`v14.4 集合位错开 ${v.unst}  准星从墙上移开 ${v.offWall}  全灭后直接去拆 ${v.dash}  撞上队友、道具留着 ${v.utilDrop}`); }
 { const v = res.v13, M = res.matches.length, f = x => (x / M).toFixed(1);
   console.log(`v13 报点/场 至少 ${f(v.rep.least)} 确切 ${f(v.rep.exact)} 没人 ${f(v.rep.empty)}  指挥整理 ${f(v.igl)}  指挥人数核对→全员转点 ${v.acc}  个人自己对上→直接回防 ${v.self}  看的位置没人→去支援 ${v.selfSup}  自己判断大举进攻→先回防 ${v.selfRot}  换防区被承诺拦下 ${v.held} 发现被骗掉头 ${v.turn}`);
   console.log(`v13.4 动态防守/场 加一人 ${f(v.add)} 调回 ${f(v.back)} 确认进攻→集合回防 ${f(v.sure)} 重新分工 ${f(v.post)} 人次 架过点 ${f(v.cross)}`);

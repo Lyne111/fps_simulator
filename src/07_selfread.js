@@ -42,7 +42,7 @@ function selfReadTick(br, team) {
     if (!acc.pts.every(c => travelDist(c, here) / RULES.runSpeed > G.time - c.t + 4)) continue;
     if (!moveArea(br, p, os, 2)) continue;
     p.selfRead = G.time; p.laneT = G.time;
-    setTask(p, goTask(nearestRetake(p, os), S.center, `回防 ${os}（自己判断）`, 'run'));
+    setTask(p, goTask(retakeSpot(p, os), S.center, `回防 ${os}（自己判断）`, 'run'));
     const prev = br.push && br.push.site === os && !br.push.done ? br.push : null;
     br.push = { site: os, ids: [...new Set([...(prev ? prev.ids : []), p.id])], t0: prev ? prev.t0 : G.time };
     br.rot[os] = G.time; br.rotLevel[os] = 2;
@@ -78,7 +78,7 @@ function selfRotateTick(br, team) {
       }
       if (!moveArea(br, p, site, 2)) continue;
       p.selfRead = G.time; p.laneT = G.time;
-      setTask(p, goTask(nearestRetake(p, site), SITES[site].center, `回防 ${site}（自己判断）`, 'run'));
+      setTask(p, goTask(retakeSpot(p, site), SITES[site].center, `回防 ${site}（自己判断）`, 'run'));
       const prev = br.push && br.push.site === site && !br.push.done ? br.push : null;
       br.push = { site, ids: [...new Set([...(prev ? prev.ids : []), p.id])], t0: prev ? prev.t0 : G.time };
       G.v13.selfRot++;

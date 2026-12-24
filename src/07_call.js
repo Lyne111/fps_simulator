@@ -168,7 +168,7 @@ function resetCheck(br, team, ps, tl, nD) {
     if (p.stall.defy) return;
     p.trade = null; p.chase = null; p.pushFrom = 0; p.pushUntil = 0;
     const g = travelDist(p, S.entries.link.staging) < travelDist(p, S.entries.main.staging) ? 'link' : 'main';
-    callTask(p, goTask(spread(S.entries[g].staging, i), S.entries[g].choke, '退出来重整', 'run', { back: true, mute: true }));
+    callTask(p, rallyTask(S.entries[g].staging, i, S.entries[g].choke, '退出来重整', 'run', { back: true, mute: true }));
   });
   return true;
 }
@@ -205,7 +205,7 @@ function resetTick(br, team, ps, tl, nD) {
   const need = attackNeed(br, team, ps), sw = G.spike.state === 'carried' && n(e0) >= n(e1) + 1 && tl > travelDist(from, S.entries[e1].staging) / RULES.runSpeed + need + 6;
   const e = sw ? e1 : e0;
   br.groups = { main: e === 'main' ? ps.map(p => p.id) : [], link: e === 'link' ? ps.map(p => p.id) : [] };
-  ps.forEach((p, i) => setTask(p, goTask(spread(S.entries[e].staging, i), S.entries[e].choke, `重新集合 ${S.entries[e].name}`, 'auto')));
+  ps.forEach((p, i) => setTask(p, rallyTask(S.entries[e].staging, i, S.entries[e].choke, `重新集合 ${S.entries[e].name}`, 'auto')));
   br.execAt = G.t + clamp(tl - need - 5, 0, rr(5, 10));
   if (ps.length > 1) voiceCall(team, `等一下，${sw ? '换' : '还'}从${S.entries[e].name}再打一次`, 'order');
   log(`指挥 ${name}：退出来以后${sw ? `，${S.entries[e0].name}有人守，换 ${S.entries[e].name}` : ''}再打一次 ${s} 点，约 ${Math.max(0, Math.round(br.execAt - G.t))} 秒后开打`, 'call', team);
@@ -226,7 +226,7 @@ function cmdDefend(br, team, ps, k, zn) {
   if (!far) { const keep = mv.filter(p => br.area[p.id] === os).sort((a, b) => (b.role === 'sent') - (a.role === 'sent'))[0]; mv = mv.filter(p => p !== keep); }
   if (here.length && here.length < k.N && (mv.length || pushing)) {
     if (mv.length) {
-      for (const p of mv) { moveArea(br, p, s, 3); callTask(p, goTask(nearestRetake(p, s), S.center, `回防集合 ${s}`, 'run')); }
+      for (const p of mv) { moveArea(br, p, s, 3); callTask(p, goTask(retakeSpot(p, s), S.center, `回防集合 ${s}`, 'run')); }
       const prev = pushing ? br.push : null;
       br.push = { site: s, ids: [...new Set([...(prev ? prev.ids : []), ...mv.map(p => p.id)])], t0: prev ? prev.t0 : G.time };
       br.rot[s] = G.time; br.rotLevel[s] = 2; (br.accT || (br.accT = {}))[s] = G.time;
@@ -246,7 +246,7 @@ function cmdRetake(br, team, ps, k, zn) {
   const R = br.retake;
   if (!R || R.phase !== 'gather') return null;
   const left = spikeLeft();
-  if (R.side) return null;
+  if (R.side || G.v14.rtSplitR === G.round) return null; // 已经分两边了，不再整队换边
   const S = SITES[R.site], rp = S.retake.slice().sort((a, b) => travelDist(b, k.c) - travelDist(a, k.c));
   if (travelDist(rp[0], k.c) < travelDist(rp[1], k.c) + 5) return null;
   // 绕过去还来得及拆才绕
@@ -308,7 +308,7 @@ const stalled = p => { const s = p.stall, c = s && cmdOf(G.brains[p.team], 'stal
 // 正在对枪的人：先打完手上这一下，再面朝对手退出视线；退路太远，或者对面快死了，就接着打
 function stallBack(p, tgt) {
   if (!stalled(p) || G.time < p.stall.at + 0.4 || p.planting || p.defusing) return null;
-  if (tgt.hp <= 35 && p.hp > 40) return null;
+  if (looksWeak(tgt) && p.hp > 40) return null;
   let b = p.stall.back;
   if (!b || losGrid(b.x, b.y, tgt.x, tgt.y) || D(b, p) < 0.3) b = p.stall.back = retreatPoint(p, tgt);
   return b && D(b, p) < 4.5 && !losGrid(b.x, b.y, tgt.x, tgt.y) ? b : null;

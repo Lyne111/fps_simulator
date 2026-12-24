@@ -21,16 +21,16 @@ function offChance(p, site, ent, lastLine) {
   if (lastLine || (n >= 1 && n <= 2)) pr *= 1.6;
   return pr;
 }
-const holdLabel = (kind, site, ent) => `${kind === 'off' ? '非预瞄位架' : '预瞄位架'} ${ent === 'both' ? site + ' 点两个入口' : SITES[site].entries[ent].name}`;
+const holdLabel = (kind, site, ent) => `${{ off: '非预瞄位架', front: '前点架', back: '后点架' }[kind] || '预瞄位架'} ${ent === 'both' ? site + ' 点两个入口' : SITES[site].entries[ent].name}`;
 const isBurnedSpot = (team, h) => (G.burned[team] || []).some(b => G.time - b.t < 25 && D(b, h) < 2);
 // 选一个架枪位：first 不为空时和他拉开交叉角度
 function chooseHold(p, site, ent, used, first, lastLine) {
   const offL = ((HOLDS[site].off || {})[ent] || []).filter(h => !isBurnedSpot(p.team, h));
-  const useOff = offL.length > 0 && rng() < offChance(p, site, ent, lastLine);
-  let list = useOff ? offL : HOLDS[site][ent].filter(h => !isBurnedSpot(p.team, h));
-  if (!list.length) list = HOLDS[site][ent];
+  // 残血、人数劣势不赌非预瞄位（没地方缩）
+  const useOff = offL.length > 0 && rng() < offChance(p, site, ent, lastLine) && !isHurt(p) && alive(p.team).length >= alive(1 - p.team).length;
+  const list = useOff ? offL : tierList(p, site, HOLDS[site][ent]);
   const h = first ? pickCross(list, first, SITES[site].entries[ent].choke, used) : pickHold(list, used);
-  return { h, kind: useOff ? 'off' : 'pre' };
+  return { h, kind: useOff ? 'off' : h.tier === 'front' || h.tier === 'back' ? h.tier : 'pre' };
 }
 // 进攻方守包的非预瞄位：从回防入口看过去，和防守方会预瞄的点都差一个明显角度，身边没掩体
 function offPP(q, site) {
@@ -151,7 +151,7 @@ function pairTick(br, team, ps) {
   br.pair = br.pair || {};
   for (const site of ['A', 'B']) {
     const two = ps.filter(p => br.area[p.id] === site);
-    if (two.length !== 2) continue;
+    if (two.length !== 2 || two.some(p => p.task && p.task.num)) continue; // 正在去抓落单的人不调
     if (br.push && br.push.site === site && !br.push.done) continue;
     if ((br.rush && br.rush.site === site) || (cmdOf(br) && br.cmd.site === site)) continue;
     const S = SITES[site];
@@ -162,7 +162,8 @@ function pairTick(br, team, ps) {
     if (!nm && !nl) continue;
     const mode = nm && nl ? (Math.max(nm, nl) >= 3 && Math.min(nm, nl) <= 1 ? 'push' : (nm >= 2 && nl >= 2 && nm + nl >= two.length + 2 ? 'fall' : 'split')) : 'cross';
     // v13.4 中路没人时不把两个人都调到同一个入口：另一个入口会漏，留一个人看着
-    if (mode === 'cross' && !ps.some(p => br.area[p.id] === 'mid')) continue;
+    // v14.2 直接看小道安不安全
+    if (mode === 'cross' && (nm ? !linkFree(team, site) : !ps.some(p => br.area[p.id] === 'mid'))) continue;
     const key = mode + (mode === 'cross' ? (nm ? 'main' : 'link') : mode === 'push' ? (nm < nl ? 'main' : 'link') : '');
     const cur = br.pair[site];
     if (cur && cur.key === key) continue; // 同一种局面只喊一次
@@ -185,7 +186,7 @@ function pairTick(br, team, ps) {
       const first = anchor.task ? anchor.task.pos : anchor;
       const { h, kind } = chooseHold(mover, site, ent, used.concat([first]), first, false);
       setTask(mover, goTask(h, h.aim, `交叉枪线 ${S.entries[ent].name}`, 'run', { ent, hold: true }));
-      log(`对方只从 ${S.entries[ent].name} 来：${names} 交叉枪线守前点（${mover.name} 换到${kind === 'off' ? '非预瞄' : ''}交叉位）`, 'call', team);
+      log(`对方只从 ${S.entries[ent].name} 来：${names} 交叉枪线守入口（${mover.name} 换到${kind === 'off' ? '非预瞄' : ''}交叉位）`, 'call', team);
     } else if (mode === 'split') {
       // 各架一个入口，站位看不到另一个入口（不漏给另一边）；离哪个入口近就守哪个
       const order = [...two].sort((a, b) => D(a, S.entries.main.choke) - D(b, S.entries.main.choke));
@@ -212,7 +213,7 @@ function pairTick(br, team, ps) {
       if (free.includes(sup)) setTask(sup, goTask(E.choke, tgt || E.staging, `推 ${E.name} · 跟着补枪`, 'run', { quiet: true, quietR: 8 }));
       log(`夹击，但 ${E.name} 只有 ${n} 人、另一边 ${Math.max(nm, nl)} 人：${names} 一起推 ${E.name}，先吃掉人少的一边`, 'call', team);
     } else {
-      for (const p of free) setTask(p, goTask(nearestRetake(p, site), S.center, '两边都打不过，退后点保活', 'run'));
+      for (const p of free) setTask(p, goTask(retakeSpot(p, site), S.center, '两边都打不过，退后点保活', 'run'));
       for (const p of two) p.pairUntil = G.time + 20;
       log(`夹击，两边都至少 2 人（${nm}+${nl}）：${names} 不硬守，退到后点保活拖时间等回防`, 'call', team);
     }

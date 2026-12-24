@@ -76,8 +76,29 @@ function setSaveTask(p, reason) {
   p.sv = { spot: P(spot.x, spot.y), t: G.time, quiet: reason === 'move' && !near, lastD: 99, moveT: reason === 'move' ? G.time : (p.sv ? p.sv.moveT : -9) };
   setTask(p, goTask(spot, aim, p.sv.quiet ? '保枪 · 静步躲好' : `保枪 · 远离${foe}`, p.sv.quiet ? 'walk' : 'run', { save: true, noCover: true }));
 }
+// v14.1 保枪可以反悔：击杀提示知道人数追平或反超了，赶回去还来得及拆，就回头帮队友（处理完消息才动）
+function unsaveTick(team) {
+  const br = G.brains[team];
+  if (team === G.atk || G.spike.state !== 'planted' || !br || !br.retake) return;
+  const nA = alive(1 - team).length, ps = alive(team);
+  for (const p of ps) {
+    if (!p.saving) continue;
+    const ok = nA > 0 && (ps.length > nA || ps.length === nA && !isHurt(p)) && travelDist(p, G.spike) / RULES.runSpeed + RULES.defuseTime + 4 < spikeLeft();
+    if (!ok) { p.unsaveAt = 0; continue; }
+    if (!p.unsaveAt) { p.unsaveAt = G.time + procDelay(p) + 0.5; continue; }
+    if (G.time < p.unsaveAt) continue;
+    p.unsaveAt = 0; p.saving = false; p.sv = null; br.saving = false;
+    if (br.retake.phase === 'save') br.retake.phase = 'go';
+    G.v14.unsave++;
+    // 队友已经进点了就直接去包边掩护，还在集合就去集合点
+    setTask(p, goTask(br.retake.phase === 'go' ? ringSpot(p, ang(G.spike, p)) : retakeSpot(p, G.spike.site), br.retake.phase === 'go' ? null : G.spike, '不保了，回去回防', 'run'));
+    say(team, p, '能打，我不保了，回来', 'save');
+    log(`${p.name} 发现人数变成 ${ps.length}v${nA}，时间也够 → 不保枪了，回去回防`, 'call', team);
+  }
+}
 // 每 0.25 秒：保枪的人离对方够远就改静步；有人朝自己来就换地方
 function saveTick(team) {
+  unsaveTick(team);
   for (const p of alive(team)) {
     if (!p.saving) continue;
     if (!p.sv) { setSaveTask(p, 'init'); continue; }
@@ -167,6 +188,19 @@ function huntTick(team) {
   if (G.phase !== 'live') return;
   for (const [id] of S.sus) if (!byId(id).alive) S.sus.delete(id);
   const win = huntWindow(team);
+  // v14.1 包还来得及被拆、又没有别人看包：放弃搜人，回去守包（派人时人多，后来队友阵亡了也要重新算）
+  if (team === G.atk && win > RULES.defuseTime + 1) {
+    const hs = alive(team).filter(p => p.hunting);
+    const nA = alive(team).length, few = nA <= 2 && ![...S.sus.values()].some(s => G.seenW[team][s.id] && WEAPONS[G.seenW[team][s.id]].price >= 4000);
+    if (hs.length && (few || hs.length === nA) && G.brains[team].post && hs.every(p => !canSeeAnyEnemy(p))) {
+      const back = few ? hs : [hs.sort((a, b) => D(a, G.spike) - D(b, G.spike))[0]];
+      for (const p of back) p.hunting = null;
+      G.v14.unhunt++;
+      say(team, back[0], '包要有人看，我不搜了', 'hunt');
+      log(`${back.map(p => p.name).join('、')} 不搜了，回去守包（${hs.length === nA ? '包没人看' : '人手不够'}，对方还来得及拆）`, 'call', team);
+      setupPostPlant(G.brains[team], team, '放弃搜人：');
+    }
+  }
   // 维持正在搜的人
   for (const p of alive(team)) {
     if (!p.hunting) continue;

@@ -93,8 +93,8 @@ function updateUI() {
       const nm = SITES[site].entries[ent].name;
       if (n >= 2) return `${nm} ${n}（交叉）`;
       if (n === 1) return `${nm} 1`;
-      if (both) return `${nm} ${both.task.watch ? '轮看' : '深位'}`;
-      return `${nm} 0`;
+      if (both) return `${nm} ${both.task.watchE ? (both.task.watchE === ent ? '后点独守' : '只听') : both.task.watch ? '轮看' : '深位'}`;
+      return ent === 'link' && linkFree(1 - G.atk, site) ? `${nm} 安全` : `${nm} 0`;
     };
     const mid = dps.filter(p => db.area && db.area[p.id] === 'mid').length;
     ch = [part('A', 'main'), part('A', 'link'), `中 ${mid}`, part('B', 'link'), part('B', 'main')].join(' · ');
@@ -102,11 +102,11 @@ function updateUI() {
   let ih = '';
   if (G.phase === 'live' && G.heat) {
     const loc = [0, 1].map(t => `${TEAMS[t].name} 已定位 ${G.located[t]}/${alive(1 - t).length}`).join(' · ');
-    const mc = Math.max(G.ctrl[ZK.mid], G.ctrl[ZK.midtop]) > 0.3 ? G.atk : Math.min(G.ctrl[ZK.mid], G.ctrl[ZK.midtop]) < -0.3 ? 1 - G.atk : -1;
-    ih = `${loc} · 中路图权 ${mc >= 0 ? TEAMS[mc].name : '争夺中'}`;
+    const mc = midOwner();
+    ih = `${loc} · 图权 ${[0, 1].map(t => `${TEAMS[t].name} ${ctlCount(t)}`).join(' / ')} 处，中路 ${mc >= 0 ? TEAMS[mc].name : '争夺中'}`;
     const ab = G.brains[G.atk];
     if (ab.plan === 'default' && G.spike.state !== 'planted') {
-      if (ab.phase === 'control') ih += ` ｜ 控图 · 小拉 ${G.rinfo.jig}/${G.rinfo.jigInfo} · 决策中…`;
+      if (ab.phase === 'control') ih += ` ｜ 控图 · peek ${G.rinfo.jig}/${G.rinfo.jigInfo} · 决策中…`;
       else if (ab.why) ih += ` ｜ ${ab.why}`;
     }
   }
@@ -221,7 +221,7 @@ function showSummary() {
   const defW = [0, 1].map(t => G.history.filter(h => h.win === t && h.atk !== t).length);
   $('sumBox').innerHTML = `<h2 style="color:${TEAMS[w].color}">${esc(TEAMS[w].name)} 获胜 ${G.score[w]} : ${G.score[l]}</h2>
     <div style="color:var(--mute)">${MAP_NAME} · 共 ${G.round} 回合 · 种子 ${G.seed} · ${esc(TEAMS[0].name)} 进攻 ${atkW[0]} 胜 / 防守 ${defW[0]} 胜 · ${esc(TEAMS[1].name)} 进攻 ${atkW[1]} 胜 / 防守 ${defW[1]} 胜</div>
-    <div style="color:var(--mute);margin-top:4px">${[0, 1].map(t => { const I = G.teamInfo[t]; return `${esc(TEAMS[t].name)}：防守前顶 ${I.fwd} 次（击杀 ${I.fwdKill} / 阵亡 ${I.fwdDeath} / 拿到信息 ${I.fwdInfo}）· 进攻推进拿图 ${I.space} 次 · 小拉看到人 ${I.jigInfo} 次 · 提前补位 ${I.shift} 次 · 听声定位 ${I.heard} 次<br>　沟通 ${TEAMS[t].comm} · 处理报点平均 ${(G.players.filter(p => p.team === t).reduce((a, p) => a + procDelay(p), 0) / 5).toFixed(2)}s · 残局支援 ${I.supp} 次（支援击杀 ${I.suppK}）`; }).join('<br>')}</div>
+    <div style="color:var(--mute);margin-top:4px">${[0, 1].map(t => { const I = G.teamInfo[t]; return `${esc(TEAMS[t].name)}：防守前顶 ${I.fwd} 次（击杀 ${I.fwdKill} / 阵亡 ${I.fwdDeath} / 拿到信息 ${I.fwdInfo}）· 进攻推进拿图 ${I.space} 次 · peek 拿到信息 ${I.jigInfo} 次 · 提前补位 ${I.shift} 次 · 听声定位 ${I.heard} 次<br>　沟通 ${TEAMS[t].comm} · 处理报点平均 ${(G.players.filter(p => p.team === t).reduce((a, p) => a + procDelay(p), 0) / 5).toFixed(2)}s · 残局支援 ${I.supp} 次（支援击杀 ${I.suppK}）`; }).join('<br>')}</div>
     <div class="scroll"><table><thead><tr><th>选手</th><th>ACS</th><th>击杀</th><th>死亡</th><th>助攻</th><th>ADR</th><th>爆头率</th><th>首杀</th><th title="队友阵亡 3 秒内击杀了凶手">补枪</th><th title="自己阵亡后被队友补掉的比例">被补率</th><th title="作为架枪方的击杀-阵亡">架枪</th><th title="作为拉枪方的击杀-阵亡">拉枪</th><th title="该静步时跑动、脚步被敌人听到的次数">跑步暴露</th><th title="主动钻敌方烟 / 听声对着烟开枪">钻烟/打烟</th><th>下包/拆包</th></tr></thead><tbody>${rows}</tbody></table></div>
     <div class="row" style="margin-top:14px"><button class="btn" id="sumNew">新比赛</button><button class="btn" id="sumSame">同种子重播</button><button class="btn" id="sumClose">关闭</button></div>`;
   $('sum').classList.add('show');
@@ -279,6 +279,7 @@ function boot(saved) {
   $('go').onclick = () => { const s = parseInt($('seed').value, 10); startMatch(Number.isFinite(s) ? s : randSeed()); };
   $('cones').onchange = e => { R.cones = e.target.checked; };
   $('labels').onchange = e => { R.labels = e.target.checked; };
+  $('spots').onchange = e => { R.spots = e.target.checked; };
   $('fit').onclick = () => resetCam();
   $('rotL').onclick = () => rotateBy(-1);
   $('rotR').onclick = () => rotateBy(1);
@@ -297,9 +298,10 @@ function boot(saved) {
   });
   if (saved.cones === false) { R.cones = false; $('cones').checked = false; }
   if (saved.labels === false) { R.labels = false; $('labels').checked = false; }
+  if (saved.spots) { R.spots = true; $('spots').checked = true; }
   setSpeed(saved.speed || 2);
   startMatch(G.seed);
-  window.claude?.hot?.snapshot?.(() => ({ map: MAP_ID, seed: G.seed, speed: UI.speed, cones: R.cones, labels: R.labels, view: R.view, director: R.dir.on }));
+  window.claude?.hot?.snapshot?.(() => ({ map: MAP_ID, seed: G.seed, speed: UI.speed, cones: R.cones, labels: R.labels, spots: R.spots, view: R.view, director: R.dir.on }));
   let last = performance.now();
   UI.acc = 0;
   const frame = t => {

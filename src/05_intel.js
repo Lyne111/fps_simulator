@@ -1,7 +1,6 @@
-// ======================= 情报热度图与图权 =======================
+// ======================= 情报热度图 =======================
 // heat[team][z]：该队估计 z 区域里有多少敌人（所有敌人的概率之和）
 // watched[team][z]：该队此刻是否有人看着这个区域（看着却没看到人 = "这里没人"）
-// ctrl[z]：图权，>0 偏进攻方，<0 偏防守方
 // located[team]：已定位（12 秒内目视/侦察/绊线/枪声）的敌人数
 
 // 每个区域取几个代表点，用来判断"有没有被看着"
@@ -20,8 +19,6 @@ function initIntelMaps() {
   const n = ZONES.length;
   G.heat = [new Float32Array(n), new Float32Array(n)];
   G.watched = [new Uint8Array(n), new Uint8Array(n)];
-  G.ctrl = new Float32Array(n);
-  ZONES.forEach((z, i) => { G.ctrl[i] = z.k === 'aspawn' || z.k === 'Alobby' || z.k === 'Blobby' || z.k === 'midbot' ? 0.6 : z.k === 'dspawn' || z.k.endsWith('site') || z.k.endsWith('back') ? -0.6 : 0; });
   G.located = [0, 0];
   G.intelT = 0;
 }
@@ -95,23 +92,10 @@ function intelStep() {
     }
     G.located[team] = loc;
   }
-  // 图权：区域里的人 + 视野
-  for (let i = 0; i < n; i++) {
-    let a = 0, d = 0;
-    for (const p of G.players) {
-      if (!p.alive) continue;
-      if (zoneOf[(p.y | 0) * MW + (p.x | 0)] === i) { if (p.team === G.atk) a += 1; else d += 1; }
-    }
-    a += G.watched[G.atk][i] * 0.5; d += G.watched[1 - G.atk][i] * 0.5;
-    if (a + d > 0) {
-      const target = (a - d) / (a + d);
-      G.ctrl[i] += (target - G.ctrl[i]) * 0.12;
-    }
-  }
+  controlStep();
 }
 // 某些区域的敌人估计总和
 const heatSum = (team, keys) => keys.reduce((s, k) => s + G.heat[team][ZK[k]], 0);
-const ctrlOf = k => G.ctrl[ZK[k]];
 // 敌人估计最多的区域（用于战术板）
 function hotZones(team, n = 3) {
   return [...G.heat[team]].map((v, i) => ({ i, v })).filter(o => o.v >= 0.6).sort((a, b) => b.v - a.v).slice(0, n);

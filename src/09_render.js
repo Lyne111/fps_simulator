@@ -18,7 +18,7 @@ function unIso(X, Y) {
 const R = {
   cv: null, ctx: null, dpr: 1, w: 0, h: 0,
   cam: { x: 80, y: 470, z: 0.6 }, fit: null, follow: -1,
-  cones: true, labels: true, floor: null, diag: null, drag: null, view: -1, zonePaths: null,
+  cones: true, labels: true, spots: false, mouse: null, floor: null, diag: null, drag: null, view: -1, zonePaths: null,
   yawT: 0, diagYaw: null, atFit: true, lastT: 0,
   dir: { on: true, shot: null, since: 0, label: '', slowK: 1, tgt: null, nextT: 0 },
 };
@@ -153,7 +153,9 @@ function initRender(canvas) {
     R.drag = { x: e.clientX, y: e.clientY, cx: R.cam.x, cy: R.cam.y, moved: false, rot: e.button === 2, yaw: R.yawT };
     canvas.setPointerCapture(e.pointerId);
   });
+  canvas.addEventListener('pointerleave', () => { R.mouse = null; });
   canvas.addEventListener('pointermove', e => {
+    const mr = canvas.getBoundingClientRect(); R.mouse = [e.clientX - mr.left, e.clientY - mr.top];
     if (!R.drag) return;
     const dx = e.clientX - R.drag.x, dy = e.clientY - R.drag.y;
     if (Math.abs(dx) + Math.abs(dy) > 3 && !R.drag.moved) { R.drag.moved = true; if (!R.drag.rot) { R.follow = -1; R.atFit = false; setDirector(false); } }
@@ -212,6 +214,41 @@ function pickAt(e) {
   if (typeof onSelect === 'function') onSelect(R.follow);
 }
 
+// v14 站位图：防守架点按前点 / 后点 / 过点 / 裸位画出来，给人核对用。鼠标指着看坐标，放大后全部显示坐标
+const TIER_UI = { front: ['前点', '#ff8a2b'], back: ['后点', '#3fa2ff'], cross: ['过点', '#ffffff'], bare: ['裸位', '#8d8d8d'], peek: ['peek', '#c77dff'] };
+function drawSpots(g) {
+  const all = new Map(); // 同一格有多种用途时，前点 / 后点优先于过点
+  const add = (h, use) => { const k = h.x + ',' + h.y, o = all.get(k); if (o) o.use.push(use); else all.set(k, { h, use: [use] }); };
+  for (const k of ['A', 'B']) {
+    const H = HOLDS[k], E = SITES[k].entries;
+    for (const e of ['main', 'link']) { for (const h of H[e]) add(h, '架' + E[e].name); for (const h of H.off[e]) add(h, '非预瞄架' + E[e].name); }
+    for (const h of H.both.deep) add(h, '独守' + k + '点');
+    for (const h of H.cross) add(h, '架' + E.link.name + '过点');
+    for (const e of ['main', 'link']) for (const h of H.pass[e]) add(h, '残血架' + E[e].name + '过点');
+  }
+  for (const h of HOLDS.mid) add(h, '架中路');
+  // peek 位：藏身点单独画，短线指向探头点
+  const pk = {}; for (const k in PEEKS) for (const h of PEEKS[k]) { const id = 'p' + h.x + ',' + h.y, nm = CTRL_SPOTS[k] ? '攻方控图 ' + CTRL_SPOTS[k].name : k === 'mid/mid' ? '守方看中路' : '守方看' + SITES[k[0]].entries[k.slice(2)].name; if (pk[id]) pk[id].use.push(nm); else all.set(id, pk[id] = { h, use: [nm] }); }
+  let hov = null, bd = 14;
+  const big = R.cam.z > R.fit.z * 1.6;
+  g.textAlign = 'center'; g.font = '700 11px system-ui, sans-serif';
+  for (const o of all.values()) {
+    const [x, y] = toScreen(o.h.x, o.h.y, 0.05), r = big ? 7 : 5;
+    o.x = x; o.y = y;
+    if (R.mouse) { const d = Math.hypot(x - R.mouse[0], y - R.mouse[1]); if (d < bd) { bd = d; hov = o; } }
+    if (o.h.to) { const [tx, ty] = toScreen(o.h.to.x, o.h.to.y, 0.05); g.strokeStyle = TIER_UI.peek[1]; g.lineWidth = 2; g.beginPath(); g.moveTo(x, y); g.lineTo(tx, ty); g.stroke(); }
+    g.fillStyle = TIER_UI[o.h.tier][1]; g.strokeStyle = 'rgba(20,14,10,0.85)'; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y); g.closePath(); g.fill(); g.stroke();
+  }
+  const tag = (x, y, txt) => { const w = g.measureText(txt).width + 10; g.fillStyle = 'rgba(20,14,10,0.85)'; g.fillRect(x - w / 2, y - 12, w, 16); g.fillStyle = '#fff'; g.fillText(txt, x, y); };
+  if (big) for (const o of all.values()) if (o !== hov) tag(o.x, o.y - 12, `${o.h.x}, ${o.h.y}`);
+  if (hov) tag(clamp(hov.x, 130, R.w - 130), hov.y - 14, `${TIER_UI[hov.h.tier][0]} (${hov.h.x}, ${hov.h.y}) · ${hov.use.join('、')}${hov.h.front === undefined ? '' : ` · 看得到前半点 ${Math.round(hov.h.front * 100)}%`}`);
+  g.textAlign = 'left'; g.font = '600 12px system-ui, sans-serif';
+  let lx = 14; const ly = R.h - 42;
+  g.fillStyle = 'rgba(20,14,10,0.7)'; g.fillRect(6, ly - 14, 5 * 58 + 8, 22);
+  for (const k in TIER_UI) { g.fillStyle = TIER_UI[k][1]; g.fillRect(lx, ly - 8, 10, 10); g.fillStyle = '#fff'; g.fillText(TIER_UI[k][0], lx + 15, ly + 2); lx += 58; }
+}
+
 function teamCol(t) { return TEAMS[t].color; }
 
 function drawPlayer(g, p, now) {
@@ -265,6 +302,25 @@ function teamSees(T, e) {
   if (e.team === T || e.revealedUntil > G.time) return true;
   for (const q of G.players) if (q.alive && q.team === T && q.spot[e.id] && q.spot[e.id].vis) return true;
   return false;
+}
+// v14.2 图权：我方确定没人的区域涂队伍色；教练视角两队都画，都有把握的（其中一方被 timing 了）不画
+function drawControl(g, V) {
+  if (!R.labels || !G.ctl || G.phase !== 'live') return;
+  if (R.ctlMap !== CZ[0]) {
+    R.ctlMap = CZ[0];
+    R.ctlPaths = CZ.map(z => {
+      const pth = new Path2D();
+      for (const i of z.tiles) { const { x, y } = WALK[i]; [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]].forEach(([a, b], j) => { const [px, py] = iso(x + a, y + b); if (j) pth.lineTo(px, py); else pth.moveTo(px, py); }); pth.closePath(); }
+      return pth;
+    });
+  }
+  CZ.forEach((z, i) => {
+    const s = [0, 1].map(t => G.ctl.T[t].safe[i]);
+    const own = V >= 0 ? (s[V] ? V : -1) : s[0] === s[1] ? -1 : s[0] ? 0 : 1;
+    if (own < 0) return;
+    g.globalAlpha = 0.26; g.fillStyle = TEAMS[own].color; g.fill(R.ctlPaths[i]);
+  });
+  g.globalAlpha = 1;
 }
 function buildZonePaths() {
   R.zonePaths = ZONES.map(() => new Path2D());
@@ -389,6 +445,7 @@ function renderFrame() {
     g.drawImage(F.c, 0, 0); g.restore();
   }
   const V = R.view;
+  drawControl(g, V);
   const shown = G.players.map(p => p.alive && (V < 0 || teamSees(V, p)));
   // 情报热度：该队估计敌人在哪
   if (V >= 0 && G.heat && G.phase !== 'buy') {
@@ -633,9 +690,7 @@ function renderFrame() {
       g.fillStyle = 'rgba(90,50,25,0.55)';
       g.fillText(zn.n, sx, sy + 4);
       if (V >= 0 && G.heat && G.phase === 'live') {
-        // 图权小旗 + 该队估计的敌人数
-        const c = G.ctrl[i], own = c > 0 ? G.atk : 1 - G.atk;
-        if (Math.abs(c) > 0.3) { g.fillStyle = TEAMS[own].color; g.globalAlpha = Math.min(1, Math.abs(c)); g.fillRect(sx - 14, sy + 7, 28, 3); g.globalAlpha = 1; }
+        // 该队估计的敌人数
         const h = G.heat[V][i];
         // v13 指挥手里的报点：=1 就 1 个人 / ≥1 至少 1 人 / 0 没人；旧了变淡
         const cl = G.call && G.call[V] ? G.call[V].view.get(i) : null;
@@ -681,6 +736,7 @@ function renderFrame() {
       g.beginPath(); g.arc(sx, top - 20, 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k); g.stroke();
     }
   }
+  if (R.spots) drawSpots(g);
   // 导播状态
   if (R.dir.on && R.follow < 0 && G.phase === 'live') {
     const slow = R.dir.slowK < 1;

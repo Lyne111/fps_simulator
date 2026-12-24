@@ -23,10 +23,10 @@ function resetPlayer(p, pos, facing) {
     x: pos.x, y: pos.y, aim: facing, alive: true, hp: 100, util: { ...ROLES[p.role].util },
     task: null, path: null, pathGoal: null, pathT: -9, spot: {}, tgtId: -1, lastEnemy: null, trade: null, chase: null,
     utilReq: [], planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, dashUntil: 0,
-    reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
+    reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, putW: null, putT: -99, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
-    stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, nextJig: 0, impatientUntil: 0, quiet: false,
-    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false, waitGrp: 0, burn: null, zxN: 0, zxT: -9, pairUntil: 0, hkT: -9, hkK: null,
+    stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, pkBurn: null, nextJig: 0, impatientUntil: 0, quiet: false,
+    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false, waitGrp: 0, dealt: 0, duel: null, tuck: null, shotN: 0, cutT: 0, chaseK: null, burn: null, zxN: 0, zxT: -9, pairUntil: 0, hkT: -9, hkK: null,
   });
 }
 
@@ -176,7 +176,7 @@ function hitChance(p, t, d, w) {
   if (t.speed > 2.4) pc *= 0.9;
   if (t.jiggle && G.time < t.jiggle.until) pc *= 0.45; // 小拉：一闪而过很难打中
   if (t.dashUntil > G.time) pc *= 0.6;
-  if (coverBetween(p, t)) pc *= 0.62;
+  if (coverBetween(p, t)) pc *= 0.8; // v14 软掩体：只是稍微难打一点
   if (G.time < p.blindUntil) pc *= 0.08;
   if (p.stillT > 0.8) pc *= 1.12;                                  // 站定架枪，准星更稳
   else if (p.stillT < 0.2) pc *= 0.7 + 0.28 * (p.st.stop / 100);  // 刚急停：急停越好越准
@@ -197,7 +197,7 @@ function finishReload(p) {
 function fire(p, t) {
   const w = WEAPONS[p.weapon];
   if (G.time - p.lastShotT > (w.type === 'sniper' ? 2 : 0.38)) p.spray = 0; else p.spray++;
-  p.lastShotT = G.time;
+  p.lastShotT = G.time; p.shotN = (p.shotN || 0) + 1;
   p.nextShot = G.time + 1 / w.rate;
   p.mag--;
   if (p.mag <= 0) startReload(p);
@@ -211,7 +211,6 @@ function fire(p, t) {
     let hs = 0.1 + 0.32 * a;
     if (p.spray === 0) hs *= 1.25;
     if (p.spray > 3) hs *= 0.6;
-    if (coverBetween(p, t)) hs *= 1.6;
     head = rng() < clamp(hs, 0, 0.8);
     let dmg = head ? w.head : w.body;
     if (d > w.eff * 1.2) dmg = Math.round(dmg * w.falloff);
@@ -263,6 +262,7 @@ function damage(t, dmg, src, head, wname) {
   const real = Math.min(dmg, t.hp + t.armor);
   if (t.armor > 0) { const ab = Math.min(t.armor, rem); t.armor -= ab; rem -= ab; }
   t.hp -= rem;
+  if (src && src.team !== t.team) t.dealt = (t.dealt || 0) + real; // 对面打了他多少（对面自己知道）
   if (src) {
     src.stats.dmg += Math.min(real, 150); src.roundDmg += Math.min(real, 150);
     t.damagedBy[src.id] = G.time;
@@ -372,7 +372,7 @@ function tradeDecision(m, k, victim) {
   const committed = Math.abs(adiff(k.aim, ang(k, m))) > 0.6;
   if (committed) sc += 0.2;
   if (k.reloadUntil > now) { sc += 0.3; reasons.push('对方在换弹'); }
-  if (k.hp < 60) { sc += 0.15; reasons.push('对方残血'); }
+  if (looksWeak(k)) { sc += 0.15; reasons.push('对方残血'); }
   if (now < k.blindUntil) { sc += 0.3; reasons.push('对方被闪'); }
   if (m.hp < 40) sc -= 0.3;
   sc += (m.st.aimD - 75) / 100;
@@ -454,6 +454,7 @@ function landProj(pr) {
         if (p.team !== pr.team) hits++;
       }
     }
+    G.v14.flN++; if (hits) G.v14.flHit++;
     if (hits && o) log(`${o.name} 的闪光致盲了 ${hits} 名敌人`, 'util', o.team);
   } else if (pr.type === 'recon') {
     G.recons.push({ x: pr.x, y: pr.y, team: pr.team, owner: pr.owner, pulses: [G.time + 0.5, G.time + 2.2], t0: G.time });
@@ -550,7 +551,14 @@ function utilStep() {
   }
 }
 
+// v14.3 汇报类的话 8 秒内不重复写（命令、击杀、下包拆包照常；只影响显示）
+const REPORT = /^侦察箭发现|^指挥 [^→]*(至少|没人|个人)[^→]*$|架住|不冒险拉|报点，赶去|等机会$/;
 function log(msg, kind = '', team = -1) {
+  if (REPORT.test(msg)) {
+    const L = G.logSaid || (G.logSaid = new Map()), k = team + msg, o = L.get(k);
+    if (o && o.r === G.round && G.time - o.t < 8) return;
+    L.set(k, { r: G.round, t: G.time });
+  }
   G.logN = (G.logN || 0) + 1;
   G.log.push({ id: G.logN, r: G.round, t: G.phase === 'live' ? G.t : 0, msg, kind, team });
   if (G.log.length > 400) G.log.shift();
