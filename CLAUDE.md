@@ -94,6 +94,11 @@ node tools/duel2.js 300           # 对枪场景表（校准架枪优势）
   - 保命优先于图权：独自看一片区域的人被多人压时，由 `giveTick`（`07_give.js`）选放掉、贪一枪或留下。
 - **道具**（v14.3–v14.4，`07_flash.js`）：闪光落点用 `flashSpot`、`siteFlash`，照不到人就不扔；扔之前过 `utilClash`，避免同一处叠闪光、烧到队友。
 - **集合站位**（v14.4）：攻方多人集合用 `rallyTask(pt, i, …)`，之后 `unstack` 会把人错开；不要直接用 `goTask(staging)`，不然会叠站。
+- **雷包**（v15.0，`07_bomb.js`、`07_clear.js`）：
+  - 背包的人用 `carryCare(p)` 判断要不要保命（己方 3 人以上、对面 2 人以上）；控图位由 `carrySpot` 给，集合用 `rallyFor`/`carrierLast`。新加的控图、追击、补枪逻辑不要派背包的人去第一线。
+  - 掉包以后攻方归 `dropAtk`（`br.drop`），守方归 `dropDef`（`br.db`），任务带 `drop: true`，其他调度要跳过这些人。守方不能读 `G.spike.state` 来判断包是不是被捡走了，只看 `br.db` 里自己看到、听到的。
+  - 下包任务只能由 `plantTask` 下达，开始下之前再过一次 `plantGate`。目标在 `br.goal`（`full` / `front`），清没清完看 `siteClear`，例外写在 `clearSkip`。`CLR_OK` 的两个比例是实测准确率定的，改之前先量。
+  - `G.v15.res` 按回合记下包在前半还是后半、守方架包还是放包的胜负，留给以后研究下包位置。
 - **决定要能反悔**：保枪、搜人这类长时间的决定，局面变了要复查（`unsaveTick`、`huntTick`）。新加这类状态时，写清楚什么情况下取消。反过来，刚出发的人不要因为重新分工马上改派，除非有新敌情。
 - **日志**：调用 `log(msg, kind, team)`（页面上的"解说"），用中文写清楚"谁、因为什么、做了什么"。汇报类的同一句话 8 秒内只写一次（`REPORT`，v14.3）。用户主要靠日志理解 AI 的决策。
 

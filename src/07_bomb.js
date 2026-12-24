@@ -342,7 +342,7 @@ function dropDef(br, team, ps) {
   }
   const strong = ps.length >= nA || pick.length >= nA;
   if (pick.length && (pick.length >= 2 || nA <= 2 || ps.length <= 2) && (strong || inRect(b, SITES.A.rect) || inRect(b, SITES.B.rect))) {
-    N.k = 'guard'; br.db = N; G.v15.guard++;
+    N.k = br.dbK = 'guard'; br.db = N; G.v15.guard++;
     pick.forEach(({ p, g }, i) => dropDefTask(N, p, goTask(g, b, `架包 · ${zn}`, 'auto', { noCover: true, mute: i > 0 })));
     voiceCall(team, `包掉在${zn}，他们肯定要来拿，${vNames(team, pick.map(o => o.p))}架住`);
     log(`指挥 ${name}：包掉在 ${zn}，对面一定会来拿 → ${pick.map(o => o.p.name).join('、')} ${pick.length > 1 ? '从两个角度' : ''}架住包，其余人留意另一边`, 'call', team);
@@ -358,7 +358,7 @@ function dropDef(br, team, ps) {
       }).filter(Boolean).sort((x, y) => x.sc - y.sc);
     const o = L[0];
     if (o) {
-      N.k = 'give'; br.db = N; G.v15.give++;
+      N.k = br.dbK = 'give'; br.db = N; G.v15.give++;
       const ear = free.filter(p => p !== o.p && p !== o.bd.q).sort((x, y) => travelDist(x, b) - travelDist(y, b))[0];
       dropDefTask(N, o.p, goTask(o.F.pos, o.F.aim, `趁他们拿包 · 推 ${o.nm}`, 'walk', { push: true }));
       dropDefTask(N, o.bd.q, goTask(o.bd.spot, o.F.pos, `跟着推 ${o.nm}，给 ${o.p.name} 补枪`, 'walk', { noCover: true, mute: true, push: true }));
