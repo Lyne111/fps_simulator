@@ -8,14 +8,14 @@ const ADD_QUIET = 12; // 加人之后那边安静这么久，就把人调回去
 const formOf = (br, team) => ['A', 'mid', 'B'].map(a => alive(team).filter(p => br.area[p.id] === a).length);
 // 除了"刚换过架点"以外都空闲
 const postureFree = p => !canSeeAnyEnemy(p) && !(p.trade && G.time < p.trade.until) && !p.defusing && !p.saving && !p.hunting && !p.blastEsc
-  && G.time - p.lastShotT > 2 && !(p.pairUntil > G.time) && !(p.task && (p.task.fwdUntil || p.task.supp || p.task.fwdBuddy));
+  && G.time - p.lastShotT > 2 && !(p.pairUntil > G.time) && !(p.task && (p.task.fwdUntil || p.task.supp || p.task.fwdBuddy || p.task.drop));
 // v14.1 刚一起出发去夺回的人：到位前（最多 6 秒）不因为重新分工、补空点再改派；有新敌情的调动不受影响
 const going = p => !!(p.task && p.task.goT != null && G.time - p.task.goT < 6 && D(p, p.task.pos) > 1.5);
 const siteBusy = (br, site) => (br.push && !br.push.done && br.push.site === site) || (br.rush && br.rush.site === site) || !!(cmdOf(br) && br.cmd.site === site);
 
 // ---- 加一人 / 调回来 ----
 function reinforceTick(br, team, ps) {
-  if (G.spike.state !== 'carried' || G.t < 8) return;
+  if (G.spike.state === 'planted' || G.t < 8) return;
   const name = byId(G.igl[team]).name;
   const n = t => t.seen + t.heard;
   const ad = br.adj;

@@ -248,3 +248,126 @@ function dropAtk(br, team, ps, tl) {
   return true;
 }
 const S0center = p => SITES[D(p, SITES.A.center) < D(p, SITES.B.center) ? 'A' : 'B'].center;
+
+// ---------------- 掉包：守方 ----------------
+// 对面一定会来拿包，所以马上二选一，至少坚持 8 秒：
+//   架包：附近够两个人、有看得到包的位置 → 从两个角度架住，听到有人来捡再烧
+//   放包：过去不划算 → 留一个人听着，其他人趁对面被包拖住，往没人的路推，拿图权
+// 包有没有被捡走，只凭看到、听到；一直没人看着，10 秒后就当可能已经被捡走了。
+const DROP_KEEP = 8, DROP_BLIND = 10;
+const dropDefFree = p => postureFree(p) && !stalled(p) && !p.order && !(p.task && (p.task.cmd || p.task.num)) && G.time >= p.blindUntil;
+// 架包的位置：看得到包、不贴着包、已知的敌人看不到、过去的路上不露
+function guardSpot(p, b, used, foes, reach) {
+  let best = null;
+  for (const i of tilesNear(b, 20)) {
+    const w = WALK[i], d = D(w, b);
+    if (d < 6 || D(w, p) > reach || used.some(u => D(u, w) < 3) || !losGrid(w.x, w.y, b.x, b.y) || isBurnedSpot(p.team, w)) continue;
+    const cv = coverScore(w.x | 0, w.y | 0);
+    if (cv < 1 || foes.some(f => losGrid(f.x, f.y, w.x, w.y))) continue;
+    const sc = travelDist(p, w) - Math.min(cv, 3) * 1.2 + (used.some(u => Math.abs(adiff(ang(b, u), ang(b, w))) < 0.45) ? 5 : 0) + Math.abs(d - 11) * 0.2;
+    if (!best || sc < best.sc) best = { x: w.x, y: w.y, sc };
+  }
+  return best && travelDist(p, best) <= reach && pathHidden(p, best, foes) ? best : null;
+}
+// 补枪的人跟着走过去：前顶位置旁边、看得到他的掩体
+function followSpot(free, p, pos, foes) {
+  let best = null;
+  for (const i of tilesNear(pos, 7)) {
+    const w = WALK[i];
+    if (D(w, pos) < 2.5 || !losGrid(w.x, w.y, pos.x, pos.y) || coverScore(w.x | 0, w.y | 0) < 1) continue;
+    for (const q of free) if (q !== p) { const sc = travelDist(q, w); if (sc < 24 && (!best || sc < best.sc)) best = { q, spot: P(w.x, w.y), sc }; }
+  }
+  return best && pathHidden(best.q, best.spot, foes) ? best : null;
+}
+function dropDefEnd(br, team, why) {
+  const d = br.db; if (!d) return;
+  br.db = null; br.dbDone = G.spike.dropN;
+  const bad = c => contactsOf(team, 3).filter(q => D(q, c) < 14).length;
+  for (const id of d.who) {
+    const p = byId(id), t = p.task;
+    if (!p.alive || !t || !t.drop) continue;
+    // 推出去拿到的图权：没人压过来就留下，守不住就退回原来的架点
+    if (t.push && !bad(p) && ps2ok(team, p)) { t.drop = undefined; t.label = '守住拿到的图权'; p.laneT = G.time; continue; }
+    const o = d.back.get(id);
+    setTask(p, o ? { ...o, old: null, startAt: 0, mode: 'run' } : goTask(P(p.x, p.y), G.spike, '架枪', 'auto'));
+  }
+  if (why) log(`防守方：${why}`, 'call', team);
+}
+const ps2ok = (team, p) => alive(team).some(q => q !== p && D(q, p) < 18 && tradeAngle(q, p) <= 2.5);
+function dropDefTask(d, p, t) { if (!d.back.has(p.id)) d.back.set(p.id, p.task && p.task.kind === 'go' && !p.task.drop ? curTask(p) : null); d.who.push(p.id); t.drop = true; callTask(p, t); }
+
+function dropDef(br, team, ps) {
+  const s = G.spike, now = G.time, d = br.db;
+  if (d) {
+    const b = d.b, eyes = ps.some(p => now >= p.blindUntil && D(p, b) < 28 && los(p, b) && Math.abs(adiff(p.aim, ang(p, b))) < 1);
+    if (eyes) { d.seenT = now; if (s.state !== 'dropped' || s.dropN !== d.n) return dropDefEnd(br, team, '看到包被捡走了，回到原来的防守'); }
+    if (contactsOf(team, 1).some(c => D(c, b) < 1.5)) d.nearT = now;
+    if (!eyes && d.nearT && now - d.nearT > 2.5) return dropDefEnd(br, team, '有人到过包旁边，按已经捡走算');
+    if (!eyes && now - d.seenT > DROP_BLIND && now - d.t0 > DROP_KEEP) return dropDefEnd(br, team, `${Math.round(DROP_BLIND)} 秒没人看着包，按可能已经捡走算`);
+    // 打起来了要集合回防：优先听集合的安排
+    d.who = d.who.filter(id => { const p = byId(id); return p.alive && p.task && p.task.drop; });
+    if (d.k === 'guard') {
+      const near = contactsOf(team, 1.5).filter(c => D(c, b) < 4.5);
+      if (near.length && !d.burn) {
+        const m = ps.find(p => p.util.molly && !p.utilReq.length && D(p, b) < 26 && !canSeeAnyEnemy(p) && !utilClash(p, { type: 'molly', at: b }));
+        if (m) { d.burn = true; G.v15.burn++; reqUtil(m, 'molly', P(b.x, b.y), now); say(team, m, '有人来捡包，我烧', 'spike'); log(`${m.name} 听到有人来捡包，燃烧弹烧住包`, 'call', team); }
+      }
+      const foes = contactsOf(team, 3).filter(c => D(c, b) < 14).length, on = d.who.length;
+      if (!on) { br.db = null; br.dbDone = -1; br.dbT = now + 2; return; } // 架包的人都没了或被叫走：过一会儿重新决定
+      if (foes >= on + 2 && now - d.t0 > 2) return dropDefEnd(br, team, `来拿包的至少 ${foes} 人，架包的只有 ${on} 人 → 不硬架，退回去`);
+    } else for (const id of d.who) {
+      const p = byId(id), t = p.task;
+      if (!t.push) continue;
+      if (contactsOf(team, 3).filter(c => D(c, p) < 14).length >= 2 && !canSeeAnyEnemy(p)) { const o = d.back.get(id); if (o) setTask(p, { ...o, old: null, startAt: 0, mode: 'run', label: '人多，退回来' }); }
+    }
+    if (now - d.t0 > DROP_KEEP + 7 && d.k === 'give') return dropDefEnd(br, team, '');
+    return;
+  }
+  if (s.state !== 'dropped' || !dropKnown(team) || br.dbDone === s.dropN || (br.dbT || -9) > now || timeLeft() < 12) return;
+  if ((br.push && !br.push.done) || br.retake || br.saving) return; // 正在集合回防：先按回防走
+  const b = P(s.x, s.y), foes = contactsOf(team, 4), nA = alive(1 - team).length, zn = zoneName(b.x, b.y), name = byId(G.igl[team]).name;
+  const free = ps.filter(dropDefFree);
+  if (!free.length) return; // 都在交火：打完再说
+  const N = { n: s.dropN, b, t0: now, seenT: now, who: [], back: new Map() }, area = a => ps.filter(p => br.area[p.id] === a).length;
+  // 架包：每个点至少留一个人
+  // 对面剩得少、我方人多：远一点也过去
+  const reach = ps.length > nA && nA <= 2 ? 30 : 16, used = [], pick = [], cnt = { A: area('A'), B: area('B'), mid: 9 };
+  for (const p of free.filter(p => !isHurt(p) || ps.length <= 2).sort((x, y) => travelDist(x, b) - travelDist(y, b))) {
+    if (pick.length >= 2) break;
+    const a = br.area[p.id], far = SITES[a] && !inRect(b, SITES[a].rect) && travelDist(p, b) > 14;
+    if (far && cnt[a] <= 1 && nA > 1) continue;
+    const g = guardSpot(p, b, used, foes, reach); if (!g) continue;
+    if (far) cnt[a]--;
+    used.push(g); pick.push({ p, g });
+  }
+  const strong = ps.length >= nA || pick.length >= nA;
+  if (pick.length && (pick.length >= 2 || nA <= 2 || ps.length <= 2) && (strong || inRect(b, SITES.A.rect) || inRect(b, SITES.B.rect))) {
+    N.k = 'guard'; br.db = N; G.v15.guard++;
+    pick.forEach(({ p, g }, i) => dropDefTask(N, p, goTask(g, b, `架包 · ${zn}`, 'auto', { noCover: true, mute: i > 0 })));
+    voiceCall(team, `包掉在${zn}，他们肯定要来拿，${vNames(team, pick.map(o => o.p))}架住`);
+    log(`指挥 ${name}：包掉在 ${zn}，对面一定会来拿 → ${pick.map(o => o.p.name).join('、')} ${pick.length > 1 ? '从两个角度' : ''}架住包，其余人留意另一边`, 'call', team);
+    return;
+  }
+  // 放包：挑一条没人的路推出去，要有人能补枪；人数不能吃亏
+  if (ps.length >= nA && ps.length >= 3) {
+    const L = [['mid', MID.forward, '中路'], ['A', SITES.A.forward, SITES.A.entries.main.name], ['B', SITES.B.forward, SITES.B.entries.main.name]]
+      .filter(([k, F]) => D(F.pos, b) > 9 && !contactsOf(team, 6).some(c => D(c, F.pos) < 14)).map(([k, F, nm]) => {
+        const p = free.filter(p => !isHurt(p) && (br.area[p.id] === k || !SITES[br.area[p.id]] || cnt[br.area[p.id]] > 1) && pathHidden(p, F.pos, foes)).sort((x, y) => travelDist(x, F.pos) - travelDist(y, F.pos))[0];
+        const bd = p && travelDist(p, F.pos) < 22 && (fwdBuddySpot(free, p, F.pos) || followSpot(free, p, F.pos, foes));
+        return bd ? { p, F, nm, bd, sc: travelDist(p, F.pos) - D(F.pos, b) * 0.3 } : null;
+      }).filter(Boolean).sort((x, y) => x.sc - y.sc);
+    const o = L[0];
+    if (o) {
+      N.k = 'give'; br.db = N; G.v15.give++;
+      const ear = free.filter(p => p !== o.p && p !== o.bd.q).sort((x, y) => travelDist(x, b) - travelDist(y, b))[0];
+      dropDefTask(N, o.p, goTask(o.F.pos, o.F.aim, `趁他们拿包 · 推 ${o.nm}`, 'walk', { push: true }));
+      dropDefTask(N, o.bd.q, goTask(o.bd.spot, o.F.pos, `跟着推 ${o.nm}，给 ${o.p.name} 补枪`, 'walk', { noCover: true, mute: true, push: true }));
+      if (ear && ear.task && ear.task.pos) dropDefTask(N, ear, goTask(ear.task.pos, ear.task.aim, `听着 ${zn} 的包`, 'auto', { noCover: true, mute: true }));
+      voiceCall(team, `包在${zn}，不过去抢，${vNames(team, [o.p, o.bd.q])}趁机推${o.nm}`);
+      log(`指挥 ${name}：包掉在 ${zn}，过去架包不划算 → 放包，${o.p.name}、${o.bd.q.name} 趁对面忙着拿包推 ${o.nm} 拿图权${ear ? `，${ear.name} 听着包那边` : ''}`, 'call', team);
+      return;
+    }
+  }
+  br.dbDone = s.dropN; G.v15.stay++;
+  log(`指挥 ${name}：包掉在 ${zn}，架不到包、也没有安全的路可以推 → 守住原来的位置，等对面来拿`, 'call', team);
+}

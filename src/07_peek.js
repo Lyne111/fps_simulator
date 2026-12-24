@@ -13,7 +13,7 @@ function burnPeek(p, s) {
 // 已经知道有人看得到探头点：别往枪口上露；附近有动静也不露
 const peekSafe = (p, s) => !contactsFor(p, 4).some(c => D(c, p) < 8 || (D(c, s.to) < 30 && losGrid(c.x, c.y, s.to.x, s.to.y)));
 function peekFree(p, t) {
-  return G.phase === 'live' && G.spike.state !== 'planted' && t && t.kind === 'go' && !t.cmd && !t.num && !t.entry && !t.fwdUntil && !t.fwdBuddy && !t.supp && !p.order && !p.ready && !p.reloadUntil
+  return G.phase === 'live' && G.spike.state !== 'planted' && t && t.kind === 'go' && !t.cmd && !t.drop && !t.num && !t.entry && !t.fwdUntil && !t.fwdBuddy && !t.supp && !p.order && !p.ready && !p.reloadUntil
     && !(isHurt(p) && alive(p.team).length > 1) && WEAPONS[p.weapon].type !== 'sniper' && !p.utilReq.some(u => u.time < G.time + 2) && postureFree(p) && !stalled(p);
 }
 function startPeek(p, s, name, def) {

@@ -902,7 +902,7 @@ function soloHold(p, site, used, announce, side) {
 // 读快攻：开局阶段一条路上短时间内听到/看到 3 人以上 → 判断快攻
 // 守点的人原地不动、立刻用燃烧/烟封路口拖时间；其他人到回防点集合，不一个个送进去
 function readRush(br, team, ps) {
-  if (br.rush || G.spike.state !== 'carried' || G.t > 30) return;
+  if (br.rush || G.spike.state === 'planted' || G.t > 30) return;
   for (const site of ['A', 'B']) {
     const S = SITES[site];
     for (const ek of ['main', 'link']) {
@@ -1116,6 +1116,7 @@ function defenseTick(br, team) {
   }
 
   readRush(br, team, ps);
+  dropDef(br, team, ps); // v15 包掉了：架包，或者放包拿图权
   postureTick(br, team, ps);
   tierTick(br, team, ps);
   laneTick(br, team, ps);
@@ -1476,7 +1477,7 @@ function lanesOf(br, p) {
   return e ? [a + e] : [];
 }
 function laneFree(p) {
-  return !canSeeAnyEnemy(p) && !(p.trade && G.time < p.trade.until) && !p.defusing && G.time - p.lastShotT > 2 && !(p.pairUntil > G.time) && !(p.task && (p.task.fwdUntil || p.task.supp)) && G.time - (p.laneT || -99) > 6;
+  return !canSeeAnyEnemy(p) && !(p.trade && G.time < p.trade.until) && !p.defusing && G.time - p.lastShotT > 2 && !(p.pairUntil > G.time) && !(p.task && (p.task.fwdUntil || p.task.supp || p.task.drop)) && G.time - (p.laneT || -99) > 6;
 }
 function laneTick(br, team, ps) {
   if (G.spike.state === 'planted' || G.time - (br.laneTk || -9) < 1) return;
