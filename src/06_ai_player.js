@@ -141,6 +141,22 @@ function stepMove(p, pos, speed) {
   }
   return true;
 }
+// v14.4 掉头计数（只统计，不影响行为）：任务点还没到，走出去 1.5 格以上、5 秒内又回到原处；交火、被闪、换弹、捡枪时的另外算
+function countTurn(p, fight) {
+  const t = p.task, far = !!(t && t.pos && D(p, t.pos) > 1);
+  if (G.phase !== 'live' || p.tbR !== G.round) { p.tbR = G.round; p.tbH = []; p.tbC = 0; return; }
+  const H = p.tbH, L = H[H.length - 1];
+  if (L && G.time - L.t < 0.2) return;
+  const n = { t: G.time, x: p.x, y: p.y, b: fight || G.time < p.blindUntil || p.reloading > 0 || !!(p.intent && p.intent.startsWith('去捡')) };
+  H.push(n);
+  while (G.time - H[0].t > 5) H.shift();
+  if (G.time < p.tbC || p.jig || !far) return;
+  for (let i = H.length - 1; i >= 0; i--) {
+    if (n.t - H[i].t < 1.5 || D(H[i], p) >= 0.4) continue;
+    const W = H.slice(i);
+    if (W.some(q => D(q, p) >= 1.5)) { p.tbC = G.time + 5; G.v14[W.some(q => q.b) ? 'tbFight' : 'tbCalm']++; return; }
+  }
+}
 function pushOutWalls(p) {
   const r = 0.28;
   const cx = Math.floor(p.x), cy = Math.floor(p.y);
@@ -686,6 +702,7 @@ function playerUpdate(p) {
       p.stuckT = 0; p.stuckR = 0; p.lastPos = P(p.x, p.y);
     }
   } else { p.stuckT = 0; p.stuckR = 0; p.lastPos = P(p.x, p.y); }
+  countTurn(p, !!tgt);
 
   // ---- 转向 ----
   if (wantAim === null) { wantAim = idleAim(p, moved ? moveDir : null, !moveTo); if (!moved) wantAim = offWall(p, wantAim); }

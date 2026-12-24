@@ -105,10 +105,11 @@ function controlStep() {
         spreadGrid(X, views.filter((v, i) => !looks(me[i])), me, cs, all);
         const s = dirtOf(X.dirt, CZ[CZ_OF[site + 'link']].tiles) <= CTL_OK ? 1 : 0;
         if (s !== X.safe) { X.safe = s; X.since = G.time; }
-        if (X.free === null) X.free = midN > 0 && midGuards(site);
+        if (X.free === null) { X.free = midN > 0 && midGuards(site); if (!midN) X.hold = G.time + 20 - G.t; } // v14.4 开局中路没人：对面前 20 秒都可能还在路上
         // 中路的人没了：不等人漫过来，马上当小道不安全
-        else if (midLost && X.free && midGuards(site)) { X.free = false; X.since = G.time + 4; X.lost = G.time; }
-        else if (!!s !== X.free && G.time - X.since > 1.5 && G.t > 8) X.free = !!s;
+        else if (midLost && X.free && midGuards(site)) { X.free = false; X.since = G.time; X.hold = G.time + 12; X.lost = G.time; }
+        // v14.4 中路刚失守时敌人还没走到，图上当然是干净的：12 秒内不算安全（中路又有人看住除外），不然刚去看小道的人马上又被叫回来
+        else if (!!s !== X.free && G.time - X.since > (s ? 4 : 1.5) && (!s || midN > 0 || G.time > (X.hold || 0)) && G.t > 8) X.free = !!s;
       }
     }
     controlLog(team, C);
