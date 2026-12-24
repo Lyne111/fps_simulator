@@ -299,6 +299,8 @@ function gunValue(p, w, mag, ammo) {
   }
   return v;
 }
+// 刚放下的那种枪 15 秒内不再捡回来（没子弹、或差两档以上除外），免得两把枪来回换
+const justPut = (p, w, now) => p.putW === w && now - p.putT < 15;
 function pickupTick(p, now) {
   if (p.pick) {
     const d = G.drops.find(q => q.id === p.pick.id);
@@ -311,6 +313,7 @@ function pickupTick(p, now) {
         const old = { w: p.weapon, mag: p.mag, ammo: p.ammo };
         if (old.mag + old.ammo > 0) G.drops.push({ id: G.dropSeq++, w: old.w, mag: old.mag, ammo: old.ammo, x: p.x + 0.2, y: p.y + 0.2, from: p.name, claim: -1 });
         G.drops.splice(G.drops.indexOf(d), 1);
+        p.putW = old.w; p.putT = now;
         p.weapon = d.w; p.mag = d.mag; p.ammo = d.ammo; p.dry = false; p.pickedW = true; p.reloadUntil = 0;
         if (p.mag <= 0) startReload(p);
         G.v9.pick[p.pick.why]++;
@@ -321,11 +324,12 @@ function pickupTick(p, now) {
     return;
   }
   // 对枪中要换弹：脚边有带子弹、不比自己差太多的枪，直接捡起来顶上（比换弹快）
-  if (p.reloadUntil - now > 0.7 && G.drops.length && G.phase === 'live' && !p.planting && !p.defusing && !p.saving) {
+  if (p.reloadUntil - now > 0.7 && p.mag <= 2 && p.lastEnemy && now - p.lastEnemy.t < 1.5 && G.drops.length && G.phase === 'live' && !p.planting && !p.defusing && !p.saving) {
     const w = WEAPONS[p.weapon], own = gunValue(p, p.weapon, w.mag, p.ammo);
     let best = null, bd = 1.8;
     for (const d of G.drops) {
       if (d.mag <= 0 || d.from === p.name || (d.claim >= 0 && d.claim !== p.id && byId(d.claim).alive)) continue;
+      if (justPut(p, d.w, now)) continue;
       const dd = D(p, d);
       if (dd < bd && gunValue(p, d.w, d.mag, d.ammo) >= own - 1.5) { bd = dd; best = d; }
     }
@@ -350,7 +354,7 @@ function pickupTick(p, now) {
   for (const d of G.drops) {
     if (d.from === p.name || (d.claim >= 0 && d.claim !== p.id && byId(d.claim).alive)) continue;
     const v = gunValue(p, d.w, d.mag, d.ammo);
-    if (v < 0 || v < own + (dry ? 0 : 0.9)) continue;
+    if (v < 0 || v < own + (dry ? 0 : justPut(p, d.w, now) ? 2 : 0.9)) continue;
     const td = travelDist(p, d);
     if (td > (dry ? 12 : ecoP && WEAPONS[d.w].type !== 'pistol' ? 9 : 6)) continue;
     if (!dry && known.some(c => losGrid(d.x, d.y, c.x, c.y))) continue;
@@ -366,13 +370,13 @@ function pickupTick(p, now) {
 function playerUpdate(p) {
   if (!p.alive) return;
   const now = G.time;
-  const w = WEAPONS[p.weapon];
+  let w = WEAPONS[p.weapon];
   const ox = p.x, oy = p.y;
   if (now - p.trailT > 0.25) { p.trail.push(P(p.x, p.y)); if (p.trail.length > 16) p.trail.shift(); p.trailT = now; }
   if (p.reloadUntil && now >= p.reloadUntil) finishReload(p);
   readyTick(p);
   if (p.jig && p.jig.st !== 'go' && D(p, p.jig.s) > 1.8) p.jig = null; // 被别的事（躲火、补枪）带走了：这次 peek 作废
-  pickupTick(p, now);
+  pickupTick(p, now); w = WEAPONS[p.weapon]; /* 可能刚换了枪 */
   const blind = now < p.blindUntil;
   if (p.flashRec && now >= p.flashRec.until) {
     if (p.alive) { G.fl.surv++; if (p.flashRec.held) G.fl.holdSurv++; }
