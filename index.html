@@ -173,7 +173,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
 <div id="app">
   <header>
     <div class="ts" id="tsL"></div>
-    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v14.2</div></div>
+    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v14.3</div></div>
     <div class="ts r" id="tsR"></div>
   </header>
   <main>
@@ -2530,6 +2530,7 @@ function landProj(pr) {
         if (p.team !== pr.team) hits++;
       }
     }
+    G.v14.flN++; if (hits) G.v14.flHit++;
     if (hits && o) log(`${o.name} 的闪光致盲了 ${hits} 名敌人`, 'util', o.team);
   } else if (pr.type === 'recon') {
     G.recons.push({ x: pr.x, y: pr.y, team: pr.team, owner: pr.owner, pulses: [G.time + 0.5, G.time + 2.2], t0: G.time });
@@ -2626,7 +2627,14 @@ function utilStep() {
   }
 }
 
+// v14.3 汇报类的话 8 秒内不重复写（命令、击杀、下包拆包照常；只影响显示）
+const REPORT = /^侦察箭发现|^指挥 [^→]*(至少|没人|个人)[^→]*$|架住|不冒险拉|报点，赶去|等机会$/;
 function log(msg, kind = '', team = -1) {
+  if (REPORT.test(msg)) {
+    const L = G.logSaid || (G.logSaid = new Map()), k = team + msg, o = L.get(k);
+    if (o && o.r === G.round && G.time - o.t < 8) return;
+    L.set(k, { r: G.round, t: G.time });
+  }
   G.logN = (G.logN || 0) + 1;
   G.log.push({ id: G.logN, r: G.round, t: G.phase === 'live' ? G.t : 0, msg, kind, team });
   if (G.log.length > 400) G.log.shift();
@@ -3206,6 +3214,8 @@ function playerUpdate(p) {
     }
     if (p.defusing && !defuseCommit(p)) stopDefuse(p);
     const nVis = visibleEnemyCount(p);
+    // v14.3 换到一半看见人：弹匣里还有子弹就切回来先打，枪要重新端稳
+    if (p.reloadUntil && !p.dry && p.mag >= (w.type === 'sniper' ? 1 : 5) && p.reloadUntil - now > 0.4) { p.reloadUntil = 0; p.nextShot = Math.max(p.nextShot, now + 0.25); G.v14.rlStop++; }
     const reloading = p.reloadUntil > 0 || p.dry;
     if (!p.planting && !p.defusing) {
       const pd = (p.dry || (p.pick && p.pick.quick)) && p.pick && G.drops.find(d => d.id === p.pick.id);
@@ -3306,12 +3316,13 @@ function playerUpdate(p) {
           if (!p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.6 && D(p, p.tuck.q) < 0.4 && now >= p.throwUntil) p.reloadUntil = now + w.reload;
         } else p.tuck = null;
         // 空闲时换弹
-        if (!p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.lastEnemy || now - p.lastEnemy.t > 1.2) && !(p.ready && p.mag > 0)) p.reloadUntil = now + w.reload;
+        if (!p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.lastEnemy || now - p.lastEnemy.t > 1.2) && !(p.ready && p.mag > 0) && !(p.mag >= 5 && contactsFor(p, 3).some(c => D(c, p) < 12))) p.reloadUntil = now + w.reload;
         // 投掷道具
         for (let i = 0; i < p.utilReq.length; i++) {
           const u = p.utilReq[i];
           if (now < u.time) continue;
           if (now > u.time + 8 || !p.util[u.type]) { p.utilReq.splice(i--, 1); continue; }
+          if (u.type === 'flash' && !u.aimed) { u.aimed = true; u.at = aimFlash(p, u.at); }
           if (!readyThrow(p, u)) continue; // 备战：手里拿着枪
           if (u.type === 'dash' || D(p, u.at) < 34) {
             if (u.type !== 'dash') { p.aim = ang(p, u.at); }
@@ -3629,6 +3640,11 @@ function atkDefaultTick(br, team) {
   for (const z of br.dl) {
     const p = byId(z.id);
     if (!p.alive) continue;
+    // v14.3 不知道那边有没有人就不闪：先用侦察，没有侦察就静步占位，闪光留到进点
+    if (!z.done && z.util === 'flash' && G.t > 2 && D(p, z.spot) < 9 && !flashFoes(p, z.at, 16).length) {
+      if (p.util.recon) z.util = 'recon';
+      else { if (D(p, z.spot) < 1.5) { z.done = true; G.v14.flKeep++; } continue; }
+    }
     if (!z.done && z.util && G.t > 2 && D(p, z.spot) < 9) {
       z.done = true;
       const at = z.util === 'recon' ? P(lerp(z.spot.x, z.at.x, 1.6), lerp(z.spot.y, z.at.y, 1.6)) : z.at;
@@ -3879,14 +3895,21 @@ function attackTick(br, team) {
     }
     // v13.7 包不单独往里送：前面没有活着的队友了，背包的人先退回来等
     const car = G.spike.state === 'carried' ? byId(G.spike.carrier) : null;
-    const lead = !car || ex.carBack === 2 || carrierCanGo(br, team, car, ps, defAlive, tl);
+    // v14.3 退了就坚持至少 3 秒，除非真有队友走到他前面；不然队友挪一步就又进又退
+    const carGo = !car || carrierCanGo(br, team, car, ps, defAlive, tl);
+    const carMust = car && (ps.length < 2 || defAlive <= 1 || tl < attackNeed(br, team, ps) + 3 || inRect(car, S.rect));
+    const ahead = car && ps.some(q => q !== car && (inRect(q, S.rect) || (D(q, S.center) < D(car, S.center) - 2 && D(q, car) < 9)));
+    const lead = !car || ex.carBack === 2 || (ex.carBack === 1 && G.time - ex.carT < 3 ? carMust || (carGo && ahead) : carGo);
     if (lead && ex.carBack === 1) ex.carBack = 2; // 退回来等到人以后再上，就不再反复进出
-    if (car && car.alive && !lead && !car.planting && car.task && !car.task.wait && (ex.order.some(e => e.id === car.id && e.sent) || car.task.kind === 'plant') && !inRect(car, S.rect)) {
+    // 队友两秒内就能跟上来：原地等一下，不往回跑（不然刚转身，队友又到前面了，又得掉头）
+    const soon = car && !lead && !(car.task && car.task.wait1) && ps.some(q => q !== car && ex.order.some(e => e.id === q.id && (e.sent ? q.speed > 1 : e.at < G.time + 0.5)) && travelDist(q, car) < RULES.runSpeed * 2);
+    if (car && car.alive && !lead && !car.planting && car.task && (!car.task.wait || (car.task.wait1 && G.time - ex.carT > 2)) && (ex.order.some(e => e.id === car.id && e.sent) || car.task.kind === 'plant' || car.task.wait1) && !inRect(car, S.rect)) {
       const g = br.groups.link.includes(car.id) ? 'link' : 'main';
       for (const e of ex.order) if (e.id === car.id) { e.sent = false; e.at = G.time + 1; }
-      setTask(car, goTask(S.entries[g].staging, S.entries[g].choke, '前面没人了，带包先退', 'run', { wait: true }));
-      ex.carBack = 1; G.v13.carBack++;
-      log(`${car.name} 前面没有队友了，带着包先退回来，不单独进点`, 'call', team);
+      setTask(car, soon ? goTask(car, S.entries[g].choke, '带包等队友走到前面', 'walk', { wait: true, wait1: true, noCover: true }) : goTask(S.entries[g].staging, S.entries[g].choke, '前面没人了，带包先退', 'run', { wait: true }));
+      ex.carBack = 1; ex.carT = G.time;
+      if (!soon) G.v13.carBack++;
+      if (!soon) log(`${car.name} 前面没有队友了，带着包先退回来，不单独进点`, 'call', team);
     }
     // 依次放人进点
     for (const e of ex.order) {
@@ -4193,7 +4216,7 @@ function postPlantTick(br, team) {
     // 回防的人已经到附近了还在路上走：就地站住架枪（能看到包就行），别边走边被拉
     if (!defuser && p.task && p.task.kind === 'go' && D(p, p.task.pos) > 1.5 && !p.task.hold && !canSeeAnyEnemy(p) && losGrid(p.x, p.y, G.spike.x, G.spike.y)) {
       const near = contactsFor(p, 2).filter(c => D(c, p) < 12).sort((a, b) => D(a, p) - D(b, p));
-      if (near.length) { setTask(p, goTask(p, near[0], '回防来了，就地架住', 'walk', { hold: true, noCover: true })); G.rinfo.ppHold = (G.rinfo.ppHold || 0) + 1; continue; }
+      if (near.length) { setTask(p, goTask(p, near[0], '回防来了，就地架住', 'walk', { hold: true, noCover: true })); p.ppHoldT = G.time; G.rinfo.ppHold = (G.rinfo.ppHold || 0) + 1; continue; }
     }
     // 拖时间：没人拆包时，交火后撤到看不到敌人、但还能看包的位置
     if (!defuser && !cmdOf(br) && left > RULES.defuseTime + 2 && G.time - (p.ppRetT || -99) > 4 && !canSeeAnyEnemy(p) && (G.time - p.lastShotT < 1.2 || G.time - p.lastHitT < 1.2)) {
@@ -4668,7 +4691,8 @@ function defenseTick(br, team) {
         }
       }
       const fl = grp.find(p => p.util.flash);
-      if (fl) reqUtil(fl, 'flash', P(lerp(fl.x, S.center.x, 0.5), lerp(fl.y, S.center.y, 0.5)), G.time);
+      const flAt = fl && siteFlash(fl, pu.site, flashFoes(fl, S.center));
+      if (flAt) reqUtil(fl, 'flash', flAt, G.time);
       const used = [], wait = planting ? new Map() : goWaits(grp, () => S.center);
       pu.q = [];
       grp.forEach((p, i) => {
@@ -4837,7 +4861,7 @@ function retakeTick(br, team, site) {
       const rc = ps.find(p => p.util.recon);
       if (rc && atkAlive) reqUtil(rc, 'recon', G.spike, G.time);
       const fls = ps.filter(p => p.util.flash).slice(0, 2);
-      fls.forEach((fl, i) => { if (atkAlive) reqUtil(fl, 'flash', P(lerp(fl.x, G.spike.x, 0.75), lerp(fl.y, G.spike.y, 0.75)), G.time + 0.6 + i * 1.2); });
+      fls.forEach((fl, i) => { const at = atkAlive && siteFlash(fl, site, flashFoes(fl, G.spike)); if (at) reqUtil(fl, 'flash', at, G.time + 0.6 + i * 1.2); });
       const known = contactsOf(team, 6).sort((a, b) => D(a, G.spike) - D(b, G.spike));
       const sm = ps.find(p => p.util.smoke);
       if (sm && known.length) reqUtil(sm, 'smoke', known[0], G.time + 0.2);
@@ -4888,7 +4912,10 @@ function supportTick(team) {
   if (!engaged.length) return;
   for (const p of ps) {
     if (engaged.includes(p) || stalled(p) || (p.task && p.task.cmd && cmdOf(G.brains[team])) || p.saving || p.planting || p.defusing || (p.trade && G.time < p.trade.until)) continue;
-    if (p.task && p.task.supp && G.time - p.task.supp < 6) continue;
+    // v14.3 正要去拆包、捡包、下包的人不叫走；刚叫过、刚就地架住的也不叫（有人在拆包除外）
+    if (p.task && ['defuse', 'pickup', 'plant'].includes(p.task.kind)) continue;
+    const dfN = G.spike.defuser != null && byId(G.spike.defuser).alive && byId(G.spike.defuser).defusing;
+    if (G.time - (p.suppT || -99) < 6 || (!dfN && G.time - (p.ppHoldT || -99) < 3)) continue;
     if (p.team === G.atk && G.spike.state === 'carried' && G.spike.carrier === p.id) continue;
     const cleared = !small && clearHere(p);
     if (!small && !cleared) continue;
@@ -4901,7 +4928,7 @@ function supportTick(team) {
     if (!sp || travelDist(p, sp) > 30) continue;
     const mate = engaged.sort((a, b) => D(a, c) - D(b, c))[0];
     setTask(p, goTask(sp, P(c.x, c.y), `支援 ${mate.name}`, 'auto', { supp: G.time, quiet: true, quietR: 5, back: p.task && p.task.back }));
-    G.teamInfo[team].supp++;
+    p.suppT = G.time; G.teamInfo[team].supp++;
     if (cleared) G.v13.selfSup++;
     log(`${p.name} ${cleared ? `看的${zoneName(p.task.aim.x, p.task.aim.y)}确认没人，` : ''}收到 ${mate.name} 报点，赶去 ${zoneName(sp.x, sp.y)} 支援`, 'call', team);
   }
@@ -5783,6 +5810,49 @@ function chaseWhy(p) {
   const why = looksWeak(e) ? '残血' : lone ? '落单' : '';
   if (why && mate) return why;
   return rng() < (1 - discOf(p) / 100) * 0.2 ? '以为他残了' : '';
+}
+
+// ======================= v14.3 闪光要有目标 =======================
+// 落点要能照到人：优先照已知敌人；不知道人在哪，就照这个点的常见站位。
+// 从对方正在看的方向（我们过来的方向）闪过去，尽量不照到正往那边看的队友。
+// ts：要照的位置；from：我们从哪边过来；一个都照不到就返回 null
+function flashSpot(p, ts, from) {
+  if (!ts.length) return null;
+  const mates = alive(p.team), seen = new Set();
+  let best = null, bs = 0;
+  for (const c of ts) for (let y = Math.floor(c.y) - 7; y <= c.y + 7; y++) for (let x = Math.floor(c.x) - 7; x <= c.x + 7; x++) {
+    const k = y * MW + x;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    if (!walk(x, y)) continue;
+    const q = P(x + 0.5, y + 0.5);
+    if (D(p, q) > 30) continue;
+    let s = 0;
+    for (const t of ts) {
+      const d = D(q, t);
+      if (d < 1.5 || d > UTIL.flash.range * 0.8 || !los(q, t)) continue;
+      const da = Math.abs(adiff(ang(t, q), ang(t, from))); // 他多半看着我们来的方向
+      if (da < 1) s += 1 - da * 0.4 - d * 0.02;
+    }
+    if (s <= 0) continue;
+    for (const m of mates) if (D(q, m) <= UTIL.flash.range && los(q, m) && Math.abs(adiff(m.aim, ang(m, q))) < 1.1) s -= 0.35;
+    s -= D(p, q) * 0.004;
+    if (s > bs) { bs = s; best = q; }
+  }
+  return best;
+}
+const flashFoes = (p, at, r = 14) => contactsFor(p, 4).filter(c => D(c, at) < r);
+// 出手那一刻再定落点：附近有已知敌人就照他们，没有就按原计划扔
+function aimFlash(p, at) {
+  const cs = flashFoes(p, at);
+  const q = cs.length ? flashSpot(p, cs, p) : null;
+  if (q) G.v14.flAim++;
+  return q || at;
+}
+// 进包点用的闪光：已知敌人优先，其次照离自己这边近的常见站位
+function siteFlash(p, site, foes) {
+  const near = foes.length ? foes : CLEAR_PTS[site].slice().sort((a, b) => travelDist(p, a) - travelDist(p, b)).slice(0, 4);
+  return flashSpot(p, near, p) || (foes.length ? siteFlash(p, site, []) : null);
 }
 
 // ======================= v14.2 保命优先于图权 =======================
@@ -6948,7 +7018,7 @@ function newMatch(seed) {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
-    log: [], voice: [[], []], feed: [], history: [], rs: [], stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0, ready: 0, turn: 0, stop: 0, tap: 0, out: 0, greed: 0, cut: 0, chase: 0, hunt: 0, map: 0, hug: 0, peekA: 0, peekD: 0, peekSee: 0, pkBurn: 0, pkMove: 0, guard: 0, fireWait: 0, ctlN: 0, linkBlind: 0, rtSplit: 0, giveUp: 0, giveTap: 0, giveHold: 0, lfGo: 0, lfBack: 0, noleak: 0, wave: 0, unsave: 0, unhunt: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
+    log: [], voice: [[], []], feed: [], history: [], rs: [], stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0, ready: 0, turn: 0, stop: 0, tap: 0, out: 0, greed: 0, cut: 0, chase: 0, hunt: 0, map: 0, hug: 0, peekA: 0, peekD: 0, peekSee: 0, pkBurn: 0, pkMove: 0, guard: 0, fireWait: 0, ctlN: 0, linkBlind: 0, flN: 0, flHit: 0, flAim: 0, flKeep: 0, rlStop: 0, rtSplit: 0, giveUp: 0, giveTap: 0, giveHold: 0, lfGo: 0, lfBack: 0, noleak: 0, wave: 0, unsave: 0, unhunt: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
     lossStreak: [0, 0],
     mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0 })),
   };

@@ -454,6 +454,7 @@ function landProj(pr) {
         if (p.team !== pr.team) hits++;
       }
     }
+    G.v14.flN++; if (hits) G.v14.flHit++;
     if (hits && o) log(`${o.name} 的闪光致盲了 ${hits} 名敌人`, 'util', o.team);
   } else if (pr.type === 'recon') {
     G.recons.push({ x: pr.x, y: pr.y, team: pr.team, owner: pr.owner, pulses: [G.time + 0.5, G.time + 2.2], t0: G.time });
@@ -550,7 +551,14 @@ function utilStep() {
   }
 }
 
+// v14.3 汇报类的话 8 秒内不重复写（命令、击杀、下包拆包照常；只影响显示）
+const REPORT = /^侦察箭发现|^指挥 [^→]*(至少|没人|个人)[^→]*$|架住|不冒险拉|报点，赶去|等机会$/;
 function log(msg, kind = '', team = -1) {
+  if (REPORT.test(msg)) {
+    const L = G.logSaid || (G.logSaid = new Map()), k = team + msg, o = L.get(k);
+    if (o && o.r === G.round && G.time - o.t < 8) return;
+    L.set(k, { r: G.round, t: G.time });
+  }
   G.logN = (G.logN || 0) + 1;
   G.log.push({ id: G.logN, r: G.round, t: G.phase === 'live' ? G.t : 0, msg, kind, team });
   if (G.log.length > 400) G.log.shift();
