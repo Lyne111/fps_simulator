@@ -95,7 +95,7 @@ function commandTick(team) {
 // ---- 按局面选命令 ----
 function newCmd(br, k, site, con) { return (br.cmd = { k, id: (G.cmdSeq = (G.cmdSeq || 0) + 1), t: G.time, until: G.time + CMD_LAST, site, z: con.z, c: con.c, N: con.N }); }
 function decideCmd(br, team, ps, k) {
-  if (k.extra || k.cls === 'split') return null;
+  if (k.extra || k.cls === 'split' || (team === G.atk && G.spike.state === 'dropped')) return null; // 包掉了：攻方听拿包的安排（dropAtk）
   const planted = G.spike.state === 'planted', zn = k.cls === 'one' ? sayZone(k.z) : `${k.s}这边`;
   if (team === G.atk) return planted ? cmdPost(br, team, ps, k, zn) : cmdAttack(br, team, ps, k, zn);
   return planted ? cmdRetake(br, team, ps, k, zn) : cmdDefend(br, team, ps, k, zn);

@@ -432,6 +432,7 @@ function playerUpdate(p) {
   if (G.spike.state === 'dropped' && p.team === G.atk && D(p, G.spike) < 0.9) {
     G.spike.state = 'carried'; G.spike.carrier = p.id;
     log(`${p.name} 捡起了炸弹`, 'spike', p.team);
+    if (G.phase === 'live') dropPicked(p);
   }
 
   if (tgt) {

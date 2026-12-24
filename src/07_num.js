@@ -88,7 +88,7 @@ function numbersTick(team) {
   if (!br || G.phase !== 'live') return;
   if (G.time - (br.numT || -9) < 0.5) return;
   br.numT = G.time;
-  const n = br.num, off = G.spike.state === 'planted' || br.saving || br.retake;
+  const n = br.num, off = G.spike.state === 'planted' || (team === G.atk && G.spike.state === 'dropped') || br.saving || br.retake;
   if (n) {
     if (off) return numEnd(br, team, '');
     if (n.k === 'hunt') {

@@ -245,16 +245,6 @@ function attackTick(br, team) {
   if (G.spike.state === 'planted') { if (br.phase !== 'post') { br.phase = 'post'; setupPostPlant(br, team); } postPlantTick(br, team); return; }
   atkDefaultTick(br, team);
 
-  // 炸弹掉落：最近的人去捡
-  if (G.spike.state === 'dropped' && br.phase !== 'reset') { // 正在退出来重整：包先不捡，集合好了再一起去
-    let best = null, bd = 1e9;
-    for (const p of ps) { const d = travelDist(p, G.spike); if (d < bd && !canSeeAnyEnemy(p)) { bd = d; best = p; } }
-    if (best && (!best.task || best.task.kind !== 'pickup') && !ps.some(p => p.task && p.task.kind === 'pickup'))
-      setTask(best, { kind: 'pickup', pos: P(G.spike.x, G.spike.y), aim: null, mode: 'run', label: '捡炸弹', prev: best.task });
-  } else {
-    for (const p of ps) if (p.task && p.task.kind === 'pickup') setTask(p, p.task.prev || goTask(S.center, null, '前往包点', 'auto'));
-  }
-
   // 保枪判断（枪不值钱就不保，打到最后）
   // 人数差太大（1v3、2v4 这种）或时间快到还人数劣势 → 没机会了
   if (!br.saveChecked && G.spike.state !== 'planted' && ((tl < 14 && ps.length + 1 < defAlive) || (tl < 8 && ps.length < defAlive && br.phase !== 'exec') || (ps.length + 2 <= defAlive && (ps.length === 1 || tl < 35) && ps.every(p => !canSeeAnyEnemy(p))))) {
@@ -263,6 +253,7 @@ function attackTick(br, team) {
     if (!r.go.length) br.saving = true;
   }
   if (br.saving) return;
+  if (dropAtk(br, team, ps, tl)) return; // v15 包掉了：先拿回来，别的都放一放
   carryTick(br, team, ps);
 
   if (br.phase === 'control') {
@@ -1447,7 +1438,7 @@ function supportTick(team) {
   for (const p of ps) {
     if (engaged.includes(p) || stalled(p) || (p.task && p.task.cmd && cmdOf(G.brains[team])) || p.saving || p.planting || p.defusing || (p.trade && G.time < p.trade.until)) continue;
     // v14.3 正要去拆包、捡包、下包的人不叫走；刚叫过、刚就地架住的也不叫（有人在拆包除外）
-    if (p.task && ['defuse', 'pickup', 'plant'].includes(p.task.kind)) continue;
+    if (p.task && (p.task.drop || ['defuse', 'pickup', 'plant'].includes(p.task.kind))) continue;
     const dfN = G.spike.defuser != null && byId(G.spike.defuser).alive && byId(G.spike.defuser).defusing;
     if (G.time - (p.suppT || -99) < 6 || (!dfN && G.time - (p.ppHoldT || -99) < 3)) continue;
     if (p.team === G.atk && G.spike.state === 'carried' && G.spike.carrier === p.id) continue;

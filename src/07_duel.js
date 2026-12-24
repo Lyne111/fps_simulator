@@ -232,6 +232,7 @@ function mustFight(p, e) {
   const br = G.brains[p.team], planted = G.spike.state === 'planted';
   if (G.phase !== 'live' || p.planting || p.defusing) return '下包拆包';
   if (p.task && (p.task.entry || p.task.kind === 'plant')) return '进点';
+  if (p.task && p.task.grab) return '掩护捡包';
   if (p.team === G.atk) { if (br.phase === 'exec' && !planted) return '进点'; }
   else if (planted && (!br.retake || br.retake.phase !== 'gather' || spikeLeft() < 15)) return '抢时间拆包';
   if (!planted && timeLeft() < 15 && p.team === G.atk) return '没时间了';

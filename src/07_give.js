@@ -50,7 +50,7 @@ function giveTick(team) {
   if (team === G.atk && br.phase !== 'control') return;
   for (const p of alive(team)) {
     const t = p.task;
-    if (!t || t.kind !== 'go' || t.cmd || t.num || t.fwdUntil || p.saving || p.hunting || stalled(p) || G.time < p.blindUntil) continue;
+    if (!t || t.kind !== 'go' || t.cmd || t.drop || t.num || t.fwdUntil || p.saving || p.hunting || stalled(p) || G.time < p.blindUntil) continue;
     const g = p.give && p.give.r === G.round ? p.give : null;
     if (g && g.k === 'tap') {
       // 打完一个短连发、或者等太久他们没出来：走

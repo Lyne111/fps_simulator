@@ -357,6 +357,7 @@ function kill(t, src, head, wname) {
   if (G.spike.state === 'carried' && G.spike.carrier === t.id) {
     G.spike.state = 'dropped'; G.spike.carrier = -1; G.spike.x = t.x; G.spike.y = t.y;
     log(`${t.name} 阵亡，炸弹掉落在 ${zoneName(t.x, t.y)}`, 'spike');
+    if (G.phase === 'live') onSpikeDrop(t);
   }
   if (G.spike.defuser === t.id) G.spike.defuser = null;
 }
