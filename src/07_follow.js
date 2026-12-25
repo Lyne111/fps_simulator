@@ -180,7 +180,7 @@ const goingIn = p => !!p.goIn && G.time >= p.goIn.at && G.time < p.goIn.until;
 // 出烟以后站哪：优先和队友拉出交叉；拉不出就站离队友近的架位
 function inSpot(p, site, s, M) {
   const S = SITES[site], H = HOLDS[site], used = matesOf(p).filter(q => q.task && q.task.pos).map(q => q.task.pos);
-  const L = [...H.main, ...H.link, ...H.both.deep].filter(h => inRect(h, S.rect) && !enemySmokeAt(h.x, h.y, p.team) && !inEnemyMolly({ x: h.x, y: h.y, team: p.team }) && used.every(u => D(u, h) > 1.5)).map(h => ({ h, d: travelDist(p, h) })).filter(o => o.d < 16).sort((a, b) => a.d - b.d);
+  const L = [...H.main, ...H.link, ...H.both.deep].filter(h => inRect(h, S.rect) && !smokeCovers(h, p.team) && !inEnemyMolly({ x: h.x, y: h.y, team: p.team }) && used.every(u => D(u, h) > 1.5)).map(h => ({ h, d: travelDist(p, h) })).filter(o => o.d < 16).sort((a, b) => a.d - b.d);
   for (const m of M) {
     const a0 = ang(s, m), o = L.find(({ h }) => losGrid(h.x, h.y, s.x, s.y) && D(h, m) >= 4 && Math.abs(adiff(a0, ang(s, h))) >= 1.05);
     if (o) return { h: o.h, cross: m };
@@ -188,15 +188,27 @@ function inSpot(p, site, s, M) {
   const o = L.sort((a, b) => a.d + D(a.h, M[0]) - b.d - D(b.h, M[0]))[0];
   return o ? { h: o.h, cross: null } : null;
 }
+// v15.2 决定了要挪，2 秒后看他挪了没有（只统计）
+function noteMove(p) { G.v15.mvN++; p.mvW = { x: p.x, y: p.y, t: G.time }; }
+function moveCheck() {
+  for (const p of G.players) {
+    const w = p.mvW;
+    if (!w || (p.alive && G.time - w.t < 2)) continue;
+    p.mvW = null;
+    if (p.alive && G.time - w.t < 3 && !canSeeAnyEnemy(p) && D(p, w) < 1) G.v15.mvNo++;
+  }
+}
 function goInTick(br, team, ps) {
   const now = G.time, go = [];
+  moveCheck();
   for (const p of ps) {
     const s = enemySmokeAt(p.x, p.y, team), g = p.goIn;
     if (g) {
       const S = SITES[g.site];
       if (G.spike.state === 'planted' || p.saving || now > g.until) { p.goIn = null; continue; }
       if (s) g.ent = true;
-      if (!s && inRect(p, S.rect)) { p.goIn = null; G.v15.dfIn++; continue; }
+      if (g.out) { if (!s) p.goIn = null; continue; } // v15.2 只是从烟里挪出来
+      if (!s && inRect(p, S.rect)) { if (!g.was) G.v15.dfIn++; p.goIn = null; continue; }
       // 还没进烟，点里的人就全倒了：取消，等人齐再说。已经在烟里就走到底
       if (!g.ent && !matesOf(p).some(q => inRect(q, S.rect))) {
         p.goIn = null; p.goInX = now; G.v15.dfCut++;
@@ -226,16 +238,23 @@ function goInTick(br, team, ps) {
   if (at && !utilClash(f.p, { type: 'flash', at })) reqUtil(f.p, 'flash', at, now);
   const fl = !!(at && f.p.utilReq.length);
   for (const { p, site, h, sm } of go) {
-    p.goIn = { site, at: now + (fl ? 0.5 : 0), until: now + 7 }; p.goInT = null; p.smkDec = sm; p.pathT = -9; p.stall = null; G.v15.dfGo++;
+    const was = inRect(p, SITES[site].rect); // 原本就在点里，只是被烟罩住
+    p.goIn = { site, was, at: now + (was ? 0 : fl ? 0.5 : 0), until: now + 7 }; p.goInT = null; p.smkDec = sm; p.pathT = -9; p.stall = null; G.v15[was ? 'dfOut' : 'dfGo']++; noteMove(p);
     p.laneT = now + 8;
     // 手上的位置就在点里、又不在烟里：照原来的走；不然换一个
     const t = p.task && p.task.pos;
-    if (t && inRect(t, SITES[site].rect) && !enemySmokeAt(t.x, t.y, team)) { p.waitGrp = 0; continue; }
+    p.waitGrp = 0;
+    if (t && inRect(t, SITES[site].rect) && !smokeCovers(t, team)) continue;
     const q = inSpot(p, site, sm, h.M);
-    if (q) setTask(p, goTask(q.h, P(sm.x, sm.y), q.cross ? `出烟进点，和 ${q.cross.name} 交叉架烟口` : `出烟进点，靠近 ${h.m.name}`, 'run'));
+    if (q) setTask(p, goTask(q.h, P(sm.x, sm.y), q.cross ? `出烟进点，和 ${q.cross.name} 交叉架烟口` : `出烟进点，靠近 ${h.m.name}`, 'run', { noCover: true }));
     else setTask(p, goTask(SITES[site].center, P(sm.x, sm.y), '出烟进点', 'run'));
   }
-  const L = go.filter(o => o.site === o0.site), nm = L.map(o => o.p.name).join('、');
-  log(`${o0.h.m.name} 还在 ${o0.site} 点${o0.h.fight ? '里打着' : '前面守着'} → ${nm} 不等烟散，直接穿烟进点帮忙`, 'call', team);
-  sayOnce(team, o0.p, '我出烟进点', 'self', 'goin', 6);
+  for (const site of ['A', 'B']) {
+    const L = go.filter(o => o.site === site), nm = X => X.map(o => o.p.name).join('、');
+    if (!L.length) continue;
+    const h = L[0].h, I = L.filter(o => o.p.goIn.was), O = L.filter(o => !o.p.goIn.was);
+    if (O.length) log(`${h.m.name} 还在 ${site} 点${h.fight ? '里打着' : '前面守着'} → ${nm(O)} 不等烟散，直接穿烟进点帮忙`, 'call', team);
+    if (I.length) log(`${nm(I)} 在 ${site} 点里被烟罩住，${h.m.name} 还在${h.fight ? '打' : '前面守着'} → 挪到烟外架住`, 'call', team);
+    sayOnce(team, (O[0] || I[0]).p, O.length ? '我出烟进点' : '我在烟里，挪出来架', 'self', 'goin', 6);
+  }
 }

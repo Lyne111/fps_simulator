@@ -490,6 +490,8 @@ function enemySmokeAt(x, y, team) {
   for (const s of G.smokes) if (s.on && s.team !== team && D2(x, y, s.x, s.y) < s.r * 0.95) return s;
   return null;
 }
+// v15.2 站在这里身子在不在敌方的烟里：离烟边不到 0.6 格也算，不然到位以后还是被罩着
+function smokeCovers(q, team) { return G.smokes.some(s => s.on && s.team !== team && D(s, q) < s.r * 0.95 + 0.6); }
 // 什么时候可以穿烟：进攻方时间不够、防守方来不及拆包、保枪
 function smokeOK(p) {
   if (p.saving) return true;

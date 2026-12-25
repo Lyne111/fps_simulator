@@ -1124,32 +1124,40 @@ function defSmokeTick(br, team, ps) {
     if (s && p.smkT0 == null) p.smkT0 = G.time;
     if (!s && p.smkT0 != null) { G.v7.smkT += G.time - p.smkT0; G.v7.smkN++; p.smkT0 = null; }
     if (!s || p.goIn || p.saving || canSeeAnyEnemy(p) || G.time - p.smkT0 < 0.4) continue;
-    if (p.smkDec === s || G.time < (p.blindUntil || 0)) continue;
-    p.smkDec = s;
+    // v15.2 判断过了还在烟里站着（到位了、或者要去的地方也被烟罩着）：1.5 秒后重新判断
+    const t = p.task && p.task.pos;
+    if (p.smkDec === s && (G.time - (p.smkDecT || 0) < 1.5 || (t && !smokeCovers(t, team) && D(p, t) > 0.5 && G.time - p.smkDecT < 4))) continue;
+    if (G.time < (p.blindUntil || 0)) continue;
+    p.smkDec = s; p.smkDecT = G.time;
     const site = br.area && (br.area[p.id] === 'A' || br.area[p.id] === 'B') ? br.area[p.id] : (inSiteArea(p, 'A') ? 'A' : inSiteArea(p, 'B') ? 'B' : null);
-    const inSm = q => !!enemySmokeAt(q.x, q.y, team);
+    const inSm = q => smokeCovers(q, team), out = k => { p.goIn = { site: k, out: true, at: G.time, until: G.time + 4 }; p.pathT = -9; noteMove(p); }; // 挪的时候不停下来
     if (!site) {
       const h = HOLDS.mid.filter(q => !inSm(q)).sort((a, b) => D(p, a) - D(p, b))[0];
-      if (h) { setTask(p, goTask(h, MID.choke, '出烟，换个位置看中路', 'run')); p.laneT = G.time; }
+      if (h) { setTask(p, goTask(h, MID.choke, '出烟，换个位置看中路', 'run', { noCover: true })); out('mid'); p.laneT = G.time; }
       continue;
     }
     const S = SITES[site];
     const mates = ps.filter(q => q !== p && inSiteArea(q, site) && !inSm(q));
     const H = HOLDS[site];
     const cands = [...H.main, ...H.link, ...H.both.deep].filter(h => !inSm(h) && losGrid(h.x, h.y, s.x, s.y) && D(h, s) > s.r + 1.2);
-    let spot = null;
+    let spot = null, alt = null;
     for (const m of mates) {
       const a0 = ang(s, m);
       const ok = cands.filter(h => D(h, m) >= 4 && Math.abs(adiff(a0, ang(s, h))) >= 1.05).sort((a, b) => travelDist(p, a) - travelDist(p, b));
       if (ok.length && travelDist(p, ok[0]) < 14) { spot = { h: ok[0], m }; break; }
     }
     if (spot) {
-      setTask(p, goTask(spot.h, P(s.x, s.y), `出烟进点，和 ${spot.m.name} 交叉架烟口`, 'run'));
+      setTask(p, goTask(spot.h, P(s.x, s.y), `出烟进点，和 ${spot.m.name} 交叉架烟口`, 'run', { noCover: true })); out(site);
       G.rinfo.smkOut = (G.rinfo.smkOut || 0) + 1;
       log(`${p.name} 被烟罩住，出烟进 ${site} 点和 ${spot.m.name} 拉交叉`, 'call', team);
+    } else if (mates.length && inRect(p, S.rect) && (alt = inSpot(p, site, s, mates))) {
+      // v15.2 点里还有队友，拉不出交叉也不放点：挪到烟外离队友近的架位
+      setTask(p, goTask(alt.h, P(s.x, s.y), `挪到烟外，靠近 ${mates[0].name}`, 'run', { noCover: true })); out(site);
+      G.rinfo.smkOut = (G.rinfo.smkOut || 0) + 1; G.v15.dfOut++;
+      log(`${p.name} 在 ${site} 点里被烟罩住，${mates[0].name} 还在点里 → 挪到烟外架住`, 'call', team);
     } else {
-      const r = nearestRetake(p, site);
-      setTask(p, goTask(r, S.center, `退出烟，放 ${site} 点等回防`, 'run'));
+      const r = S.retake.filter(q => !inSm(q)).length && inSm(nearestRetake(p, site)) ? S.retake.filter(q => !inSm(q)).sort((a, b) => travelDist(p, a) - travelDist(p, b))[0] : nearestRetake(p, site);
+      setTask(p, goTask(r, S.center, `退出烟，放 ${site} 点等回防`, 'run')); out(site);
       G.rinfo.smkBack = (G.rinfo.smkBack || 0) + 1;
       log(`${p.name} 在 ${site} 点烟里${mates.length ? '和队友拉不出交叉' : '只剩自己'}，退出放点等回防`, 'call', team);
     }
