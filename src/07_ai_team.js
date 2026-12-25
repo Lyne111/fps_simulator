@@ -626,7 +626,7 @@ function setupPostPlant(br, team, why = '') {
   const ps = alive(team).filter(p => !p.planting), nA = alive(team).length, nD = alive(1 - team).length;
   const site = G.spike.site, S = SITES[site];
   const mode = ppMode(team, site, nA, nD);
-  if (!why) { G.rinfo.ppMode = mode; br.ppLogged = false; br.ppMolly = false; br.ppMust = false; br.ppRetLog = false; }
+  if (!why) { G.rinfo.ppMode = mode; br.ppLogged = false; br.ppMolly = false; br.ppRetLog = false; }
   br.ppMode = mode; br.ppN = [nA, nD]; br.ppT = G.time;
   const cands = ppCands(G.spike, site);
   const used = [];
@@ -696,17 +696,16 @@ function postPlantTick(br, team) {
     if (m !== br.ppMode && ps.every(p => !canSeeAnyEnemy(p))) setupPostPlant(br, team, '人数变化：');
   }
   const defuser = G.spike.defuser != null ? byId(G.spike.defuser) : null;
+  const mustStop = defuser && (G.spike.defProg >= RULES.defuseHalf || RULES.defuseTime - G.spike.defProg < left - 0.5);
+  if (mustStop) stopDefuseTick(br, ps);
   for (const p of ps) {
     if (p.blastEsc) continue; // 包快炸了，正在撤出爆炸范围（见 07_blast.js）
-    // 关键对枪：有人在拆包，而且拆完时间还够 → 必须去打断
-    if (defuser && (G.spike.defProg >= RULES.defuseHalf || RULES.defuseTime - G.spike.defProg < left - 0.5)) {
+    // 关键对枪：有人在拆包，而且拆完时间还够 → 必须去打断（谁去、去哪见 07_plant.js）
+    if (mustStop) {
       if (p.util.molly && !p.utilReq.length && !br.ppMolly) { reqUtil(p, 'molly', G.spike, G.time); br.ppMolly = true; log(`${p.name} 听到拆包，燃烧封拆`, 'call', team); }
-      else if (!canSeeAnyEnemy(p) && (!p.task || p.task.label !== '打断拆包') && (G.spike.defProg >= RULES.defuseHalf || !losGrid(p.x, p.y, G.spike.x, G.spike.y))) {
-        setTask(p, goTask(G.spike, G.spike, '打断拆包', 'run'));
-        if (G.spike.defProg >= RULES.defuseHalf && !br.ppMust) { br.ppMust = true; log(`拆包过半，${p.name} 必须拉出去打断`, 'call', team); }
-      }
       continue;
     }
+    if (!defuser && p.task && p.task.stop && !canSeeAnyEnemy(p)) stopDone(p);
     // 回防的人已经到附近了还在路上走：就地站住架枪（能看到包就行），别边走边被拉
     if (!defuser && p.task && p.task.kind === 'go' && D(p, p.task.pos) > 1.5 && !p.task.hold && !canSeeAnyEnemy(p) && losGrid(p.x, p.y, G.spike.x, G.spike.y)) {
       const near = contactsFor(p, 2).filter(c => D(c, p) < 12).sort((a, b) => D(a, p) - D(b, p));
