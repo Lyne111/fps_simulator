@@ -39,15 +39,16 @@ function siteClear(br, team, goal) {
   if (acc.all && acc.oldest > G.time - 4 && !acc.pts.some(inside)) return true;
   return ps.some(p => inRect(p, SITES[br.site].rect)) && clrFrac(br, team, goal) <= CLR_OK[goal];
 }
-// 下包点：只要前半就下在前半；最近知道的敌人看不到
+// 下包点：只要前半就下在前半；最近知道的敌人看不到。挑近的；不赶时间就避开明显不好的点，最多多走两秒
 function plantSpot(br, team, c, any) {
-  const S = SITES[br.site], recent = contactsOf(team, 4);
+  const recent = contactsOf(team, 4), A = plantList(br.site);
   const safe = q => recent.every(e => !losGrid(e.x, e.y, q.x, q.y) || smokeBlocks(e.x, e.y, q.x, q.y));
-  let L = S.plantSpots.filter(q => br.goal !== 'front' || halfAt(q.x, q.y) === 'f');
-  if (!L.length) L = S.plantSpots;
-  const ok = L.filter(safe), pool = ok.length ? ok : any ? S.plantSpots.filter(safe).concat(L).slice(0, 4) : [];
+  let L = A.filter(q => br.goal !== 'front' || q.half === 'f');
+  if (!L.length) L = A;
+  const ok = L.filter(safe), pool = ok.length ? ok : any ? A.filter(safe).concat(L).slice(0, 4) : [];
   const thr = q => contactsOf(team, 6).reduce((m, e) => Math.min(m, D(e, q)), 99);
-  return pool.map(q => ({ q, sc: travelDist(c, q) - Math.min(thr(q), 10) * 0.6 })).sort((a, b) => a.sc - b.sc).map(o => o.q)[0] || null;
+  const cost = q => travelDist(c, q) - Math.min(thr(q), 10) * 0.6 + (!any && q.bad ? RULES.runSpeed * 2 : 0);
+  return pool.map(q => ({ q, sc: cost(q) })).sort((a, b) => a.sc - b.sc).map(o => o.q)[0] || null;
 }
 // 唯一下达下包任务的地方。spot 不给就自己挑；返回 false = 还不能下
 function plantTask(br, team, c, spot) {
@@ -55,13 +56,14 @@ function plantTask(br, team, c, spot) {
   if (!skip && !siteClear(br, team, br.goal)) return false;
   const q = spot || plantSpot(br, team, c, !!skip);
   if (!q) return false;
-  const lab = skip ? `去下包（${skip}）` : '去下包';
+  const lab = skip ? `去下包（${skip}）` : '去下包', mates = alive(team).filter(p => p !== c);
+  br.ppStyle = outWhy(team, q, br.site, mates, mates.length + 1, alive(1 - team).length) ? 'out' : 'in';
   if (!(br.clr && br.clr.said)) {
     (br.clr = br.clr || {}).said = true;
     if (skip) G.v15.skip++; else {
       G.v15[br.goal === 'front' ? 'okFront' : 'okFull']++;
       sayOnce(team, c, `${br.goal === 'front' ? '前面' : '点里'}没人了，我下包`, 'spike', 'clr', 8);
-      log(`${goalName(br)} 确认没人 → ${c.name} 去下包`, 'call', team);
+      log(`${goalName(br)} 确认没人 → ${c.name} 去下包${mates.length ? `：${plantWhy(br, c, q)}` : ''}`, 'call', team);
     }
   }
   setTask(c, { kind: 'plant', pos: P(q.x, q.y), aim: null, mode: 'run', label: lab });

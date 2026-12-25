@@ -61,10 +61,65 @@ function stopDone(p) {
   else delete t.stop;
 }
 
+// ---- 下在哪、怎么守 ----
+// 点外能架到包的位置：从攻方进来的方向看得到包，走回去比回防的人近
+const OUT_POST = new Map();
+function outPost(spot, site) {
+  const k = `${MAP_ID}${site}${spot.x.toFixed(1)},${spot.y.toFixed(1)}`;
+  let o = OUT_POST.get(k);
+  if (o) return o;
+  const S = SITES[site]; o = [];
+  for (const j of tilesFrom(spot.x, spot.y)) {
+    const w = WALK[j], d = D(w, spot);
+    if (d < 5 || d > 24 || inRect(w, S.rect) || crowdScore(w.x | 0, w.y | 0) > 5) continue;
+    const dc = Math.min(travelDist(w, S.entries.main.choke), travelDist(w, S.entries.link.choke));
+    if (dc > 14 || S.retake.some(q => travelDist(w, q) <= dc)) continue;
+    o.push({ x: w.x, y: w.y, d, cs: coverScore(w.x | 0, w.y | 0), sees: S.retake.map((rp, i) => D(w, rp) < 24 && losGrid(w.x, w.y, rp.x, rp.y) ? i : -1).filter(i => i >= 0), dr: S.retake.map(q => D(w, q)) });
+  }
+  OUT_POST.set(k, o);
+  return o;
+}
+// 点附近的守包位：要看得到包周围至少一半的位置，不然拆包的人蹲在箱子后面就看不到
+function inPost(spot, site) {
+  const R = defRing(spot), C = ppCands(spot, site), L = C.filter(q => ringSeen(q, R) >= R.length / 2);
+  return L.length >= 12 ? L : C;
+}
+const postCands = (spot, site, style) => style === 'out' ? outPost(spot, site) : inPost(spot, site);
+// 地图上标的下包点，每个先算好：sees 几个回防口直接看得到包；hide 守包位里平均有多少看不到蹲着拆包的人
+// 同一局面换位置重打过（v15.1）：给每个点打分挑"最好的"没有好处，所以只避开明显不好的（bad）
+const PLANTS = {};
+function plantList(site) {
+  const key = MAP_ID + site;
+  return PLANTS[key] || (PLANTS[key] = SITES[site].plantSpots.map(q => {
+    const C = ppCands(q, site), R = defRing(q), S = SITES[site];
+    const sees = S.retake.filter(u => losGrid(u.x, u.y, q.x, q.y)).length, hide = C.length ? 1 - C.reduce((n, w) => n + ringSeen(w, R), 0) / (C.length * R.length) : 0;
+    return { x: q.x, y: q.y, half: halfAt(q.x, q.y), sees, hide, bad: sees && hide > 0.23 ? '回防口看得到包，箱子又会挡住拆包的人' : '' };
+  }));
+}
+// 队友走到守包位平均要几秒
+function postEta(ps, C) {
+  if (!C.length || !ps.length) return 9;
+  return ps.reduce((a, p) => a + Math.min(...C.slice().sort((x, y) => D(x, p) - D(y, p)).slice(0, 4).map(q => runT(p, q))), 0) / ps.length;
+}
+// 退到点外架包：人数持平、包没被箱子挡住、出去不比留在点里慢多少、退路没被敌人看着。其他情况都守点内
+function outWhy(team, q, site, mates, nA, nD) {
+  if (nA !== nD || !mates.length || !q || q.hide > 0.18) return false;
+  const O = outPost(q, site);
+  if (O.length < 12 || postEta(mates, O) > postEta(mates, inPost(q, site)) + 1.5) return false;
+  const foes = contactsOf(team, 5), S = SITES[site];
+  return !foes.some(f => ['main', 'link'].every(e => losGrid(f.x, f.y, S.entries[e].choke.x, S.entries[e].choke.y)));
+}
+function plantWhy(br, c, q) {
+  const o = [], n = plantList(br.site).find(u => u.bad && travelDist(c, u) < travelDist(c, q) - 1 && (br.goal !== 'front' || u.half === 'f'));
+  if (n && !q.bad) o.push(`不下近的那个（${n.bad}）`);
+  o.push(br.ppStyle === 'out' ? '下完退到点外架包' : '下完守在点里');
+  return o.join('，');
+}
+
 // ---- 守包方案：谁站哪 ----
 // spot 是包的位置（还没下的时候就是准备下的位置）；ps 是要安排的人；keep 是已经站好、不用再动的人
-function planPost(team, spot, site, ps, nA, nD, keep = []) {
-  const S = SITES[site], mode = ppMode(team, site, nA, nD), cands = ppCands(spot, site), items = [];
+function planPost(team, spot, site, ps, nA, nD, keep = [], style = 'in') {
+  const S = SITES[site], mode = ppMode(team, site, nA, nD), cands = postCands(spot, site, style), items = [];
   const used = keep.map(k => k.q), seen = new Set(keep.flatMap(k => k.ris || []));
   const free = q => used.every(u => D(u, q) > 3);
   const add = (p, q, label, md = 'auto', extra = {}) => {
@@ -119,7 +174,10 @@ const takePost = (o, extra) => { setTask(o.p, goTask(o.q, o.aim, o.text, o.md, {
 function setupPostPlant(br, team, why = '') {
   const ps = alive(team).filter(p => !p.planting), nA = alive(team).length, nD = alive(1 - team).length, site = G.spike.site;
   const pre = !why && br.pre && D(br.pre.spot, G.spike) < 1.5 ? ps.filter(p => p.task && p.task.pre) : [];
-  const pl = planPost(team, G.spike, site, ps.filter(p => !pre.includes(p)), nA, nD, pre.map(p => ({ q: p.task.pos, ris: p.task.ris })));
+  // 人数变了：原来退到点外的，不再持平就回点里守
+  if (!pre.length) br.ppStyle = outWhy(team, plantList(site).find(q => D(q, G.spike) < 1), site, ps, nA, nD) ? 'out' : 'in';
+  const pl = planPost(team, G.spike, site, ps.filter(p => !pre.includes(p)), nA, nD, pre.map(p => ({ q: p.task.pos, ris: p.task.ris })), br.ppStyle);
+  if (!why) G.v15[br.ppStyle === 'out' ? 'styOut' : 'styIn']++;
   if (!why) { G.rinfo.ppMode = pl.mode; br.ppLogged = false; br.ppMolly = false; br.ppRetLog = false; }
   br.ppMode = pl.mode; br.ppN = [nA, nD]; br.ppT = G.time; br.pre = null;
   for (const p of pre) p.task.pre = false;
@@ -127,7 +185,7 @@ function setupPostPlant(br, team, why = '') {
     takePost(o);
     if (o.cut) log(`${why}人数劣势（${nA}v${nD}），${o.p.name} 推到 ${zoneName(o.q.x, o.q.y)} 截回防`, 'call', team);
   }
-  if (pl.mode === 'spread' && !br.ppLogged) log(nA < nD ? `${why}下包后人数劣势（${nA}v${nD}），不知道回防从哪来，一起守包不分散` : `${why}下包后人数${nA > nD ? '优势' : '持平'}（${nA}v${nD}），在包点铺开枪线看住回防入口`, 'call', team);
+  if (pl.mode === 'spread' && !br.ppLogged) log(nA < nD ? `${why}下包后人数劣势（${nA}v${nD}），不知道回防从哪来，一起守包不分散` : `${why}下包后人数${nA > nD ? '优势' : '持平'}（${nA}v${nD}），${br.ppStyle === 'out' ? '退到点外，从进来的方向架住包' : '在包点铺开枪线看住回防入口'}`, 'call', team);
   if (pl.mode === 'solo') log(`${why}只剩 ${ps[0] ? ps[0].name : ''} 守包（1v${nD}），找远处掩体拖时间`, 'call', team);
   br.ppLogged = true;
   br.post = pl.cands;
@@ -147,7 +205,7 @@ function preTick(br, team, ps, c) {
   if (!c.planting && contactsOf(team, 2).some(f => f.src !== 'heard' && inGoal(br.site, 'full', f))) return; // 点里还在打
   if (!br.pre || D(br.pre.spot, spot) > 1.5) {
     const L = ps.filter(p => p !== c);
-    br.pre = planPost(team, spot, br.site, L, ps.length, alive(1 - team).length);
+    br.pre = planPost(team, spot, br.site, L, ps.length, alive(1 - team).length, [], br.ppStyle);
     br.pre.log = false;
   }
   const set = p => p.task && p.task.pre && D(p, p.task.pos) < 1.2;
@@ -169,6 +227,6 @@ function preTick(br, team, ps, c) {
   G.v15.preN += go.length;
   if (br.pre.log) return;
   br.pre.log = true; G.v15.pre++;
-  voiceCall(team, `${vNames(team, [c])}下包，其他人先站好`);
+  voiceCall(team, `${vNames(team, [c])}下包，${br.ppStyle === 'out' ? '其他人退出去架' : '其他人先站好'}`);
   log(`${c.name} 去下包，${go.map(p => p.name).join('、')} 先去守包位${stay ? `，${stay.name} ${br.goal === 'front' ? '架着后半' : '看着他'}` : ''}`, 'call', team);
 }
