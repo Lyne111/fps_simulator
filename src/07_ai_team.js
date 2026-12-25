@@ -253,6 +253,7 @@ function attackTick(br, team) {
     if (!r.go.length) br.saving = true;
   }
   if (br.saving) return;
+  if (G.spike.state === 'dropped') fireTick(br, team, ps); // v15.2 去捡包的人遇到火
   if (dropAtk(br, team, ps, tl)) return; // v15 包掉了：先拿回来，别的都放一放
   carryTick(br, team, ps);
 
@@ -437,7 +438,7 @@ function attackTick(br, team) {
       if (p.role === 'entry') reqUtil(p, 'dash', null, G.time);
     }
     smokePushTick(br, team, ps); // 坚决突烟
-    fireTick(br, team, ps);
+    if (G.spike.state !== 'dropped') fireTick(br, team, ps);
     // v15 先清点，目标区域确认没人了再下包
     const carrier = G.spike.state === 'carried' ? byId(G.spike.carrier) : null;
     clearTick(br, team, ps, carrier, tl);

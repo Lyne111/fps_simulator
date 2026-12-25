@@ -55,6 +55,7 @@ function followTrade(m, k, victim) {
 // （试过血不够的人改走另一个入口：两张图上都要多走 7 秒以上，比等火灭还慢，没有用）
 const FIRE_LEFT = 50;      // 踩过去以后，血加甲至少还剩这么多
 const FIRE_STOP = 1.5;     // 点里还没有队友时，在火边最多停这么久
+const FIRE_CLIP = 1;       // 换下包点时，路上最多擦这么长的火边
 const fireGoing = p => G.time < (p.fireGo || 0);
 const pushing = p => following(p) || fireGoing(p) || goingIn(p); // 正在往里冲：不停下来备战、不分段、不静步
 // 直着走过去要掉多少血
@@ -73,37 +74,76 @@ function fireLen(p, path) {
   }
   return n;
 }
-// 没烧着、又走得过去（最多擦一下火边）的下包点里最近的
+// 没烧着、路上最多擦一下火边的下包点里最近的（人多半就站在火边，一格以内的擦边掉不到 10 血）
 function firePlant(br, c, left) {
   return plantList(br.site).filter(q => !inEnemyMolly({ x: q.x, y: q.y, team: c.team }) && (br.goal !== 'front' || q.half === 'f')).map(q => ({ q, path: findPath(c, q) }))
-    .filter(o => o.path && fireLen(c, o.path) < 1.2 && pathLen(c, o.path) / RULES.runSpeed < left).sort((a, b) => pathLen(c, a.path) - pathLen(c, b.path)).map(o => o.q)[0];
+    .filter(o => o.path && fireLen(c, o.path) < FIRE_CLIP && pathLen(c, o.path) / RULES.runSpeed < left).sort((a, b) => pathLen(c, a.path) - pathLen(c, b.path)).map(o => o.q)[0];
 }
+// v15.2 过不去的人在哪等：附近不在烟里、不挨着火、敌人看不到的掩体；能看着出口更好
+function fireSpot(p, m) {
+  const foes = contactsFor(p, 5), used = matesOf(p).filter(q => q.task && q.task.pos).map(q => q.task.pos);
+  let best = null;
+  for (const i of tilesNear(p, 7)) {
+    const w = WALK[i];
+    if (smokeCovers(w, p.team) || G.mollies.some(o => o.team !== p.team && D(o, w) < o.r + 0.8) || coverScore(w.x | 0, w.y | 0) < 1) continue;
+    if (used.some(u => D(u, w) < 1.3) || foes.some(e => losGrid(e.x, e.y, w.x, w.y))) continue;
+    const sc = travelDist(p, w) - Math.min(coverScore(w.x | 0, w.y | 0), 3) * 0.5 - (losGrid(w.x, w.y, m.x, m.y) ? 1.5 : 0);
+    if (!best || sc < best.sc) best = { x: w.x, y: w.y, sc };
+  }
+  if (!best || travelDist(p, best) > 8) return null;
+  const path = findPath(p, best);
+  return path && (inEnemyMolly(p) || fireLen(p, path) === 0) ? best : null;
+}
+// 火灭了、或者血够踩过去了：接着做原来的事
+function fireBack(br, team, p) {
+  const o = p.task.fireBk;
+  p.fireW = null; p.pathT = -9; p.mollyOut = null;
+  if (o.kind === 'pickup') { if (G.spike.state === 'dropped') setTask(p, { ...o, pos: P(G.spike.x, G.spike.y) }); else p.task.fireBk = null; return; }
+  p.task.fireBk = null;
+  if (o.kind === 'plant') { if (isCarrier(p) && br.site && !plantTask(br, team, p)) carryWait(br, team, p); return; }
+  setTask(p, { ...o, noCover: true });
+  if (br.phase === 'exec' && !isCarrier(p)) { p.pushFrom = G.time; p.pushUntil = G.time + 7; } // 路上的烟直接穿过去
+}
+// 开打以后的人，和掉包后去捡包的人
 function fireTick(br, team, ps) {
-  const ex = br.exec, S = SITES[br.site], now = G.time, go = [];
+  const ex = br.exec, S = br.site && SITES[br.site], now = G.time;
   for (const p of ps) {
-    const inF = inEnemyMolly(p), at = inF || (now - (p.waitSmokeT || -9) < 0.3 && (p.intent || '').includes('燃烧'));
+    const T = p.task, pick = !!T && (T.kind === 'pickup' || (T.fireBk && T.fireBk.kind === 'pickup'));
+    const inF = inEnemyMolly(p), bk = T && T.fireBk, m0 = bk && T.fireM;
+    const at = inF || m0 || (now - (p.waitSmokeT || -9) < 0.3 && (p.intent || '').includes('燃烧'));
     if (!at) { if (p.fireW && now - p.fireW.l > 1) p.fireW = null; continue; }
-    if (fireGoing(p) || p.saving || stalled(p) || !p.task || !p.task.pos || !ex.order.some(o => o.id === p.id && o.sent)) continue;
-    const m = inF || G.mollies.filter(q => q.team !== team).sort((a, b) => D(a, p) - D(b, p))[0];
+    if (m0 && !G.mollies.includes(m0)) { fireBack(br, team, p); continue; }
+    if (fireGoing(p) || p.saving || stalled(p) || !T || !T.pos || !(pick || (ex && ex.order.some(o => o.id === p.id && o.sent)))) continue;
+    const m = m0 || inF || G.mollies.filter(q => q.team !== team).sort((a, b) => D(a, p) - D(b, p))[0];
     if (!m) continue;
-    const w = p.fireW = p.fireW && p.fireW.m === m ? p.fireW : { m, t0: now, dec: null };
+    const w = p.fireW = p.fireW && p.fireW.m === m ? p.fireW : { m, t0: now };
     w.l = now;
-    if (w.dec) continue;
-    const mate = ps.some(q => q !== p && inRect(q, S.rect)), left = m.t1 - now;
-    if (!mate && !m.goT && left < 2) { w.dec = 'wait'; G.v15.fiWait++; continue; }
-    if (!mate && !m.goT && now - w.t0 < FIRE_STOP) continue;
-    const c = Math.min(fireCost(p, p.task.pos), left * UTIL.molly.dps); // 踩到一半就灭了的只算到灭
-    if (!isCarrier(p) && p.hp > 40 && p.hp + p.armor - c >= FIRE_LEFT) { // 背包的人不为抢节奏踩火
-      w.dec = 'go'; m.goT = now; G.v15.fiGo++; go.push(p);
+    const mate = !!S && ps.some(q => q !== p && inRect(q, S.rect)), left = m.t1 - now;
+    const watched = pick && dropThreats(team).some(t => t.known); // 对面架着包：不踩火去捡
+    if (!pick && !mate && !m.goT) {
+      if (left < 2) { if (!w.wait) { w.wait = true; G.v15.fiWait++; } continue; }
+      if (now - w.t0 < FIRE_STOP) continue;
+    }
+    // v15.2 每次重新算：火越烧越短，要掉的血越来越少（踩到一半就灭了的只算到灭）
+    const goal = bk ? bk.pos : T.pos, c = Math.min(fireCost(p, goal), left * UTIL.molly.dps);
+    if (!isCarrier(p) && !watched && p.hp > 40 && p.hp + p.armor - c >= FIRE_LEFT) { // 背包的人不为抢节奏踩火
+      if (bk) fireBack(br, team, p);
+      m.goT = now; G.v15.fiGo++;
       p.fireGo = now + c / UTIL.molly.dps + 1; p.mollyOut = null; p.pathT = -9;
-      if (!m.log) { m.log = true; log(`${p.name} 前面的火还要烧 ${Math.ceil(left)} 秒，${mate ? '队友已经在点里了' : '不能一直等'}，血够，直接踩过去`, 'call', team); sayOnce(team, p, '我踩火进', 'self', 'fire', 6); }
+      if (!m.log) { m.log = true; log(`${p.name} 前面的火还要烧 ${Math.ceil(left)} 秒，${pick ? '附近没人看着包' : mate ? '队友已经在点里了' : '不能一直等'}，血够，直接踩过去`, 'call', team); sayOnce(team, p, pick ? '我踩火去捡' : '我踩火进', 'self', 'fire', 6); }
       continue;
     }
-    if (isCarrier(p) && inF) continue; // 先退出来再想
-    // 下包点被烧着：不等它灭，换一个没烧着的点下
-    const q = isCarrier(p) && p.task.kind === 'plant' && inEnemyMolly({ ...p.task.pos, team }) ? firePlant(br, p, left) : null;
-    if (q && plantTask(br, team, p, q)) { p.fireW = null; p.mollyOut = null; p.pathT = -9; G.v15.fiMove++; log(`${p.name} 的下包点被火封住，还要烧 ${Math.ceil(left)} 秒 → 换个位置下`, 'call', team); sayOnce(team, p, '这里有火，我换个位置下', 'spike', 'fire', 6); continue; }
-    w.dec = 'stay'; G.v15.fiStay++; // 血不够、背着包又没别的点：等它灭
+    if (bk || (isCarrier(p) && inF)) continue; // 已经退出来在等了；背包的人先退出来再想
+    // 下包点或者路被烧着：不等它灭，换一个走得过去的点下
+    const q = isCarrier(p) && T.kind === 'plant' ? firePlant(br, p, left) : null;
+    if (q && plantTask(br, team, p, q)) { p.task.dry = true; p.fireClip = now + 1.5; p.fireW = null; p.mollyOut = null; p.pathT = -9; G.v15.fiMove++; noteMove(p); log(`${p.name} 去下包的路被火封住，还要烧 ${Math.ceil(left)} 秒 → 换个位置下`, 'call', team); sayOnce(team, p, '这里有火，我换个位置下', 'spike', 'fire', 6); continue; }
+    if (!w.stay) { w.stay = true; G.v15.fiStay++; } // 血不够、背着包又没别的点：等它灭
+    // v15.2 还要烧一阵：不站在火边，退到掩体后等，灭了马上接着走
+    if (left > 2.5 && now - w.t0 >= FIRE_STOP && !w.back && !canSeeAnyEnemy(p)) {
+      w.back = true;
+      const h = fireSpot(p, m);
+      if (h) { setTask(p, goTask(h, m, '火没灭，在掩体后等', 'run', { noCover: true, fireBk: T, fireM: m, drop: T.drop, clr: isCarrier(p) ? 'carry' : undefined })); G.v15.fiBack++; }
+    }
   }
 }
 
@@ -154,9 +194,22 @@ function smokePushTick(br, team, ps) {
     log(`${zoneName(p.smW.sm.x, p.smW.sm.y)} 的烟还没散，不等了，${L.map(q => q.name).join('、')} ${L.length > 1 ? '一起' : ''}穿烟进点`, 'call', team);
     break;
   }
+  // v15.2 背包的人去下包、点里没有队友：也不一直停在烟边。只剩他自己停 1.5 秒，还有队友就多等一会儿
+  const c = ps.find(p => isCarrier(p));
+  if (c && c.task && c.task.kind === 'plant' && now - (c.waitSmokeT || -9) < 0.3 && c.intent === '等烟散' && !(now < (c.pushUntil || 0)) && !stalled(c)) {
+    if (!c.smW || now - c.smW.l > 1) c.smW = { t0: now };
+    c.smW.l = now;
+    if (now - c.smW.t0 >= SMOKE_STOP * (ps.length > 1 ? 2 : 1)) {
+      const at = c.util.flash > 0 && !c.utilReq.length && siteFlash(c, br.site, flashFoes(c, S.center));
+      if (at && !utilClash(c, { type: 'flash', at })) reqUtil(c, 'flash', at, now);
+      c.pushFrom = now + (at && c.utilReq.length ? 0.5 : 0.1); c.pushUntil = now + 7; c.pushGo = false; c.pathT = -9; c.smW = null; G.v15.smCar++;
+      log(`${c.name} ${ps.length > 1 ? '等不到烟散' : '只剩自己，等烟散只会等来回防'} → 带包穿烟去下`, 'call', team);
+      sayOnce(team, c, '不等了，我穿烟下包', 'self', 'smcar', 6);
+    }
+  }
   const P0 = ex.push;
-  if (!P0) return;
   for (const p of ps) if (p.pushFrom && now >= p.pushFrom && !p.pushGo) { p.pushGo = true; p.pathT = -9; }
+  if (!P0) return;
   const lead = byId(P0.lead);
   if (lead.alive && !P0.dashed && lead.util.dash > 0 && now >= lead.pushFrom && D(lead, P0.sm) < P0.sm.r + 1.6) { P0.dashed = true; reqUtil(lead, 'dash', null, now); }
 }

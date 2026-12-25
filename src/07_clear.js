@@ -47,11 +47,13 @@ function plantSpot(br, team, c, any) {
   if (!L.length) L = A;
   const ok = L.filter(safe), pool = ok.length ? ok : any ? A.filter(safe).concat(L).slice(0, 4) : [];
   const thr = q => contactsOf(team, 6).reduce((m, e) => Math.min(m, D(e, q)), 99);
-  const cost = q => travelDist(c, q) - Math.min(thr(q), 10) * 0.6 + (!any && q.bad ? RULES.runSpeed * 2 : 0);
+  const burn = q => { const m = inEnemyMolly({ x: q.x, y: q.y, team }); return m ? (m.t1 - G.time) * RULES.runSpeed : 0; }; // v15.2 正烧着的点，等它灭的时间也算进去
+  const cost = q => travelDist(c, q) - Math.min(thr(q), 10) * 0.6 + (!any && q.bad ? RULES.runSpeed * 2 : 0) + burn(q);
   return pool.map(q => ({ q, sc: cost(q) })).sort((a, b) => a.sc - b.sc).map(o => o.q)[0] || null;
 }
 // 唯一下达下包任务的地方。spot 不给就自己挑；返回 false = 还不能下
 function plantTask(br, team, c, spot) {
+  if (!spot && c.task && c.task.fireBk) return true; // v15.2 正在掩体后等火灭，灭了自己会去
   const skip = clearSkip(br, team, c);
   if (!skip && !siteClear(br, team, br.goal)) return false;
   const q = spot || plantSpot(br, team, c, !!skip);

@@ -69,7 +69,7 @@ function ensurePath(p, pos) {
     NAV_FIRE = true;
     // 路被敌方的烟或火封住：绕路要多跑很远、或者绕过去比等它散掉还久，就走原路，到边上等（stepMove 会停），不绕半张图再折回来
     // v14.1 烟和火一起判断：两样同时封路时，只看其中一样会以为没有原路可走
-    const bySmoke = NAV_TEAM >= 0 && G.smokes.some(sm => sm.on && sm.team !== p.team), byFire = G.mollies.some(m => m.team !== p.team) && !inEnemyMolly(p) && !mollyUrgent(p);
+    const bySmoke = NAV_TEAM >= 0 && G.smokes.some(sm => sm.on && sm.team !== p.team), byFire = G.mollies.some(m => m.team !== p.team) && !inEnemyMolly(p) && !mollyUrgent(p) && !(p.task && p.task.dry); // v15.2 换了下包点的：照绕开火的路走
     if (p.path && (bySmoke || byFire)) {
       if (bySmoke) NAV_TEAM = -1;
       NAV_FIRE = !byFire;
@@ -106,7 +106,7 @@ function pathLenP(path) { let l = 0; for (let i = 1; i < path.length; i++) l += 
 // 前面这一步要不要踩进敌方燃烧区：不急就在边上等它烧完
 // v14.2 要不要踩火只在这里定：血够才踩，踩进去了就走到底（以前"踩"和"躲"各判各的，会在火边来回抖）
 function mollyUrgent(p) {
-  if (fireGoing(p)) return true; // v15.1 开打后决定踩过去
+  if (fireGoing(p) || G.time < (p.fireClip || 0)) return true; // v15.1 开打后决定踩过去；v15.2 换下包点时擦过火边
   if (!mollyLate(p)) return false;
   if (p.hp > 40) p.mollyThru = G.time;
   return G.time - (p.mollyThru || -9) < 1.5;
