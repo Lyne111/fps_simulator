@@ -67,8 +67,8 @@ function initAttack(br, team) {
     br.fakeAt = rr(28, 46) * slow;
     br.decideBy = rr(38, 62) * slow;
     br.lateCall = false; br.waitLog = false; }
-  // 携包者：哨卫/控场优先
-  const carrier = roleP(ps, 'sent') || roleP(ps, 'ctrl') || ps[ps.length - 1];
+  // v15.5 侦察带包；哨卫去中路卡回防、拿信息
+  const carrier = roleP(ps, 'init') || roleP(ps, 'ctrl') || roleP(ps, 'sent') || ps[ps.length - 1];
   G.spike = { state: 'carried', carrier: carrier.id, x: carrier.x, y: carrier.y, site: null, plantT: 0, defProg: 0, defuser: null };
   br.lurker = null;
   const S = SITES[br.site];
@@ -78,6 +78,7 @@ function initAttack(br, team) {
     br.phase = 'gather'; br.gatherT = 0;
   } else if (br.plan === 'exec' || br.plan === 'split') {
     assignGroups(br, ps, br.plan === 'split' ? 2 : 0);
+    if (br.plan === 'exec') { const s = roleP(ps, 'sent'); if (s && s !== carrier && ps.length >= 4) { br.groups.main = br.groups.main.filter(i => i !== s.id); br.groups.link = [s.id]; setTask(s, rallyFor(s, S.entries.link.staging, 0, MID.choke, `看住中路，再从${S.entries.link.name}进`, 'auto')); } }
     br.phase = 'gather'; br.gatherT = 0;
   } else if (br.plan === 'fake') {
     // 假打：两人带道具去另一个点跑动出声，其余人静步摸到真正要打的点
@@ -93,6 +94,7 @@ function initAttack(br, team) {
     const spots = shuffle(['Amain', 'Bmain', 'mid', rng() < 0.5 ? 'Awin' : 'Bgar']);
     const order = [...ps].sort((a, b) => (a.role === 'entry' ? -1 : 0) - (b.role === 'entry' ? -1 : 0));
     order.splice(order.indexOf(carrier), 1); // v15 背包的人不占控图位，最后安排在队友身后
+    { const s = order.findIndex(p => p.role === 'sent'), m = spots.indexOf('mid'); if (s >= 0 && s < 4) [spots[s], spots[m]] = [spots[m], spots[s]]; }
     const usedSpots = [];
     order.forEach((p, i) => {
       const k = i < 4 ? spots[i] : (rng() < 0.5 ? 'Amain' : 'Bmain');
@@ -106,7 +108,8 @@ function initAttack(br, team) {
     // 侦察者开局探点
     const ini = roleP(ps, 'init');
     if (ini && rng() < 0.35) {
-      const z = ini.ctrlZone === 'Bmain' || ini.ctrlZone === 'Bgar' ? 'B' : ini.ctrlZone === 'mid' ? pick(['A', 'B']) : 'A';
+      const lead = ini.task && ini.task.carry != null ? byId(ini.task.carry) : ini;
+      const z = lead.ctrlZone === 'Bmain' || lead.ctrlZone === 'Bgar' ? 'B' : lead.ctrlZone === 'mid' ? pick(['A', 'B']) : 'A';
       reqUtil(ini, 'recon', SITES[z].recon, G.time + rr(14, 22)); // 决策窗口前探点，信息还新鲜
     }
     const lurk = ps.find(p => p.ctrlZone === 'Awin' || p.ctrlZone === 'Bgar');
@@ -200,6 +203,7 @@ function assignGroups(br, ps, nLink, team = G.atk) {
   const sorted = [...ps].sort((a, b) =>
     (travelDist(a, S.entries.link.staging) - travelDist(a, S.entries.main.staging)) -
     (travelDist(b, S.entries.link.staging) - travelDist(b, S.entries.main.staging)));
+  if (nLink > 0) sorted.sort((a, b) => (b.role === 'sent' && !isCarrier(b)) - (a.role === 'sent' && !isCarrier(a))); // v15.5 哨卫走中路
   const link = nLink > 0 ? sorted.slice(0, Math.min(nLink, ps.length - 1)) : [];
   const main = sorted.filter(p => !link.includes(p));
   br.groups = { main: main.map(p => p.id), link: link.map(p => p.id) };
@@ -445,7 +449,9 @@ function attackTick(br, team) {
     // 去下包的路上点里又冒出人（看到的，不是脚步）：先停下来等队友打掉
     if (carrier && carrier.alive && !carrier.planting && ps.length > 1 && carrier.task && carrier.task.kind === 'plant' && D(carrier, carrier.task.pos) > 2 && G.time - (carrier.clrT || -9) > 4 && !canSeeAnyEnemy(carrier)
       && contactsOf(team, 1).some(c => c.src !== 'heard' && inGoal(br.site, br.goal, c)) && !clearSkip(br, team, carrier)) { G.v15.halt++; carryWait(br, team, carrier); }
+    if (passTick(br, team, ps, carrier)) return; // v15.5 让血少的人下
     fakeTick(br, team, ps, carrier); // v15.3 要不要先假埋
+    spotTick(br, team, carrier);
     if (carrier && carrier.alive && lead && !fakeOn(br) && !carrier.planting && (!carrier.task || carrier.task.kind !== 'plant') && (inRect(carrier, S.rect) || G.time > ex.goAt + 2) && ex.order.some(e => e.id === carrier.id && e.sent)
       && !plantTask(br, team, carrier) && !canSeeAnyEnemy(carrier) && !(carrier.task && carrier.task.clr && G.time - (carrier.clrT || -9) < 4)) carryWait(br, team, carrier);
     if (!fakeOn(br)) preTick(br, team, ps, carrier); // v15.0 有人去下包，其他人先去守包位
@@ -526,7 +532,7 @@ function startExecute(br, team) {
   if (!rush) linkBlind(team, S, linkGroup, now);
   const goAt = now + (rush ? 0.9 : 1.4);
   // 进点位置：分散到包点各处
-  const spots = shuffle(CLEAR_PTS[br.site].slice(0, 9)).concat(S.plantSpots);
+  const spots = shuffle(CLEAR_PTS[br.site].slice(0, 9)).concat(S.plantSpots); // 这里只当进点要看的位置用
   // v13.7 头两个人去的位置至少隔开 4 格，不看同一个角度
   { const j = spots.findIndex((q, i) => i > 0 && D(q, spots[0]) >= 4); if (j > 1) [spots[1], spots[j]] = [spots[j], spots[1]]; }
   const order = [];

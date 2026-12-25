@@ -448,10 +448,9 @@ function playerUpdate(p) {
     const dm = !p.planting && !p.defusing && !(p.jig && peekHides(p, tgt)) && now - (p.swT || -9) > 1.5 ? duelMove(p, tgt) : null;
     // 下包中看到人：对方没发现我且不近，或者快下完、有队友掩护 → 继续下
     if (p.planting) {
-      const spotted = tgt.spot[p.id] && tgt.spot[p.id].vis;
-      const cover = alive(p.team).some(q => q !== p && D(q, p) < 8 && q.spot[tgt.id] && q.spot[tgt.id].vis);
-      const keep = !fakeOn(G.brains[p.team]) && ((!spotted && D(p, tgt) > 7) || (p.plantProg > 2.6 && (cover || D(p, tgt) > 10)) || (p.plantProg > 3.4));
-      if (!keep) { p.planting = false; p.plantProg = 0; p.plCutT = now; G.rinfo.plantCancel = (G.rinfo.plantCancel || 0) + 1; }
+      const keep = fakeOn(G.brains[p.team]) ? '' : keepPlant(p, tgt), kk = G.round + ':' + tgt.id;
+      if (keep) { if (p.keepK !== kk) { p.keepK = kk; G.v15.kpGo[keep] = (G.v15.kpGo[keep] || 0) + 1; if (keep !== '他没发现我') log(`${p.name} 下包时看见 ${tgt.name}，${keep} → 继续下`, 'call', p.team); } }
+      else { if (!fakeOn(G.brains[p.team])) { G.v15.kpCut++; p.recut = G.round; log(`${p.name} 下包时看见 ${tgt.name}，没人帮忙、他能打到我 → 停手先打`, 'call', p.team); } p.planting = false; p.plantProg = 0; p.plCutT = now; G.rinfo.plantCancel = (G.rinfo.plantCancel || 0) + 1; }
     }
     if (p.defusing && !defuseCommit(p)) stopDefuse(p);
     const nVis = visibleEnemyCount(p);
@@ -617,7 +616,7 @@ function playerUpdate(p) {
           if (curTask(p) && !p.jig) {
             const t = curTask(p);
             const d = D(p, t.pos);
-            if (t.kind === 'plant' && d < 0.5 && isPlantable(p.x, p.y) && G.spike.carrier === p.id && !(now - (p.plCutT || -9) < 1) && plantGate(p) && fakeGate(p)) {
+            if (t.kind === 'plant' && d < 0.5 && isPlantable(p.x, p.y) && G.spike.carrier === p.id && !(now - (p.plCutT || -9) < 0.3) && plantGate(p) && fakeGate(p) && coverGate(G.brains[p.team], p)) {
               p.planting = true; p.plantProg = 0; p.intent = '下包中'; if (alive(p.team).length > 1 && !fakeOn(G.brains[p.team])) sayOnce(p.team, p, '我下包，看着我', 'spike', 'plant', 8);
               p.tapT = -9;
             } else if (t.kind === 'defuse' && D(p, G.spike) < 0.9 && G.spike.state === 'planted') {
@@ -744,6 +743,7 @@ function plantSpike(p) {
   p.stats.plants++;
   G.planted = true;
   { const f = G.brains[p.team].fake; if (f && f.none) G.v15.fkPl++; }
+  if (p.recut === G.round) G.v15.kpRe++;
   if (G.brains[p.team].didReset) G.v13.reset.plant++;
   say(p.team, p, '包下了', 'spike');
   log(`${p.name} 在 ${site} 点安放了炸弹`, 'spike', p.team);

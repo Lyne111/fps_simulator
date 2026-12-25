@@ -13,7 +13,8 @@ const goalName = (br) => br.goal === 'front' ? `${br.site} 点前半` : `${br.si
 function setGoal(br, team, ps) {
   const nD = alive(1 - team).length, tl = timeLeft(), k = contactsOf(team, 8).filter(c => !c.anon && inGoal(br.site, 'full', c));
   const back = k.length >= 2 && k.every(c => halfAt(c.x, c.y) === 'b');
-  const why = ps.length < nD ? `人少（${ps.length}v${nD}）` : back ? '对面都缩在后半' : tl < attackNeed(br, team, ps) + 10 ? `只剩 ${Math.ceil(tl)} 秒` : '';
+  // v15.5 人多、时间够才去拿后点；不要后点就下后点看不见的包。这个点没有后点看不见的位置时，人数持平也去拿
+  const why = ps.length < nD ? `人少（${ps.length}v${nD}）` : back ? '对面都缩在后半' : tl < attackNeed(br, team, ps) + 10 ? `只剩 ${Math.ceil(tl)} 秒` : ps.length === nD && !noBackSpot(br.site) ? `人数持平（${ps.length}v${nD}）` : '';
   br.goal = why ? 'front' : 'full'; br.clr = null;
   G.v15[why ? 'gFront' : 'gFull']++;
   return why;
@@ -39,34 +40,33 @@ function siteClear(br, team, goal) {
   if (acc.all && acc.oldest > G.time - 4 && !acc.pts.some(inside)) return true;
   return ps.some(p => inRect(p, SITES[br.site].rect)) && clrFrac(br, team, goal) <= CLR_OK[goal];
 }
-// 下包点：只要前半就下在前半；最近知道的敌人看不到。挑近的；不赶时间就避开明显不好的点，最多多走两秒
-function plantSpot(br, team, c, any) {
-  const recent = contactsOf(team, 4), A = plantList(br.site);
-  const safe = q => recent.every(e => !losGrid(e.x, e.y, q.x, q.y) || smokeBlocks(e.x, e.y, q.x, q.y));
-  let L = A.filter(q => br.goal !== 'front' || q.half === 'f');
-  if (!L.length) L = A;
-  const ok = L.filter(safe), pool = ok.length ? ok : any ? A.filter(safe).concat(L).slice(0, 4) : [];
-  const thr = q => contactsOf(team, 6).reduce((m, e) => Math.min(m, D(e, q)), 99);
-  const burn = q => { const m = inEnemyMolly({ x: q.x, y: q.y, team }); return m ? (m.t1 - G.time) * RULES.runSpeed : 0; }; // v15.2 正烧着的点，等它灭的时间也算进去
-  const cost = q => travelDist(c, q) - Math.min(thr(q), 10) * 0.6 + (!any && q.bad ? RULES.runSpeed * 2 : 0) + burn(q);
-  return pool.map(q => ({ q, sc: cost(q) })).sort((a, b) => a.sc - b.sc).map(o => o.q)[0] || null;
-}
+// 下包点按图权挑（07_spot.js）
+const plantSpot = (br, team, c, any) => { const o = plantPick(br, team, c, any); return o && o.q; };
 // 唯一下达下包任务的地方。spot 不给就自己挑；返回 false = 还不能下
 function plantTask(br, team, c, spot) {
   if (fakeOn(br)) return true; // v15.3 正在假埋
   if (!spot && c.task && c.task.fireBk) return true; // v15.2 正在掩体后等火灭，灭了自己会去
   const skip = clearSkip(br, team, c);
   if (!skip && !siteClear(br, team, br.goal)) return false;
-  const q = spot || plantSpot(br, team, c, !!skip);
-  if (!q) return false;
+  const o = spot ? { q: spot.vis ? spot : plantAt(br.site, spot), side: '', clean: true } : plantPick(br, team, c, !!skip);
+  if (!o) return false;
+  const q = o.q;
+  // v15.5 前半没有后点看不见的位置，人不比对面少、时间也够：先去拿后点（一回合一次）
+  if (!skip && !spot && br.goal === 'front' && q.back > BACK_OK && br.upR !== G.round && alive(team).length >= alive(1 - team).length && timeLeft() > attackNeed(br, team, alive(team)) + 14) {
+    br.upR = G.round; br.goal = 'full'; br.clr = null; G.v15.goalUp++;
+    voiceCall(team, '这里会被后点看到，先把后点拿下来');
+    log(`${br.site} 点前半能下的位置都会被后点看到，时间还够 → 先拿后点再下`, 'call', team);
+    if (!siteClear(br, team, 'full')) return false;
+  }
   const lab = skip ? `去下包（${skip}）` : '去下包', mates = alive(team).filter(p => p !== c);
-  br.ppStyle = outWhy(team, q, br.site, mates, mates.length + 1, alive(1 - team).length) ? 'out' : 'in';
+  br.ppStyle = o.side = o.side || outWhy(team, q, br.site, mates, mates.length + 1, alive(1 - team).length) || 'in';
+  if (br.spR !== G.round) { br.spR = G.round; G.v15[spotExp(team, q) <= EXP_OK ? 'spClean' : 'spOpen']++; }
   if (!(br.clr && br.clr.said)) {
     (br.clr = br.clr || {}).said = true;
     if (skip) G.v15.skip++; else {
       G.v15[br.goal === 'front' ? 'okFront' : 'okFull']++;
       sayOnce(team, c, `${br.goal === 'front' ? '前面' : '点里'}没人了，我下包`, 'spike', 'clr', 8);
-      log(`${goalName(br)} 确认没人 → ${c.name} 去下包${mates.length ? `：${plantWhy(br, c, q)}` : ''}`, 'call', team);
+      log(`${goalName(br)} 确认没人 → ${c.name} 去下包${mates.length ? `：${plantWhy(br, team, c, o)}` : ''}`, 'call', team);
     }
   }
   setTask(c, { kind: 'plant', pos: P(q.x, q.y), aim: null, mode: 'run', label: lab });

@@ -141,7 +141,7 @@ function cmdAttack(br, team, ps, k, zn) {
   if (br.phase !== 'exec' || k.cls !== 'one' || G.spike.state !== 'carried') return null;
   const c = byId(G.spike.carrier), S = SITES[br.site];
   if (!c.alive || c.planting || canSeeAnyEnemy(c) || D(c, S.center) > 14 || D(k.c, S.center) > 24 || ps.length < 2) return null;
-  const spot = plantList(br.site).filter(q => k.pts.every(e => !losGrid(e.x, e.y, q.x, q.y))).sort((a, b) => travelDist(c, a) - travelDist(c, b))[0];
+  const spot = plantList(br.site).filter(q => (br.goal !== 'front' || q.half === 'f') && k.pts.every(e => !losGrid(e.x, e.y, q.x, q.y))).sort((a, b) => travelDist(c, a) - travelDist(c, b))[0];
   if (!spot || runT(c, spot) > 6 || (!clearSkip(br, team, c) && !siteClear(br, team, br.goal))) return null;
   const r = holdOn(ps.filter(p => p !== c), k.c, spot, ppCands(spot, br.site), zn, null, []);
   if (!r.n) return null;
