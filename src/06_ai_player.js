@@ -743,7 +743,7 @@ function plantSpike(p) {
   Object.assign(G.spike, { state: 'planted', carrier: -1, x: p.x, y: p.y, site, plantT: G.time, defProg: 0, defuser: null });
   p.stats.plants++;
   G.planted = true;
-  { const f = G.brains[p.team].fake; if (f && !f.out) G.v15.fkPl++; }
+  { const f = G.brains[p.team].fake; if (f && f.none) G.v15.fkPl++; }
   if (G.brains[p.team].didReset) G.v13.reset.plant++;
   say(p.team, p, '包下了', 'spike');
   log(`${p.name} 在 ${site} 点安放了炸弹`, 'spike', p.team);

@@ -261,7 +261,7 @@ function fakeTick(br, team, ps, c) {
     const rush = !out && fakeRush(team, br.site, f.spot);
     if (out && now - f.t < 6) return;
     if (now - f.t < FAKE_AIM && !rush) return;
-    if (!f.out) { G.v15.fkNone++; if (rush) G.v15.fkRush++; }
+    if (!f.out) { f.none = true; G.v15.fkNone++; if (rush) G.v15.fkRush++; }
     fakeEnd(br, team, c, f.out ? '' : rush ? `听到有人回防 → ${c.name} 马上真埋` : `假埋没人出来 → ${c.name} 马上真埋`);
     if (!f.out) sayOnce(team, c, '没人出来，我真埋了', 'spike', 'fake', 6);
   }
