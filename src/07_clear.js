@@ -60,7 +60,7 @@ function plantTask(br, team, c, spot) {
   }
   const lab = skip ? `去下包（${skip}）` : '去下包', mates = alive(team).filter(p => p !== c);
   br.ppStyle = o.side = o.side || outWhy(team, q, br.site, mates, mates.length + 1, alive(1 - team).length) || 'in';
-  if (br.spR !== G.round) { br.spR = G.round; if (br.goal === 'front') G.v15[q.back <= BACK_OK ? 'bkHid' : 'bkSee']++; G.v15[spotExp(team, q) <= EXP_OK ? 'spClean' : 'spOpen']++; }
+  if (br.spR !== G.round) { br.spR = G.round; if (br.goal === 'front') G.v15[q.back <= BACK_OK ? 'bkHid' : 'bkSee']++; G.v15[spotExp(team, q, o.side) <= EXP_OK ? 'spClean' : 'spOpen']++; }
   if (!(br.clr && br.clr.said)) {
     (br.clr = br.clr || {}).said = true;
     if (skip) G.v15.skip++; else {

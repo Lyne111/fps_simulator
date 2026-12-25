@@ -24,15 +24,15 @@ const noBackSpot = site => !plantList(site).some(q => q.half === 'f' && q.back <
 
 // ---- 看得到这个格子、又没确认安全的地方 ----
 // 目标区域本身已经清过，剩下的零星格子不算
-const expTile = (br, dirt, q, i) => dirt[i] && D(WALK[i], q) < 26 && !(TILE_CZ[i] >= 0 && CZ[TILE_CZ[i]].site === br.site && (br.goal === 'full' || CZ[TILE_CZ[i]].half === 'f'));
-function spotExp(team, q) {
+const expTile = (br, dirt, q, i, side) => dirt[i] && !(side && side !== 'in' && TILE_CZ[i] >= 0 && CZ[TILE_CZ[i]].k === br.site + side) && D(WALK[i], q) < 26 && !(TILE_CZ[i] >= 0 && CZ[TILE_CZ[i]].site === br.site && (br.goal === 'full' || CZ[TILE_CZ[i]].half === 'f'));
+function spotExp(team, q, side) { // side：下完要守的那一侧，本来就要看得到，不算
   const dirt = G.ctl.T[team].dirt, br = G.brains[team]; let n = 0;
-  for (const i of q.vis) if (expTile(br, dirt, q, i)) n++;
+  for (const i of q.vis) if (expTile(br, dirt, q, i, side)) n++;
   return n;
 }
-function expZones(team, q) {
+function expZones(team, q, side) {
   const dirt = G.ctl.T[team].dirt, br = G.brains[team], m = {};
-  for (const i of q.vis) if (TILE_CZ[i] >= 0 && expTile(br, dirt, q, i)) { const n = CZ[TILE_CZ[i]].n; m[n] = (m[n] || 0) + 1; }
+  for (const i of q.vis) if (TILE_CZ[i] >= 0 && expTile(br, dirt, q, i, side)) { const n = CZ[TILE_CZ[i]].n; m[n] = (m[n] || 0) + 1; }
   return Object.keys(m).filter(k => m[k] >= 3).sort((a, b) => m[b] - m[a]);
 }
 const EXP_OK = 4;
@@ -57,7 +57,9 @@ function plantPick(br, team, c, any) {
   // 下完退到点外：那条路在自己手里，外面看得见包
   for (const o of top) {
     const s = !any && mates.length && nA === nD ? outWhy(team, o.q, site, mates, nA, nD) : '';
-    o.side = s || 'in'; o.s = sc(o) + (s ? -1.5 : 0) + (o.q.sees && plantHide(o.q, site) > 0.23 ? 4 : 0);
+    o.side = s || 'in';
+    if (s) { const e = spotExp(team, o.q, s); o.bad -= (o.exp - e) * 0.25; o.clean = o.clean || (e <= EXP_OK && !(front && o.q.back > BACK_OK) && safe(o.q)); }
+    o.s = sc(o) + (s ? -1.5 : 0) + (o.q.sees && plantHide(o.q, site) > 0.23 ? 4 : 0);
   }
   top.sort((a, b) => a.s - b.s);
   top[0].noHid = front && !L.some(o => o.q.back <= BACK_OK); // 现在能用的格子后点都看得到
@@ -84,30 +86,42 @@ const placeName = q => { const z = TILE_CZ[WIDX[(q.y | 0) * MW + (q.x | 0)]]; re
 const comeName = q => q.back ? '后点' : placeName(q);
 const covFree = p => p.alive && p.task && p.task.kind === 'go' && !p.task.lurk && !p.task.drop && !p.task.cmd && !p.task.fk && !p.task.stop && !canSeeAnyEnemy(p) && !p.chase && !stalled(p) && G.time - p.lastShotT > 0.8 && !(p.trade && G.time < p.trade.until);
 // 每个方向派一个人架住：两秒多能走到、看得到那里的掩体
-function planCover(br, team, c, ps, spot) {
-  const L = comeFrom(team, br, spot), out = [], used = [P(spot.x, spot.y)];
+function planCover(br, team, c, ps, spot, L = comeFrom(team, br, spot), used = [P(spot.x, spot.y)]) {
+  const out = [];
   let free = ps.filter(p => p !== c && covFree(p) && D(p, spot) < 18);
   for (const ex of L) {
     let best = null;
-    for (const p of free) for (const i of tilesNear(p, 7)) {
+    for (const p of free) for (const i of tilesNear(p, 9)) {
       const w = WALK[i], d = D(w, ex);
       if (d < 3 || d > 18 || !losGrid(w.x, w.y, ex.x, ex.y) || used.some(u => D(u, w) < 1.8) || crowdScore(w.x | 0, w.y | 0) > 5) continue;
       const sc = travelDist(p, w) - Math.min(coverScore(w.x | 0, w.y | 0), 2) * 1.2 + (isHurt(p) ? 3 : 0);
       if (!best || sc < best.sc) best = { p, q: P(w.x, w.y), sc };
     }
-    if (!best || runT(best.p, best.q) > 2.6) continue;
+    if (!best || runT(best.p, best.q) > 3.2) continue;
     used.push(best.q); free = free.filter(p => p !== best.p);
     out.push({ p: best.p, q: best.q, ex });
   }
   return { dirs: L, items: out };
 }
-// 主要方向架好了没有；最多等两秒
+// v15.6 有方向空着（没派到人、倒下了、被叫走了）：有空的人就补上，守包位往后放
+function coverFill(br, team, c, ps, spot) {
+  const v = br.cov;
+  if (!v || c.planting || G.time - v.rt < 0.5) return;
+  v.rt = G.time;
+  v.W = v.W.filter(o => { const q = byId(o.id); return q.alive && q.task && q.task.cv; });
+  const miss = v.dirs.filter(d => !v.W.some(o => o.ex === d));
+  if (!miss.length) return;
+  const cv = planCover(br, team, c, ps.filter(p => p.task && !p.task.cv), spot, miss, [P(spot.x, spot.y), ...v.W.map(o => byId(o.id).task.pos)]);
+  for (const o of cv.items) { v.W.push({ id: o.p.id, ex: o.ex }); G.v15.cvFill++; coverTask(o); }
+}
+const coverTask = o => setTask(o.p, goTask(o.q, o.ex, `架${o.ex.back ? '' : '住 '}${comeName(o.ex)}`, 'run', { noCover: true, hold: true, pre: true, cv: true, ris: [] }));
+// 会来人的方向架好了没有；最多等两秒，后点（或者最要紧的方向）还没人到位再多等一秒
 function coverGate(br, p) {
   const v = br.cov;
   if (!v || !v.W.length || clearSkip(br, p.team, p)) return true;
   if (!v.t0) v.t0 = G.time;
-  const w = byId(v.W[0].id), ok = !w.alive || !w.task || !w.task.cv || D(w, w.task.pos) < 0.8;
-  if (!ok && G.time - v.t0 < 2) return false;
+  const at = o => { const q = byId(o.id); return q.alive && q.task && q.task.cv && D(q, q.task.pos) < 0.8; }, w = G.time - v.t0;
+  if (w < 2 ? !v.W.every(at) : w < 3 && !v.W.some(at)) return false;
   if (!v.done) { v.done = true; G.v15.cvN++; G.v15.cvY += v.W.filter(o => { const q = byId(o.id); return q.alive && q.task && q.task.cv && D(q, q.task.pos) < 1; }).length; G.v15.cvD += v.n; }
   return true;
 }
@@ -142,12 +156,18 @@ function keepPlant(p, t) {
 
 // ---- 交包：附近有人血更低，让他下，血多的人架枪 ----
 const PASS_HP = 25;
+// 路上有敌方的烟或火要等，来不及
+const passPath = (q, c) => {
+  const path = findPath(q, c);
+  if (!path || fireLen(q, path) > 0) return false;
+  return !G.smokes.some(s => s.on && s.team !== q.team && path.some((w, i) => { const a = i ? path[i - 1] : q; return segDist(s.x, s.y, a.x, a.y, w.x, w.y) < s.r + 0.3; }));
+};
 function passTick(br, team, ps, c) {
   const now = G.time, k = br.pass;
   if (!k || k.r !== G.round) {
     if (!c || !c.alive || c.planting || !c.task || c.task.kind !== 'plant' || br.fake || canSeeAnyEnemy(c) || ps.length < 2) return false;
     if (timeLeft() < runT(c, c.task.pos) + RULES.plantTime + 12 || contactsOf(team, 3).some(f => D(f, c) < 14 || inRect(f, SITES[br.site].rect))) return false;
-    const b = ps.filter(q => q !== c && q.role !== 'awp' && q.hp <= c.hp - PASS_HP && covFree(q) && travelDist(q, c) <= 8).sort((x, y) => x.hp - y.hp)[0];
+    const b = ps.filter(q => q !== c && q.role !== 'awp' && q.hp < 70 && q.hp <= c.hp - PASS_HP && covFree(q) && !q.task.cv && travelDist(q, c) <= 8 && passPath(q, c)).sort((x, y) => x.hp - y.hp)[0];
     if (!b) return false;
     br.pass = { r: G.round, a: c.id, b: b.id, t: now, st: 'go' };
     G.v15.pass++;
@@ -172,4 +192,26 @@ function passTick(br, team, ps, c) {
   br.pre = null; br.cov = null;
   if (!plantTask(br, team, b)) carryWait(br, team, b);
   return true;
+}
+
+// ---- v15.6 停手以后：对方缩回去了不马上接着下，先架住他会出来的地方 ----
+const CUT_HOLD = 1.8;
+function cutHold(p) {
+  const k = p.cutK, now = G.time;
+  if (!k) return false;
+  const e = byId(k.id);
+  if (k.r !== G.round || !e.alive || now > k.until || timeLeft() < RULES.plantTime + 2.5 || D(p, k.at) > 1.2 || alive(p.team).some(q => q !== p && (sees(q, e) || (D(q, k) < 16 && q.speed < 0.5 && Math.abs(adiff(q.aim, ang(q, k))) < 0.3 && losGrid(q.x, q.y, k.x, k.y))))) { p.cutK = null; return false; }
+  return true;
+}
+
+// ---- v15.6 强攻时看中路的哨卫：有人在点里站住两秒，或者开打六秒后，从小路跟进 ----
+function midFollow(br, team) {
+  if (br.midP == null) return;
+  const p = byId(br.midP), ex = br.exec, S = SITES[br.site];
+  if (!p.alive) { br.midP = null; return; }
+  if (canSeeAnyEnemy(p) || !(ex.in && G.time - ex.in.t0 > 2) && G.time < ex.goAt + 6) return;
+  br.midP = null; p.ctrlZone = null; G.v15.midF++;
+  setTask(p, goTask(S.entries.link.choke, S.center, `从${S.entries.link.name}跟进`, 'auto'));
+  say(team, p, `中路没动静，我从${S.entries.link.name}跟`, 'self');
+  log(`${p.name} 看完中路，大部队已经进点 → 从${S.entries.link.name}跟进`, 'call', team);
 }

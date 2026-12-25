@@ -116,8 +116,8 @@ function plantWhy(br, team, c, o) {
   if (br.goal === 'front' && o.q.back <= BACK_OK) hid.push('后点');
   for (const e of ['main', 'link']) if (e !== o.side && !owns(team, br.site + e) && !o.q.vis.some(i => TILE_CZ[i] >= 0 && CZ[TILE_CZ[i]].k === br.site + e)) hid.push(S.entries[e].name);
   if (!o.q.sees) hid.push('回防口');
-  const ex = o.clean ? [] : expZones(team, o.q);
-  return `${br.goal === 'front' ? '后点没拿，' : ''}下在${placeName(o.q)}${hid.length ? `，${hid.join('、')}看不到` : ''}${ex.length ? `（${ex.slice(0, 2).join('、')}还看得到，没有更好的位置）` : ''}，${o.side === 'in' ? '下完守在点里' : `下完退到${S.entries[o.side].name}架包`}`;
+  const ex = o.clean ? [] : expZones(team, o.q, o.side), sd = o.side !== 'in' && o.q.vis.some(i => TILE_CZ[i] >= 0 && CZ[TILE_CZ[i]].k === br.site + o.side);
+  return `${br.goal === 'front' ? '后点没拿，' : ''}下在${placeName(o.q)}${sd ? `，${S.entries[o.side].name}看得到` : ''}${hid.length ? `，${hid.join('、')}看不到` : ''}${ex.length ? `（${ex.slice(0, 2).join('、')}还看得到，没有更好的位置）` : ''}，${o.side === 'in' ? '下完守在点里' : `下完退到${S.entries[o.side].name}架包`}`;
 }
 
 // ---- 守包方案：谁站哪 ----
@@ -213,10 +213,11 @@ function preTick(br, team, ps, c) {
     const L = ps.filter(p => p !== c && !W.includes(p));
     br.pre = planPost(team, spot, br.site, L, ps.length, alive(1 - team).length, cv.items.map(o => ({ q: o.q, ris: [] })), br.ppStyle);
     br.pre.log = false; br.pre.W = W;
-    br.cov = { W: cv.items.map(o => ({ id: o.p.id })), n: cv.dirs.length };
-    for (const o of cv.items) setTask(o.p, goTask(o.q, o.ex, `架${o.ex.back ? '' : '住 '}${comeName(o.ex)}`, 'run', { noCover: true, hold: true, pre: true, cv: true, ris: [] }));
+    br.cov = { W: cv.items.map(o => ({ id: o.p.id, ex: o.ex })), n: cv.dirs.length, dirs: cv.dirs, rt: G.time };
+    for (const o of cv.items) coverTask(o);
     br.pre.cvT = cv.items.map(o => `${o.p.name} 架${comeName(o.ex)}`).join('，');
   }
+  coverFill(br, team, c, ps, spot);
   const set = p => p.task && p.task.pre && D(p, p.task.pos) < 1.2;
   let stay = null;
   if (!br.pre.W.length && !c.planting && !ps.some(p => p !== c && set(p) && losGrid(p.x, p.y, spot.x, spot.y))) {
@@ -225,7 +226,7 @@ function preTick(br, team, ps, c) {
   const go = [];
   for (const o of br.pre.items) {
     const p = o.p;
-    if (!p.alive || p === stay || o.sent || canSeeAnyEnemy(p) || G.time - p.lastShotT < 0.8 || (p.trade && G.time < p.trade.until) || p.chase || stalled(p) || !p.task || p.task.cmd || p.task.drop || p.task.lurk || p.task.stop || p.task.fk) continue;
+    if (!p.alive || p === stay || o.sent || canSeeAnyEnemy(p) || G.time - p.lastShotT < 0.8 || (p.trade && G.time < p.trade.until) || p.chase || stalled(p) || !p.task || p.task.cv || p.task.cmd || p.task.drop || p.task.lurk || p.task.stop || p.task.fk) continue;
     o.sent = true; takePost(o, { pre: true }); go.push(p);
   }
   G.v15.preN += go.length;

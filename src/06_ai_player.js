@@ -450,7 +450,7 @@ function playerUpdate(p) {
     if (p.planting) {
       const keep = fakeOn(G.brains[p.team]) ? '' : keepPlant(p, tgt), kk = G.round + ':' + tgt.id;
       if (keep) { if (p.keepK !== kk) { p.keepK = kk; G.v15.kpGo[keep] = (G.v15.kpGo[keep] || 0) + 1; if (keep !== '他没发现我') log(`${p.name} 下包时看见 ${tgt.name}，${keep} → 继续下`, 'call', p.team); } }
-      else { if (!fakeOn(G.brains[p.team])) { G.v15.kpCut++; p.recut = G.round; log(`${p.name} 下包时看见 ${tgt.name}，没人帮忙、他能打到我 → 停手先打`, 'call', p.team); } p.planting = false; p.plantProg = 0; p.plCutT = now; G.rinfo.plantCancel = (G.rinfo.plantCancel || 0) + 1; }
+      else { if (!fakeOn(G.brains[p.team])) { G.v15.kpCut++; p.recut = G.round; p.cutK = { r: G.round, id: tgt.id, x: tgt.x, y: tgt.y, at: P(p.x, p.y), until: 1e9 }; log(`${p.name} 下包时看见 ${tgt.name}，没人帮忙、他能打到我 → 停手先打`, 'call', p.team); } p.planting = false; p.plantProg = 0; p.plCutT = now; G.rinfo.plantCancel = (G.rinfo.plantCancel || 0) + 1; }
     }
     if (p.defusing && !defuseCommit(p)) stopDefuse(p);
     const nVis = visibleEnemyCount(p);
@@ -616,7 +616,10 @@ function playerUpdate(p) {
           if (curTask(p) && !p.jig) {
             const t = curTask(p);
             const d = D(p, t.pos);
-            if (t.kind === 'plant' && d < 0.5 && isPlantable(p.x, p.y) && G.spike.carrier === p.id && !(now - (p.plCutT || -9) < 0.3) && plantGate(p) && fakeGate(p) && coverGate(G.brains[p.team], p)) {
+            if (p.cutK && p.cutK.until === 1e9) { p.cutK.until = now + CUT_HOLD; if (cutHold(p)) G.v15.cutH++; } // 看不见他了才开始算
+            if (t.kind === 'plant' && cutHold(p)) {
+              wantAim = ang(p, p.cutK); p.intent = `停手，架住 ${zoneName(p.cutK.x, p.cutK.y)}`;
+            } else if (t.kind === 'plant' && d < 0.5 && isPlantable(p.x, p.y) && G.spike.carrier === p.id && !(now - (p.plCutT || -9) < 0.3) && plantGate(p) && fakeGate(p) && coverGate(G.brains[p.team], p)) {
               p.planting = true; p.plantProg = 0; p.intent = '下包中'; if (alive(p.team).length > 1 && !fakeOn(G.brains[p.team])) sayOnce(p.team, p, '我下包，看着我', 'spike', 'plant', 8);
               p.tapT = -9;
             } else if (t.kind === 'defuse' && D(p, G.spike) < 0.9 && G.spike.state === 'planted') {

@@ -78,7 +78,8 @@ function initAttack(br, team) {
     br.phase = 'gather'; br.gatherT = 0;
   } else if (br.plan === 'exec' || br.plan === 'split') {
     assignGroups(br, ps, br.plan === 'split' ? 2 : 0);
-    if (br.plan === 'exec') { const s = roleP(ps, 'sent'); if (s && s !== carrier && ps.length >= 4) { br.groups.main = br.groups.main.filter(i => i !== s.id); br.groups.link = [s.id]; setTask(s, rallyFor(s, S.entries.link.staging, 0, MID.choke, `看住中路，再从${S.entries.link.name}进`, 'auto')); } }
+    // v15.6 强攻时哨卫不进点，先在中路掩体后卡回防；大部队进点以后再跟进（midFollow）
+    if (br.plan === 'exec') { const s = roleP(ps, 'sent'); if (s && s !== carrier && ps.length >= 4) { br.groups.main = br.groups.main.filter(i => i !== s.id); br.midP = s.id; G.v15.midN++; s.ctrlZone = 'mid'; const m = ctrlSpot('mid', []); setTask(s, goTask(m, m.aim, '看住中路，卡回防', 'auto', { quiet: true, lane: 'mid', peek: m.to ? m : null })); } }
     br.phase = 'gather'; br.gatherT = 0;
   } else if (br.plan === 'fake') {
     // 假打：两人带道具去另一个点跑动出声，其余人静步摸到真正要打的点
@@ -143,6 +144,8 @@ function setupAtkDefault(br, team, ps) {
       const c = ctrlSpot(k, []);
       setTask(p, goTask(c, c.aim, `默认：抢 ${CTRL_SPOTS[k].name}`, br.plan === 'fake' ? 'run' : 'auto', { jiggle: true, quiet: br.plan !== 'fake', lane: k, dflt: true, peek: c.to ? c : null }));
       zones.push({ id: p.id, k, hold: false });
+      // v15.6 分推走中路的两个人一起架在后面，不让一个人先走到前面
+      if (k === 'mid') for (const q of pool) if (q !== p && !isCarrier(q)) { const m = ctrlSpot(k, [c]); setTask(q, goTask(m, m.aim, `和 ${p.name} 一起看中路`, 'auto', { quiet: true, lane: k, peek: m.to ? m : null })); }
     }
   }
   // 道具预算：全队最多 2 个，闪光/侦察优先；离控图位近了再丢
@@ -426,6 +429,7 @@ function attackTick(br, team) {
       if (!soon) G.v13.carBack++;
       if (!soon) log(`${car.name} 前面没有队友了，带着包先退回来，不单独进点`, 'call', team);
     }
+    midFollow(br, team);
     followTick(br, team, ps); // v15.1 有人冲进去了，同一路的马上跟上
     // 依次放人进点
     for (const e of ex.order) {
@@ -449,11 +453,12 @@ function attackTick(br, team) {
     // 去下包的路上点里又冒出人（看到的，不是脚步）：先停下来等队友打掉
     if (carrier && carrier.alive && !carrier.planting && ps.length > 1 && carrier.task && carrier.task.kind === 'plant' && D(carrier, carrier.task.pos) > 2 && G.time - (carrier.clrT || -9) > 4 && !canSeeAnyEnemy(carrier)
       && contactsOf(team, 1).some(c => c.src !== 'heard' && inGoal(br.site, br.goal, c)) && !clearSkip(br, team, carrier)) { G.v15.halt++; carryWait(br, team, carrier); }
-    if (passTick(br, team, ps, carrier)) return; // v15.5 让血少的人下
+    if (br.pass && br.pass.st === 'go' && passTick(br, team, ps, carrier)) return; // v15.5 正在交包
     fakeTick(br, team, ps, carrier); // v15.3 要不要先假埋
     spotTick(br, team, carrier);
     if (carrier && carrier.alive && lead && !fakeOn(br) && !carrier.planting && (!carrier.task || carrier.task.kind !== 'plant') && (inRect(carrier, S.rect) || G.time > ex.goAt + 2) && ex.order.some(e => e.id === carrier.id && e.sent)
       && !plantTask(br, team, carrier) && !canSeeAnyEnemy(carrier) && !(carrier.task && carrier.task.clr && G.time - (carrier.clrT || -9) < 4)) carryWait(br, team, carrier);
+    if (passTick(br, team, ps, carrierP())) return; // v15.6 先定谁下，再安排谁架哪里；正架着方向的人不叫走
     if (!fakeOn(br)) preTick(br, team, ps, carrier); // v15.0 有人去下包，其他人先去守包位
     return;
   }
