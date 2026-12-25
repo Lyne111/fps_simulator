@@ -248,7 +248,7 @@ function moveCheck() {
     const w = p.mvW;
     if (!w || (p.alive && G.time - w.t < 2)) continue;
     p.mvW = null;
-    if (p.alive && G.time - w.t < 3 && !canSeeAnyEnemy(p) && D(p, w) < 1) G.v15.mvNo++;
+    if (p.alive && !p.planting && G.time - w.t < 3 && !canSeeAnyEnemy(p) && D(p, w) < 1) G.v15.mvNo++;
   }
 }
 function goInTick(br, team, ps) {
