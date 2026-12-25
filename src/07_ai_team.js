@@ -1310,7 +1310,8 @@ function retakeTick(br, team, site) {
       // 最近的人拆包，其他人清点包围
       const sorted = [...ps].sort((a, b) => travelDist(a, G.spike) - travelDist(b, G.spike));
       const wait = critical || !atkAlive ? new Map() : goWaits(sorted, () => G.spike);
-      R.q = sorted.map((p, i) => ({ id: p.id, at: G.time + (wait.get(p.id) || 0), task: i === 0 ? { kind: 'defuse', pos: P(G.spike.x, G.spike.y), aim: G.spike, mode: 'run', label: '去拆包' } : goTask(ringSpot(p, (i / sorted.length) * Math.PI * 2), null, '清点掩护', 'run') }));
+      if (atkAlive && !critical && startRetakeClear(br, team, ps, R, site)) R.q = sorted.map(p => ({ id: p.id, at: G.time + (wait.get(p.id) || 0), task: goTask(ringSpot(p, ang(G.spike, p)), G.spike, '回防进点', 'run', { noCover: true }) }));
+      else R.q = sorted.map((p, i) => ({ id: p.id, at: G.time + (wait.get(p.id) || 0), task: i === 0 ? { kind: 'defuse', pos: P(G.spike.x, G.spike.y), aim: G.spike, mode: 'run', label: '去拆包' } : goTask(ringSpot(p, (i / sorted.length) * Math.PI * 2), null, '清点掩护', 'run') }));
       runLater(R);
       voiceCall(team, '走，进点');
       log(`防守方开始回防进点`, 'call', team);
@@ -1318,6 +1319,7 @@ function retakeTick(br, team, site) {
     return;
   }
   runLater(R);
+  if (atkAlive && retakeClearTick(br, team, ps.filter(p => !(R.q || []).some(e => e.id === p.id)).length ? ps.filter(p => !(R.q || []).some(e => e.id === p.id)) : ps, R)) return; // v15.1 先清再拆
   // go：如果拆包者阵亡，下一个人接手
   if (!(R.q || []).some(e => e.task.kind === 'defuse') && !ps.some(p => p.task && p.task.kind === 'defuse')) {
     const p = [...ps].sort((a, b) => D(a, G.spike) - D(b, G.spike))[0];

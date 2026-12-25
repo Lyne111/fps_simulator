@@ -230,3 +230,67 @@ function preTick(br, team, ps, c) {
   voiceCall(team, `${vNames(team, [c])}下包，${br.ppStyle === 'out' ? '其他人退出去架' : '其他人先站好'}`);
   log(`${c.name} 去下包，${go.map(p => p.name).join('、')} 先去守包位${stay ? `，${stay.name} ${br.goal === 'front' ? '架着后半' : '看着他'}` : ''}`, 'call', team);
 }
+
+// ---- 守方：按包的位置回防 ----
+// 不知道攻方的安排，只凭包下在哪推断他们可能架在哪（点内的守包位、点外能看到包的地方），最近的报点排在前面。
+// 时间够就先清这些位置再拆；清完、确认人都不在、或者到了时限就拆
+function clearThreats(br, team, site) {
+  const L = (br.retakePts || []).slice(0, 5).map(q => ({ x: q.x, y: q.y, out: false }));
+  for (const q of outPost(G.spike, site).slice().sort((a, b) => b.cs - a.cs || a.d - b.d)) if (L.filter(u => u.out).length < 1 && L.every(u => D(u, q) > 4)) L.push({ x: q.x, y: q.y, out: true });
+  return L;
+}
+function threatLeft(team, L) {
+  const dirt = G.ctl.T[team].dirt, foes = contactsOf(team, 4);
+  return L.filter(q => { const i = WIDX[(q.y | 0) * MW + (q.x | 0)]; return i >= 0 && dirt[i]; })
+    .map(q => ({ q, s: L.indexOf(q) * 0.6 + (q.out ? 2 : 0) - (foes.some(f => D(f, q) < 5) ? 6 : 0) })).sort((a, b) => a.s - b.s).map(o => o.q);
+}
+// 去哪能看到 q：近一点、有掩体、不同时露给别的可疑位置
+function lookSpot(p, q, L, used) {
+  let best = null;
+  const C = Array.from(tilesFrom(q.x, q.y), i => WALK[i]).filter(w => D(w, q) > 4 && D(w, q) < 16 && used.every(u => D(u, w) > 1.5)).sort((a, b) => D(a, p) - D(b, p)).slice(0, 24);
+  for (const w of C) {
+    const sc = travelDist(p, w) - Math.min(coverScore(w.x | 0, w.y | 0), 2) + L.reduce((n, u) => n + (u !== q && losGrid(u.x, u.y, w.x, w.y) ? 1.5 : 0), 0);
+    if (!best || sc < best.sc) best = { x: w.x, y: w.y, sc };
+  }
+  return best;
+}
+// 还要最少留多久才够走过去拆完
+const defuseNeed = ps => Math.min(...ps.map(p => runT(p, G.spike))) + RULES.defuseTime + 3;
+function startRetakeClear(br, team, ps, R, site) {
+  const spare = spikeLeft() - defuseNeed(ps);
+  if (spare < 4 || !alive(1 - team).length) { G.v15.rtRush++; return false; }
+  R.clr = { T: clearThreats(br, team, site), until: G.time + Math.min(9, spare), tk: -9 };
+  G.v15.rtClr++;
+  return true;
+}
+// 返回 true = 还在清，先别拆
+function retakeClearTick(br, team, ps, R) {
+  const k = R.clr;
+  if (!k || k.done) return false;
+  const L = threatLeft(team, k.T), acc = accountFor(team, null);
+  const why = !L.length ? '可能架包的位置都看过了' : G.time > k.until || spikeLeft() < defuseNeed(ps) + 0.5 ? '不能再等了' : acc.all && acc.oldest > G.time - 3 && acc.pts.every(q => !losGrid(q.x, q.y, G.spike.x, G.spike.y)) ? '人都在看不到包的地方' : '';
+  if (why) {
+    k.done = true;
+    const p = [...ps].sort((a, b) => D(a, G.spike) - D(b, G.spike))[0];
+    G.v15[L.length ? 'rtLate' : 'rtOK']++;
+    voiceCall(team, `${vNames(team, [p])}拆，其他人架着`);
+    log(`${why} → ${p.name} 去拆包${ps.length > 1 ? '，其他人架住' : ''}`, 'call', team);
+    return false;
+  }
+  if (G.time - k.tk < 0.5) return true;
+  k.tk = G.time;
+  const free = ps.filter(p => !canSeeAnyEnemy(p) && !p.defusing && !(p.trade && G.time < p.trade.until) && !p.chase && !p.tuck);
+  const busy = p => p.task && p.task.rc && G.time - p.task.t0 < 4 && L.includes(p.task.rc) && (D(p, p.task.pos) > 0.8 || G.time - p.task.t0 < 1);
+  const used = ps.filter(p => !free.includes(p) || busy(p)).map(p => p.task && p.task.pos ? p.task.pos : P(p.x, p.y));
+  const on = q => ps.filter(p => p.task && p.task.rc === q && busy(p)).length;
+  for (const p of free.filter(p => !busy(p)).sort((a, b) => D(a, L[0]) - D(b, L[0]))) {
+    // 两人一组清最可能的一处，其他人去看别的方向；人不够就一处一处来
+    const q = on(L[0]) < 2 ? L[0] : L.slice(1).find(u => !on(u)) || L[0];
+    const w = losGrid(p.x, p.y, q.x, q.y) && D(p, q) > 3 ? P(p.x, p.y) : lookSpot(p, q, L, used);
+    if (!w) continue;
+    used.push(w);
+    setTask(p, goTask(w, q, `回防清点 · ${on(q) ? '补枪' : q.out ? '看点外' : '看架包位'}`, 'auto', { noCover: true, rc: q, t0: G.time }));
+  }
+  if (!k.log) { k.log = true; voiceCall(team, '先清人，再拆'); log(`包下在 ${zoneName(G.spike.x, G.spike.y)}，对面可能架在 ${[...new Set(L.slice(0, 4).map(q => q.out ? `点外${zoneName(q.x, q.y)}` : zoneName(q.x, q.y)))].join('、')}，先清再拆`, 'call', team); }
+  return true;
+}
