@@ -891,6 +891,7 @@ function defenseTick(br, team) {
   const ps = alive(team);
   if (!ps.length) return;
   const atkTeam = 1 - team;
+  goInTick(br, team, ps); // v15.1 点里还有自己人：坚决出烟进点
   defSmokeTick(br, team, ps);
 
   // 前顶拿信息
@@ -1122,7 +1123,7 @@ function defSmokeTick(br, team, ps) {
     const s = enemySmokeAt(p.x, p.y, team);
     if (s && p.smkT0 == null) p.smkT0 = G.time;
     if (!s && p.smkT0 != null) { G.v7.smkT += G.time - p.smkT0; G.v7.smkN++; p.smkT0 = null; }
-    if (!s || p.saving || canSeeAnyEnemy(p) || G.time - p.smkT0 < 0.4) continue;
+    if (!s || p.goIn || p.saving || canSeeAnyEnemy(p) || G.time - p.smkT0 < 0.4) continue;
     if (p.smkDec === s || G.time < (p.blindUntil || 0)) continue;
     p.smkDec = s;
     const site = br.area && (br.area[p.id] === 'A' || br.area[p.id] === 'B') ? br.area[p.id] : (inSiteArea(p, 'A') ? 'A' : inSiteArea(p, 'B') ? 'B' : null);

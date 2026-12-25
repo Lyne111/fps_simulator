@@ -56,7 +56,7 @@ function followTrade(m, k, victim) {
 const FIRE_LEFT = 50;      // 踩过去以后，血加甲至少还剩这么多
 const FIRE_STOP = 1.5;     // 点里还没有队友时，在火边最多停这么久
 const fireGoing = p => G.time < (p.fireGo || 0);
-const pushing = p => following(p) || fireGoing(p); // 正在往里冲：不停下来备战、不分段、不静步
+const pushing = p => following(p) || fireGoing(p) || goingIn(p); // 正在往里冲：不停下来备战、不分段、不静步
 // 直着走过去要掉多少血
 function fireCost(p, pos) {
   const t = NAV_TEAM; NAV_FIRE = false; NAV_TEAM = -1;
@@ -162,3 +162,79 @@ function smokePushTick(br, team, ps) {
 }
 // 点已经清完、队友在里面：背包的人去下包不等烟
 const carryThru = p => isCarrier(p) && p.task && p.task.kind === 'plant' && G.brains[p.team].phase === 'exec' && alive(p.team).some(q => q !== p && inRect(q, SITES[G.brains[p.team].site].rect));
+
+// ---- 守方：点里还有自己人守着，去补点的人不在烟里、烟边停 ----
+// 点还在不在自己手里（p 眼里）：有队友在前半站着，或者点里有队友正在交火；点里听到看到的敌人不比"队友加上我"多
+// 队友交火、敌人人数都用处理过的报点（siteEvidence），不直接读
+function siteHeld(team, p, site) {
+  const S = SITES[site], M = matesOf(p).filter(q => inRect(q, S.rect) && !enemySmokeAt(q.x, q.y, team) && !q.saving);
+  if (!M.length) return null;
+  const I = infoOf(team, p), ev = siteEvidence(I, site), front = M.find(q => halfAt(q.x, q.y) === 'f');
+  // 只数已经进到点里的敌人：还在入口外面的不算，点还没丢
+  const z = ZONES.findIndex(o => o.k === S.zone), seen = I.ids.filter(c => c.z === z && byId(c.id).alive && G.time - c.t < BOARD_SEEN_AGE).length;
+  const n = I.reps.reduce((m, o) => o.z === z && claimFresh(o) ? Math.max(m, o.n) : m, seen);
+  if ((!front && !ev.fight) || n > M.length + 1) return null;
+  return { m: ev.fight ? M.find(canSeeAnyEnemy) || M[0] : front, fight: ev.fight > 0, M };
+}
+const goingIn = p => !!p.goIn && G.time >= p.goIn.at && G.time < p.goIn.until;
+// 出烟以后站哪：优先和队友拉出交叉；拉不出就站离队友近的架位
+function inSpot(p, site, s, M) {
+  const S = SITES[site], H = HOLDS[site], used = matesOf(p).filter(q => q.task && q.task.pos).map(q => q.task.pos);
+  const L = [...H.main, ...H.link, ...H.both.deep].filter(h => inRect(h, S.rect) && !enemySmokeAt(h.x, h.y, p.team) && !inEnemyMolly({ x: h.x, y: h.y, team: p.team }) && used.every(u => D(u, h) > 1.5)).map(h => ({ h, d: travelDist(p, h) })).filter(o => o.d < 16).sort((a, b) => a.d - b.d);
+  for (const m of M) {
+    const a0 = ang(s, m), o = L.find(({ h }) => losGrid(h.x, h.y, s.x, s.y) && D(h, m) >= 4 && Math.abs(adiff(a0, ang(s, h))) >= 1.05);
+    if (o) return { h: o.h, cross: m };
+  }
+  const o = L.sort((a, b) => a.d + D(a.h, M[0]) - b.d - D(b.h, M[0]))[0];
+  return o ? { h: o.h, cross: null } : null;
+}
+function goInTick(br, team, ps) {
+  const now = G.time, go = [];
+  for (const p of ps) {
+    const s = enemySmokeAt(p.x, p.y, team), g = p.goIn;
+    if (g) {
+      const S = SITES[g.site];
+      if (G.spike.state === 'planted' || p.saving || now > g.until) { p.goIn = null; continue; }
+      if (s) g.ent = true;
+      if (!s && inRect(p, S.rect)) { p.goIn = null; G.v15.dfIn++; continue; }
+      // 还没进烟，点里的人就全倒了：取消，等人齐再说。已经在烟里就走到底
+      if (!g.ent && !matesOf(p).some(q => inRect(q, S.rect))) {
+        p.goIn = null; p.goInX = now; G.v15.dfCut++;
+        callTask(p, goTask(retakeSpot(p, g.site), S.center, `点里没人了，先不进 ${g.site}`, 'run'));
+        log(`${p.name} 还没进烟，${g.site} 点里的队友已经倒了 → 先不进，等人齐`, 'call', team);
+      }
+      continue;
+    }
+    const wait = now - (p.waitSmokeT || -9) < 0.3 && p.intent === '等烟散';
+    if (!s && !wait) { p.goInT = null; continue; }
+    if (G.spike.state === 'planted' || p.saving || p.hunting || canSeeAnyEnemy(p) || now < (p.blindUntil || 0) || now - (p.goInX || -99) < 4) continue;
+    if (p.goInT == null) p.goInT = now;
+    if (now - p.goInT < 0.4) continue;
+    // 他要去的是哪个点：手上的任务在哪个点里，没有就看他负责哪个点
+    const t = p.task && p.task.pos, a = br.area && br.area[p.id];
+    const site = ['A', 'B'].find(k => t && inRect(t, SITES[k].rect)) || (a === 'A' || a === 'B' ? a : null);
+    const h = site && siteHeld(team, p, site);
+    if (!h || isHurt(p) || (stalled(p) && !h.fight)) continue;
+    const sm = s || G.smokes.filter(q => q.on && q.team !== team).sort((x, y) => D(x, p) - D(y, p))[0];
+    if (sm) go.push({ p, site, h, sm });
+  }
+  if (!go.length) return;
+  const o0 = go[0];
+  // 手里有闪光、照得到人：先闪再出
+  const f = go.find(o => o.p.util.flash > 0 && !o.p.utilReq.length), at = f && siteFlash(f.p, f.site, flashFoes(f.p, SITES[f.site].center));
+  if (at && !utilClash(f.p, { type: 'flash', at })) reqUtil(f.p, 'flash', at, now);
+  const fl = !!(at && f.p.utilReq.length);
+  for (const { p, site, h, sm } of go) {
+    p.goIn = { site, at: now + (fl ? 0.5 : 0), until: now + 7 }; p.goInT = null; p.smkDec = sm; p.pathT = -9; p.stall = null; G.v15.dfGo++;
+    p.laneT = now + 8;
+    // 手上的位置就在点里、又不在烟里：照原来的走；不然换一个
+    const t = p.task && p.task.pos;
+    if (t && inRect(t, SITES[site].rect) && !enemySmokeAt(t.x, t.y, team)) { p.waitGrp = 0; continue; }
+    const q = inSpot(p, site, sm, h.M);
+    if (q) setTask(p, goTask(q.h, P(sm.x, sm.y), q.cross ? `出烟进点，和 ${q.cross.name} 交叉架烟口` : `出烟进点，靠近 ${h.m.name}`, 'run'));
+    else setTask(p, goTask(SITES[site].center, P(sm.x, sm.y), '出烟进点', 'run'));
+  }
+  const L = go.filter(o => o.site === o0.site), nm = L.map(o => o.p.name).join('、');
+  log(`${o0.h.m.name} 还在 ${o0.site} 点${o0.h.fight ? '里打着' : '前面守着'} → ${nm} 不等烟散，直接穿烟进点帮忙`, 'call', team);
+  sayOnce(team, o0.p, '我出烟进点', 'self', 'goin', 6);
+}

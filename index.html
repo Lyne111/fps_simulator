@@ -2572,7 +2572,7 @@ function smokeOK(p) {
   if (p.saving) return true;
   if (G.time < (p.diveUntil || 0)) return true;
   if (p.pushFrom && G.time >= p.pushFrom && G.time < p.pushUntil) return true;
-  if (carryThru(p) || followOK(p)) return true; // v15.1 有人冲进点了，跟上去
+  if (carryThru(p) || followOK(p) || goingIn(p)) return true; // v15.1 有人冲进点了，跟上去
   const tl = timeLeft();
   if (p.team === G.atk && G.spike.state !== 'planted' && tl < 25) return true;
   if (p.team !== G.atk && G.spike.state === 'planted' && RULES.spikeTime - (G.time - G.spike.plantT) < 16) return true;
@@ -4458,6 +4458,7 @@ function defenseTick(br, team) {
   const ps = alive(team);
   if (!ps.length) return;
   const atkTeam = 1 - team;
+  goInTick(br, team, ps); // v15.1 点里还有自己人：坚决出烟进点
   defSmokeTick(br, team, ps);
 
   // 前顶拿信息
@@ -4689,7 +4690,7 @@ function defSmokeTick(br, team, ps) {
     const s = enemySmokeAt(p.x, p.y, team);
     if (s && p.smkT0 == null) p.smkT0 = G.time;
     if (!s && p.smkT0 != null) { G.v7.smkT += G.time - p.smkT0; G.v7.smkN++; p.smkT0 = null; }
-    if (!s || p.saving || canSeeAnyEnemy(p) || G.time - p.smkT0 < 0.4) continue;
+    if (!s || p.goIn || p.saving || canSeeAnyEnemy(p) || G.time - p.smkT0 < 0.4) continue;
     if (p.smkDec === s || G.time < (p.blindUntil || 0)) continue;
     p.smkDec = s;
     const site = br.area && (br.area[p.id] === 'A' || br.area[p.id] === 'B') ? br.area[p.id] : (inSiteArea(p, 'A') ? 'A' : inSiteArea(p, 'B') ? 'B' : null);
@@ -6445,7 +6446,7 @@ function followTrade(m, k, victim) {
 const FIRE_LEFT = 50;      // 踩过去以后，血加甲至少还剩这么多
 const FIRE_STOP = 1.5;     // 点里还没有队友时，在火边最多停这么久
 const fireGoing = p => G.time < (p.fireGo || 0);
-const pushing = p => following(p) || fireGoing(p); // 正在往里冲：不停下来备战、不分段、不静步
+const pushing = p => following(p) || fireGoing(p) || goingIn(p); // 正在往里冲：不停下来备战、不分段、不静步
 // 直着走过去要掉多少血
 function fireCost(p, pos) {
   const t = NAV_TEAM; NAV_FIRE = false; NAV_TEAM = -1;
@@ -6551,6 +6552,82 @@ function smokePushTick(br, team, ps) {
 }
 // 点已经清完、队友在里面：背包的人去下包不等烟
 const carryThru = p => isCarrier(p) && p.task && p.task.kind === 'plant' && G.brains[p.team].phase === 'exec' && alive(p.team).some(q => q !== p && inRect(q, SITES[G.brains[p.team].site].rect));
+
+// ---- 守方：点里还有自己人守着，去补点的人不在烟里、烟边停 ----
+// 点还在不在自己手里（p 眼里）：有队友在前半站着，或者点里有队友正在交火；点里听到看到的敌人不比"队友加上我"多
+// 队友交火、敌人人数都用处理过的报点（siteEvidence），不直接读
+function siteHeld(team, p, site) {
+  const S = SITES[site], M = matesOf(p).filter(q => inRect(q, S.rect) && !enemySmokeAt(q.x, q.y, team) && !q.saving);
+  if (!M.length) return null;
+  const I = infoOf(team, p), ev = siteEvidence(I, site), front = M.find(q => halfAt(q.x, q.y) === 'f');
+  // 只数已经进到点里的敌人：还在入口外面的不算，点还没丢
+  const z = ZONES.findIndex(o => o.k === S.zone), seen = I.ids.filter(c => c.z === z && byId(c.id).alive && G.time - c.t < BOARD_SEEN_AGE).length;
+  const n = I.reps.reduce((m, o) => o.z === z && claimFresh(o) ? Math.max(m, o.n) : m, seen);
+  if ((!front && !ev.fight) || n > M.length + 1) return null;
+  return { m: ev.fight ? M.find(canSeeAnyEnemy) || M[0] : front, fight: ev.fight > 0, M };
+}
+const goingIn = p => !!p.goIn && G.time >= p.goIn.at && G.time < p.goIn.until;
+// 出烟以后站哪：优先和队友拉出交叉；拉不出就站离队友近的架位
+function inSpot(p, site, s, M) {
+  const S = SITES[site], H = HOLDS[site], used = matesOf(p).filter(q => q.task && q.task.pos).map(q => q.task.pos);
+  const L = [...H.main, ...H.link, ...H.both.deep].filter(h => inRect(h, S.rect) && !enemySmokeAt(h.x, h.y, p.team) && !inEnemyMolly({ x: h.x, y: h.y, team: p.team }) && used.every(u => D(u, h) > 1.5)).map(h => ({ h, d: travelDist(p, h) })).filter(o => o.d < 16).sort((a, b) => a.d - b.d);
+  for (const m of M) {
+    const a0 = ang(s, m), o = L.find(({ h }) => losGrid(h.x, h.y, s.x, s.y) && D(h, m) >= 4 && Math.abs(adiff(a0, ang(s, h))) >= 1.05);
+    if (o) return { h: o.h, cross: m };
+  }
+  const o = L.sort((a, b) => a.d + D(a.h, M[0]) - b.d - D(b.h, M[0]))[0];
+  return o ? { h: o.h, cross: null } : null;
+}
+function goInTick(br, team, ps) {
+  const now = G.time, go = [];
+  for (const p of ps) {
+    const s = enemySmokeAt(p.x, p.y, team), g = p.goIn;
+    if (g) {
+      const S = SITES[g.site];
+      if (G.spike.state === 'planted' || p.saving || now > g.until) { p.goIn = null; continue; }
+      if (s) g.ent = true;
+      if (!s && inRect(p, S.rect)) { p.goIn = null; G.v15.dfIn++; continue; }
+      // 还没进烟，点里的人就全倒了：取消，等人齐再说。已经在烟里就走到底
+      if (!g.ent && !matesOf(p).some(q => inRect(q, S.rect))) {
+        p.goIn = null; p.goInX = now; G.v15.dfCut++;
+        callTask(p, goTask(retakeSpot(p, g.site), S.center, `点里没人了，先不进 ${g.site}`, 'run'));
+        log(`${p.name} 还没进烟，${g.site} 点里的队友已经倒了 → 先不进，等人齐`, 'call', team);
+      }
+      continue;
+    }
+    const wait = now - (p.waitSmokeT || -9) < 0.3 && p.intent === '等烟散';
+    if (!s && !wait) { p.goInT = null; continue; }
+    if (G.spike.state === 'planted' || p.saving || p.hunting || canSeeAnyEnemy(p) || now < (p.blindUntil || 0) || now - (p.goInX || -99) < 4) continue;
+    if (p.goInT == null) p.goInT = now;
+    if (now - p.goInT < 0.4) continue;
+    // 他要去的是哪个点：手上的任务在哪个点里，没有就看他负责哪个点
+    const t = p.task && p.task.pos, a = br.area && br.area[p.id];
+    const site = ['A', 'B'].find(k => t && inRect(t, SITES[k].rect)) || (a === 'A' || a === 'B' ? a : null);
+    const h = site && siteHeld(team, p, site);
+    if (!h || isHurt(p) || (stalled(p) && !h.fight)) continue;
+    const sm = s || G.smokes.filter(q => q.on && q.team !== team).sort((x, y) => D(x, p) - D(y, p))[0];
+    if (sm) go.push({ p, site, h, sm });
+  }
+  if (!go.length) return;
+  const o0 = go[0];
+  // 手里有闪光、照得到人：先闪再出
+  const f = go.find(o => o.p.util.flash > 0 && !o.p.utilReq.length), at = f && siteFlash(f.p, f.site, flashFoes(f.p, SITES[f.site].center));
+  if (at && !utilClash(f.p, { type: 'flash', at })) reqUtil(f.p, 'flash', at, now);
+  const fl = !!(at && f.p.utilReq.length);
+  for (const { p, site, h, sm } of go) {
+    p.goIn = { site, at: now + (fl ? 0.5 : 0), until: now + 7 }; p.goInT = null; p.smkDec = sm; p.pathT = -9; p.stall = null; G.v15.dfGo++;
+    p.laneT = now + 8;
+    // 手上的位置就在点里、又不在烟里：照原来的走；不然换一个
+    const t = p.task && p.task.pos;
+    if (t && inRect(t, SITES[site].rect) && !enemySmokeAt(t.x, t.y, team)) { p.waitGrp = 0; continue; }
+    const q = inSpot(p, site, sm, h.M);
+    if (q) setTask(p, goTask(q.h, P(sm.x, sm.y), q.cross ? `出烟进点，和 ${q.cross.name} 交叉架烟口` : `出烟进点，靠近 ${h.m.name}`, 'run'));
+    else setTask(p, goTask(SITES[site].center, P(sm.x, sm.y), '出烟进点', 'run'));
+  }
+  const L = go.filter(o => o.site === o0.site), nm = L.map(o => o.p.name).join('、');
+  log(`${o0.h.m.name} 还在 ${o0.site} 点${o0.h.fight ? '里打着' : '前面守着'} → ${nm} 不等烟散，直接穿烟进点帮忙`, 'call', team);
+  sayOnce(team, o0.p, '我出烟进点', 'self', 'goin', 6);
+}
 
 // ======================= v14.2 保命优先于图权 =======================
 // 下包前一个人看着一片区域（守方中路、攻方控图位），察觉两人以上过来，选一个：
@@ -8020,7 +8097,7 @@ function newMatch(seed) {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
-    log: [], voice: [[], []], feed: [], history: [], rs: [], stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v15: { fo: 0, foIn: 0, foT: 0, foDie: 0, foTr: 0, fiGo: 0, fiMove: 0, fiWait: 0, fiStay: 0, smGo: 0, stop: 0, atN: 0, atY: 0, defLive: 0, defDead: 0, rtClr: 0, rtRush: 0, rtOK: 0, rtLate: 0, styIn: 0, styOut: 0, pre: 0, preN: 0, carryBack: 0, drop: 0, got: 0, grab: 0, prep: 0, team: 0, teamOK: 0, util: 0, late: 0, guard: 0, give: 0, stay: 0, burn: 0, gFull: 0, gFront: 0, okFull: 0, okFront: 0, swFront: 0, skip: 0, gate: 0, halt: 0, clr: 0, res: {} }, v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0, ready: 0, turn: 0, stop: 0, tap: 0, out: 0, greed: 0, cut: 0, chase: 0, hunt: 0, map: 0, hug: 0, peekA: 0, peekD: 0, peekSee: 0, pkBurn: 0, pkMove: 0, guard: 0, fireWait: 0, ctlN: 0, linkBlind: 0, flN: 0, flHit: 0, flAim: 0, flKeep: 0, rlStop: 0, unst: 0, dash: 0, offWall: 0, utilDrop: 0, tbFight: 0, tbCalm: 0, rtSplit: 0, giveUp: 0, giveTap: 0, giveHold: 0, lfGo: 0, lfBack: 0, noleak: 0, wave: 0, unsave: 0, unhunt: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
+    log: [], voice: [[], []], feed: [], history: [], rs: [], stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v15: { fo: 0, foIn: 0, foT: 0, foDie: 0, foTr: 0, fiGo: 0, fiMove: 0, fiWait: 0, fiStay: 0, smGo: 0, dfGo: 0, dfIn: 0, dfCut: 0, stop: 0, atN: 0, atY: 0, defLive: 0, defDead: 0, rtClr: 0, rtRush: 0, rtOK: 0, rtLate: 0, styIn: 0, styOut: 0, pre: 0, preN: 0, carryBack: 0, drop: 0, got: 0, grab: 0, prep: 0, team: 0, teamOK: 0, util: 0, late: 0, guard: 0, give: 0, stay: 0, burn: 0, gFull: 0, gFront: 0, okFull: 0, okFront: 0, swFront: 0, skip: 0, gate: 0, halt: 0, clr: 0, res: {} }, v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0, ready: 0, turn: 0, stop: 0, tap: 0, out: 0, greed: 0, cut: 0, chase: 0, hunt: 0, map: 0, hug: 0, peekA: 0, peekD: 0, peekSee: 0, pkBurn: 0, pkMove: 0, guard: 0, fireWait: 0, ctlN: 0, linkBlind: 0, flN: 0, flHit: 0, flAim: 0, flKeep: 0, rlStop: 0, unst: 0, dash: 0, offWall: 0, utilDrop: 0, tbFight: 0, tbCalm: 0, rtSplit: 0, giveUp: 0, giveTap: 0, giveHold: 0, lfGo: 0, lfBack: 0, noleak: 0, wave: 0, unsave: 0, unhunt: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
     lossStreak: [0, 0],
     mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0 })),
   };
@@ -8043,7 +8120,7 @@ function startRound() {
   penalty.fill(0); smokePen[0].fill(0); smokePen[1].fill(0);
   G.lastExit = [-9, -9]; G.utilLog = [];
   G.board = [mkBoard(), mkBoard()]; G.call = [null, null]; G.callUrgent = [[], []]; pickIgl(); voiceRound();
-  for (const p of G.players) { p.pushFrom = 0; p.pushUntil = 0; p.pushGo = false; p.diveUntil = 0; p.follow = null; p.fireGo = 0; p.fireW = null; p.smW = null; }
+  for (const p of G.players) { p.pushFrom = 0; p.pushUntil = 0; p.pushGo = false; p.diveUntil = 0; p.follow = null; p.fireGo = 0; p.fireW = null; p.smW = null; p.goIn = null; p.goInT = null; p.goInX = -99; }
   G.spike = { state: 'none' };
   const aS = shuffle(ATK_SPAWN.slice()), dS = shuffle(DEF_SPAWN.slice());
   for (const p of G.players) {
