@@ -155,6 +155,7 @@ function cmdAttack(br, team, ps, k, zn) {
 function resetCheck(br, team, ps, tl, nD) {
   const ex = br.exec, nA = alive(team).length;
   if (br.didReset || G.spike.state === 'planted' || nA < 2 || (ex.nA - nA) - (ex.nD - nD) < 2) return false;
+  if (ex.in && G.time - ex.in.t0 < 3) return false; // v15.1 刚有人冲进去：先让后面的人跟上
   const S = SITES[br.site];
   if (ps.some(p => p.planting) || ps.filter(p => inRect(p, S.rect)).length >= 2 || tl < attackNeed(br, team, ps) + 12) return false;
   br.didReset = true; br.swapped = true; br.goNow = false; br.phase = 'reset'; br.resetT = G.time;

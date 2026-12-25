@@ -325,10 +325,12 @@ function kill(t, src, head, wname) {
     // 队友得知击杀者位置，然后各自权衡是否补枪
     reportContact(t.team, src, 'shot', 0, t.id);
     boardKill(t, src);
+    { const br = G.brains[t.team]; if (br.phase === 'exec' && br.exec && t.team === G.atk && G.spike.state !== 'planted' && inRect(t, SITES[br.site].rect)) { (br.exec.dw = br.exec.dw || []).push({ k: src.id, t: G.time }); G.v15.foDie++; } }
     let logged = false;
     for (const m of alive(t.team)) {
       if (D(m, t) > 18 || m.planting || m.defusing || m.saving || m.blastEsc) continue;
       const dec = tradeDecision(m, src, t);
+      if (dec.act === 'go') { m.trade = null; if (!logged) { logged = true; log(`${m.name} ${dec.why}`, 'trade', m.team); } continue; }
       m.trade = { x: src.x, y: src.y, vx: t.x, vy: t.y, id: src.id, until: G.time + (dec.act === 'swing' ? 2.5 : 3.5), aimOnly: dec.act !== 'swing', act: dec.act };
       if (dec.act === 'fall') { const r = retreatPoint(m, src); m.trade.back = r; }
       if (!logged && (dec.act !== 'swing' || rng() < 0.5)) { logged = true; if (!canSeeAnyEnemy(m) && !stalled(m)) voiceTrade(m, dec.act); log(`${m.name} ${dec.why}`, 'trade', m.team); }
@@ -367,6 +369,8 @@ function tradeDecision(m, k, victim) {
   if (m.spot[k.id] && m.spot[k.id].vis) return { act: 'swing', why: `已在对枪 ${k.name}` };
   if (carryCare(m)) return { act: 'hold', why: `背着炸弹，不拉出去，架住 ${k.name} 的出口` };
   if (stalled(m)) return { act: 'hold', why: `听指挥不对枪，架住 ${k.name} 的出口` };
+  const fo = followTrade(m, k, victim);
+  if (fo) return fo;
   const now = G.time;
   const reasons = [];
   let sc = 0.35 + 0.35 * m.st.team / 100 + 0.15 * m.st.aggr / 100;
@@ -491,6 +495,7 @@ function smokeOK(p) {
   if (p.saving) return true;
   if (G.time < (p.diveUntil || 0)) return true;
   if (p.pushFrom && G.time >= p.pushFrom && G.time < p.pushUntil) return true;
+  if (followOK(p)) return true; // v15.1 有人冲进点了，跟上去
   const tl = timeLeft();
   if (p.team === G.atk && G.spike.state !== 'planted' && tl < 25) return true;
   if (p.team !== G.atk && G.spike.state === 'planted' && RULES.spikeTime - (G.time - G.spike.plantT) < 16) return true;

@@ -203,6 +203,7 @@ function moveSpeed(p, mode) {
 }
 // 跑还是静步：靠近已知敌人、敌人可能在的区域、或任务要求安静时静步；纪律差的人偶尔忍不住跑起来
 function moveMode(p, t) {
+  if (following(p)) return 'run'; // v15.1 跟进去补枪，不摸着走
   let quiet;
   if (t.mode === 'walk') quiet = true;
   else if (t.mode === 'run') quiet = false;
@@ -653,8 +654,9 @@ function playerUpdate(p) {
   // ---- 准星摆放：按搜点顺序预瞄（平滑 / 分段） ----
   if (taskMove && G.phase === 'live' && wantAim === null && alive(1 - p.team).length) {
     if (p.path === null || !p.path) ensurePath(p, moveTo);
-    const pa = preAim(p, curTask(p));
-    if (pa) {
+    const pa = preAim(p, curTask(p)), fa = following(p) ? followAim(p) : null;
+    if (fa !== null) { p.preAimA = fa; p.preAimT = now; }
+    else if (pa) {
       p.preAimA = pa.aim; p.preAimT = now;
       if (pa.stop) moveTo = null;
       else if (pa.walk) mode = 'walk';

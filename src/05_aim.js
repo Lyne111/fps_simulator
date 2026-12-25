@@ -111,12 +111,12 @@ function preAim(p, t) {
     if (p.seg && p.seg.i === cur.i) {
       // 分段：到切角位置后站定看一会儿
       if (!p.seg.until) { p.seg.until = now + rr(0.3, 0.6); G.v10.segStop++; }
-      if (now < p.seg.until) return { aim: a + p.xErr, stop: true, walk: true, label: `分段清点 ${p.pre.n}/${p.pre.tot}` };
+      if (now < p.seg.until && !following(p)) return { aim: a + p.xErr, stop: true, walk: true, label: `分段清点 ${p.pre.n}/${p.pre.tot}` };
       ck.set(cur.i, now); p.seg = null;
     }
     return { aim: a + p.xErr, stop: false, walk: false, label: null };
   }
-  const run = t && (t.mode === 'run' || t.entry);
+  const run = t && (t.mode === 'run' || t.entry) || following(p);
   // 优势枪位（我离拐角比点离拐角远）或冲点时：平滑预瞄，准星贴着墙边
   if (!e.c || e.dp > e.dq || run) {
     if (!p.preSeen) p.preSeen = new Set();

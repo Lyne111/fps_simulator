@@ -421,6 +421,7 @@ function attackTick(br, team) {
       if (!soon) G.v13.carBack++;
       if (!soon) log(`${car.name} 前面没有队友了，带着包先退回来，不单独进点`, 'call', team);
     }
+    followTick(br, team, ps); // v15.1 有人冲进去了，同一路的马上跟上
     // 依次放人进点
     for (const e of ex.order) {
       const p = byId(e.id);
