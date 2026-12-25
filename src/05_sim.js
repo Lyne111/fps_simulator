@@ -495,7 +495,7 @@ function smokeOK(p) {
   if (p.saving) return true;
   if (G.time < (p.diveUntil || 0)) return true;
   if (p.pushFrom && G.time >= p.pushFrom && G.time < p.pushUntil) return true;
-  if (followOK(p)) return true; // v15.1 有人冲进点了，跟上去
+  if (carryThru(p) || followOK(p)) return true; // v15.1 有人冲进点了，跟上去
   const tl = timeLeft();
   if (p.team === G.atk && G.spike.state !== 'planted' && tl < 25) return true;
   if (p.team !== G.atk && G.spike.state === 'planted' && RULES.spikeTime - (G.time - G.spike.plantT) < 16) return true;

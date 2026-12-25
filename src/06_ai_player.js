@@ -64,7 +64,9 @@ function ensurePath(p, pos) {
     const expW = p.team !== G.atk && G.spike.state !== 'planted' ? 2.5 : 0;
     const same = p.path && p.path.length && p.pathGoal && D(p.pathGoal, pos) <= 0.6 ? p.path : null; // 目标没变，只是定时重算
     NAV_TEAM = smokeOK(p) ? -1 : p.team;
+    NAV_FIRE = !fireGoing(p);
     p.path = findPath(p, pos, expW);
+    NAV_FIRE = true;
     // 路被敌方的烟或火封住：绕路要多跑很远、或者绕过去比等它散掉还久，就走原路，到边上等（stepMove 会停），不绕半张图再折回来
     // v14.1 烟和火一起判断：两样同时封路时，只看其中一样会以为没有原路可走
     const bySmoke = NAV_TEAM >= 0 && G.smokes.some(sm => sm.on && sm.team !== p.team), byFire = G.mollies.some(m => m.team !== p.team) && !inEnemyMolly(p) && !mollyUrgent(p);
@@ -104,6 +106,7 @@ function pathLenP(path) { let l = 0; for (let i = 1; i < path.length; i++) l += 
 // 前面这一步要不要踩进敌方燃烧区：不急就在边上等它烧完
 // v14.2 要不要踩火只在这里定：血够才踩，踩进去了就走到底（以前"踩"和"躲"各判各的，会在火边来回抖）
 function mollyUrgent(p) {
+  if (fireGoing(p)) return true; // v15.1 开打后决定踩过去
   if (!mollyLate(p)) return false;
   if (p.hp > 40) p.mollyThru = G.time;
   return G.time - (p.mollyThru || -9) < 1.5;
@@ -203,7 +206,7 @@ function moveSpeed(p, mode) {
 }
 // 跑还是静步：靠近已知敌人、敌人可能在的区域、或任务要求安静时静步；纪律差的人偶尔忍不住跑起来
 function moveMode(p, t) {
-  if (following(p)) return 'run'; // v15.1 跟进去补枪，不摸着走
+  if (pushing(p)) return 'run'; // v15.1 跟进去补枪，不摸着走
   let quiet;
   if (t.mode === 'walk') quiet = true;
   else if (t.mode === 'run') quiet = false;

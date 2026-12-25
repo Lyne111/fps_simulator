@@ -436,34 +436,8 @@ function attackTick(br, team) {
       setTask(p, goTask(e.spot, pick(S.retake), isHurt(p) && !e.first ? '残血，跟在后面补枪' : p.role === 'entry' ? '突破进点' : e.pair ? '和突破手一起进点' : '跟进', 'run', { entry: p.role === 'entry' }));
       if (p.role === 'entry') reqUtil(p, 'dash', null, G.time);
     }
-    // 坚决突烟：进点路线被防守方的烟封住 → 闪光过烟，突破手冲烟，其余人间隔跟进
-    if (!ex.push) {
-      const execs = ps.filter(p => ex.order.some(o => o.id === p.id && o.sent) && p.task && p.task.kind === 'go');
-      let sm = null;
-      for (const p of execs) {
-        if (!p.path || !p.path.length) continue;
-        // 只有烟封在这个点的入口上（咽喉附近）、而且人已经顶到烟前才突
-        const hit = G.smokes.find(q => q.on && q.team !== team && D(q, p) < q.r + 3 && ['main', 'link'].some(e => D(q, S.entries[e].choke) < 7) && p.path.slice(0, 8).some(n => D(n, q) < q.r * 0.95));
-        if (hit) { sm = hit; break; }
-      }
-      const lead = ps.find(p => p.role === 'entry' && p.util.dash > 0) || ps.find(p => p.util.flash > 0) && execs.sort((a, b) => D(a, sm || a) - D(b, sm || b))[0];
-      if (sm && lead && timeLeft() > 12) {
-        ex.push = { sm, t0: G.time, lead: lead.id };
-        G.rinfo.smokePush = (G.rinfo.smokePush || 0) + 1;
-        const toS = ang(sm, S.center), beyond = P(sm.x + Math.cos(toS) * (sm.r + 2.5), sm.y + Math.sin(toS) * (sm.r + 2.5));
-        const fl = ps.find(p => p.util.flash > 0 && D(p, sm) < 22 && !p.utilReq.length);
-        if (fl) reqUtil(fl, 'flash', walkP(beyond.x, beyond.y) ? beyond : S.center, G.time);
-        lead.pushFrom = G.time + (fl ? 0.5 : 0.1); lead.pushUntil = G.time + 7; lead.pathT = -9;
-        let at = lead.pushFrom + 0.3;
-        for (const p of execs.concat(ps.filter(q => !execs.includes(q))).filter(q => q !== lead)) { at += rr(0.4, 0.8); p.pushFrom = at; p.pushUntil = at + 7; }
-        log(`${zoneName(sm.x, sm.y)} 被烟封住 → 坚持执行：${lead.name} ${lead.util.dash > 0 ? '冲烟' : '突烟'}，其余人跟进`, 'call', team);
-      }
-    } else {
-      const P0 = ex.push;
-      for (const p of ps) if (p.pushFrom && G.time >= p.pushFrom && !p.pushGo) { p.pushGo = true; p.pathT = -9; }
-      const lead = byId(P0.lead);
-      if (lead.alive && !P0.dashed && lead.util.dash > 0 && G.time >= lead.pushFrom && D(lead, P0.sm) < P0.sm.r + 1.6) { P0.dashed = true; reqUtil(lead, 'dash', null, G.time); }
-    }
+    smokePushTick(br, team, ps); // 坚决突烟
+    fireTick(br, team, ps);
     // v15 先清点，目标区域确认没人了再下包
     const carrier = G.spike.state === 'carried' ? byId(G.spike.carrier) : null;
     clearTick(br, team, ps, carrier, tl);

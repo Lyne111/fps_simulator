@@ -195,7 +195,7 @@ const readyThrow = (p, u) => !p.ready || u.type === 'dash' || (p.ready.eta > 0.6
 // 走路时对方马上要露头、我又看得到那个口：先站住架着等他（每 6 秒最多等 1.5 秒，不会一直停在路上）
 function readyStop(p) {
   const r = p.ready, now = G.time;
-  if (!r || !r.turn || r.eta > 0.7 || following(p) || (p.task && (p.task.entry || p.task.stop || p.task.cmd || p.task.kind !== 'go')) || p.jig || (G.spike.state === 'planted' && p.team !== G.atk)) return false;
+  if (!r || !r.turn || r.eta > 0.7 || pushing(p) || (p.task && (p.task.entry || p.task.stop || p.task.cmd || p.task.kind !== 'go')) || p.jig || (G.spike.state === 'planted' && p.team !== G.atk)) return false;
   if (now - (p.rsT || -99) > 6) { p.rsT = now; G.v14.stop++; }
   return now - p.rsT < 1.5;
 }
