@@ -219,6 +219,7 @@ function goInTick(br, team, ps) {
     if (sm) go.push({ p, site, h, sm });
   }
   if (!go.length) return;
+  br.goInR = G.round;
   const o0 = go[0];
   // 手里有闪光、照得到人：先闪再出
   const f = go.find(o => o.p.util.flash > 0 && !o.p.utilReq.length), at = f && siteFlash(f.p, f.site, flashFoes(f.p, SITES[f.site].center));

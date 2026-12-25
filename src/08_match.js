@@ -249,6 +249,7 @@ function endRound(win, reason) {
   G.rs.push({ info: { ...G.rinfo }, atkWin: win === G.atk, reason, dur: G.t, planted: G.planted, plan: br.plan, fkAtk: G.fkAtk, econ: br.econ, defEcon: G.brains[1 - G.atk].econ, atkW: G.players.filter(p => p.team === G.atk).map(p => p.weapon).join(','), defW: G.players.filter(p => p.team !== G.atk).map(p => p.weapon).join(',') });
   // v15 按回合记：下包在前半还是后半、守方架包还是放包，各自赢了多少（留给以后研究下包位置）
   { const V = G.v15.res, put = (k, w) => { const o = V[k] = V[k] || [0, 0]; o[0]++; if (w) o[1]++; }, dk = G.brains[1 - G.atk].dbK;
+    if (G.brains[1 - G.atk].goInR === G.round) put('goin', win !== G.atk);
     if (G.planted) put('plant' + (halfAt(G.spike.x, G.spike.y) || '?'), win === G.atk);
     if (G.planted) {
       put(br.ppStyle === 'out' ? 'out' : 'in', win === G.atk);
