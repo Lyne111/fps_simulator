@@ -632,6 +632,7 @@ function postPlantTick(br, team) {
     if (m !== br.ppMode && ps.every(p => !canSeeAnyEnemy(p))) setupPostPlant(br, team, '人数变化：');
   }
   const defuser = G.spike.defuser != null ? byId(G.spike.defuser) : null;
+  postStat(br, ps);
   const mustStop = defuser && (G.spike.defProg >= RULES.defuseHalf || RULES.defuseTime - G.spike.defProg < left - 0.5);
   if (mustStop) stopDefuseTick(br, ps);
   for (const p of ps) {

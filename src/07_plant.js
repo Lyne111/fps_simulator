@@ -26,6 +26,12 @@ function stopSpot(p, used) {
   }
   return best;
 }
+// 统计：下完包半秒时有几个人已经站在守包位上
+function postStat(br, ps) {
+  if (br.ppStatR === G.round || G.time - G.spike.plantT < 0.5) return;
+  br.ppStatR = G.round;
+  G.v15.atN += ps.length; G.v15.atY += ps.filter(p => p.task && p.task.hold && D(p, p.task.pos) < 1.2).length;
+}
 // 刚碰一下包就停手的（骗人）不追出去；拆到一半以前最多两个人动，其他人继续看着路口
 function stopDefuseTick(br, ps) {
   const sp = G.spike, half = sp.defProg >= RULES.defuseHalf;
