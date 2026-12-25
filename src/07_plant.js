@@ -60,3 +60,115 @@ function stopDone(p) {
   if (losGrid(p.x, p.y, G.spike.x, G.spike.y)) setTask(p, goTask(p, G.spike, '守包', 'walk', { hold: true, noCover: true }));
   else delete t.stop;
 }
+
+// ---- 守包方案：谁站哪 ----
+// spot 是包的位置（还没下的时候就是准备下的位置）；ps 是要安排的人；keep 是已经站好、不用再动的人
+function planPost(team, spot, site, ps, nA, nD, keep = []) {
+  const S = SITES[site], mode = ppMode(team, site, nA, nD), cands = ppCands(spot, site), items = [];
+  const used = keep.map(k => k.q), seen = new Set(keep.flatMap(k => k.ris || []));
+  const free = q => used.every(u => D(u, q) > 3);
+  const add = (p, q, label, md = 'auto', extra = {}) => {
+    // v12：守包也分预瞄位/非预瞄位；一个人守包是最后一道防线，更愿意赌非预瞄位
+    const off = offPP(q, site);
+    used.push(q);
+    items.push({ p, q, label, md, extra: { hold: true, hk: off ? 'off' : 'pre', noCover: off, ris: q.sees, ...extra }, text: (off ? '非预瞄位 · ' : '') + label, aim: extra.aim || spot });
+  };
+  const wantOff = p => rng() < offChance(p, site, 'both', mode === 'solo');
+  // 同样好的位置里挑走得快的：站得太晚，回防的人已经到了
+  const near = (p, list, sc) => list.slice(0, 14).map(q => ({ q, s: sc(q) + runT(p, q) * 0.6 })).sort((a, b) => a.s - b.s).map(o => o.q);
+  const choose = (p, list, sc) => {
+    const L = wantOff(p) ? list.filter(q => offPP(q, site)) : [];
+    return near(p, L.length ? L : list, sc)[0];
+  };
+  let rest = [...ps];
+  if (mode === 'cut') {
+    // 人数劣势：一人推到回防必经、又能看包的位置截人。贴掩体、离包不太远（队友能补到），不深推
+    const ri = cutSide(team, site), rp = S.retake[ri];
+    const q = rest.length > 1 && !seen.has('cut') && cands.filter(q => q.sees.includes(ri) && q.dr[ri] < D(spot, rp) - 2 && q.d > 6 && q.d < 13 && q.cs >= 1)
+      .sort((a, b) => (Math.min(b.cs, 3) - Math.min(a.cs, 3)) * 0.8 + (a.dr[ri] - b.dr[ri]) * 0.12).find(free);
+    const p = q && rest.filter(x => x.role !== 'sent').sort((a, b) => travelDist(a, q) - travelDist(b, q))[0];
+    if (p) { rest = rest.filter(x => x !== p); add(p, q, `截回防 ${zoneName(rp.x, rp.y)}`, 'walk', { aim: rp, quiet: true, quietR: 99, ris: [...q.sees, 'cut'] }); items[items.length - 1].cut = true; }
+  }
+  if (mode === 'spread' || mode === 'cut') {
+    // 每个回防入口至少一人看，尽量不同角度
+    for (const ri of [0, 1]) {
+      if (!rest.length) break;
+      if (seen.has(ri)) continue;
+      const rp = S.retake[ri], sc = q => q.sees.length * 1.5 - q.cs * 0.5 + Math.abs(q.d - 9) * 0.2;
+      const c0 = cands.filter(q => q.sees.includes(ri) && free(q)).sort((a, b) => sc(a) - sc(b));
+      if (!c0[0]) continue;
+      const p = rest.slice().sort((a, b) => travelDist(a, c0[0]) - travelDist(b, c0[0]))[0]; rest = rest.filter(x => x !== p);
+      add(p, choose(p, c0, sc), `守包 看${zoneName(rp.x, rp.y)}`, 'auto', { aim: rp });
+    }
+  }
+  // 剩下的人：远一点、掩体好、能看包（拖时间）
+  for (const p of rest) {
+    const sc = q => -q.cs - q.d * 0.15 - q.sees.length * 0.8;
+    const q = choose(p, cands.filter(free).sort((a, b) => sc(a) - sc(b)), sc);
+    if (!q) { items.push({ p, q: spot, text: '守包', label: '守包', md: 'auto', extra: {}, aim: spot }); continue; }
+    // 准星架在回防会来的入口上，而不是对着包（回防的人是从入口拉出来的）
+    const ri = q.sees.length ? q.sees.slice().sort((a, b) => q.dr[a] - q.dr[b])[0] : null;
+    const r2 = ri != null ? q.sees.find(i => i !== ri) : undefined;
+    add(p, q, mode === 'solo' ? '独守包 拖时间' : '守包', 'auto', ri == null ? {} : r2 == null ? { aim: S.retake[ri] } : { aim: S.retake[ri], watch: [S.retake[ri], S.retake[r2]], per: rr(3, 5) });
+  }
+  return { spot: P(spot.x, spot.y), site, mode, cands, items };
+}
+const takePost = (o, extra) => { setTask(o.p, goTask(o.q, o.aim, o.text, o.md, { ...o.extra, ...extra })); o.p.ppRole = o.label; };
+
+// 包下好了（或者人数变了）：安排守包。下包前已经站好的人不动
+function setupPostPlant(br, team, why = '') {
+  const ps = alive(team).filter(p => !p.planting), nA = alive(team).length, nD = alive(1 - team).length, site = G.spike.site;
+  const pre = !why && br.pre && D(br.pre.spot, G.spike) < 1.5 ? ps.filter(p => p.task && p.task.pre) : [];
+  const pl = planPost(team, G.spike, site, ps.filter(p => !pre.includes(p)), nA, nD, pre.map(p => ({ q: p.task.pos, ris: p.task.ris })));
+  if (!why) { G.rinfo.ppMode = pl.mode; br.ppLogged = false; br.ppMolly = false; br.ppRetLog = false; }
+  br.ppMode = pl.mode; br.ppN = [nA, nD]; br.ppT = G.time; br.pre = null;
+  for (const p of pre) p.task.pre = false;
+  for (const o of pl.items) {
+    takePost(o);
+    if (o.cut) log(`${why}人数劣势（${nA}v${nD}），${o.p.name} 推到 ${zoneName(o.q.x, o.q.y)} 截回防`, 'call', team);
+  }
+  if (pl.mode === 'spread' && !br.ppLogged) log(nA < nD ? `${why}下包后人数劣势（${nA}v${nD}），不知道回防从哪来，一起守包不分散` : `${why}下包后人数${nA > nD ? '优势' : '持平'}（${nA}v${nD}），在包点铺开枪线看住回防入口`, 'call', team);
+  if (pl.mode === 'solo') log(`${why}只剩 ${ps[0] ? ps[0].name : ''} 守包（1v${nD}），找远处掩体拖时间`, 'call', team);
+  br.ppLogged = true;
+  br.post = pl.cands;
+  G.clearPts[team] = SITES[site].retake.map(r => P(r.x, r.y)).concat(CLEAR_PTS[site].slice(0, 4));
+}
+
+// ---- 下包前先站好 ----
+// 背包的人去下包的时候，其他人就去守包位，不等下完才走。始终留一个人看着下包的人，直到有别人站好、或者开始下了
+function preTick(br, team, ps, c) {
+  const on = c && c.alive && c.task && c.task.kind === 'plant';
+  if (!on) {
+    if (br.pre) { br.pre = null; for (const p of ps) if (p.task && p.task.pre) { p.task.pre = false; p.task.clr = 'back'; } } // 又要清点了：叫回来
+    return;
+  }
+  if (ps.length < 2) return;
+  const spot = c.planting ? P(c.x, c.y) : c.task.pos, S = SITES[br.site];
+  if (!c.planting && contactsOf(team, 2).some(f => f.src !== 'heard' && inGoal(br.site, 'full', f))) return; // 点里还在打
+  if (!br.pre || D(br.pre.spot, spot) > 1.5) {
+    const L = ps.filter(p => p !== c);
+    br.pre = planPost(team, spot, br.site, L, ps.length, alive(1 - team).length);
+    br.pre.log = false;
+  }
+  const set = p => p.task && p.task.pre && D(p, p.task.pos) < 1.2;
+  let stay = null;
+  if (br.goal === 'front') { // 后半没清：看着后半的人不走
+    const bt = CZ[CZ_OF[S.zone + ':b']].tiles, n = p => bt.reduce((a, i) => a + losGrid(p.x, p.y, WALK[i].x, WALK[i].y), 0);
+    const w = ps.filter(p => p !== c && D(p, S.center) < 14).map(p => ({ p, n: n(p) })).sort((x, y) => y.n - x.n)[0];
+    if (w && w.n) stay = w.p;
+  } else if (!c.planting && !ps.some(p => p !== c && set(p) && losGrid(p.x, p.y, spot.x, spot.y))) {
+    stay = ps.filter(p => p !== c && losGrid(p.x, p.y, c.x, c.y)).sort((a, b) => D(a, c) - D(b, c))[0] || null;
+  }
+  const go = [];
+  for (const o of br.pre.items) {
+    const p = o.p;
+    if (!p.alive || p === stay || o.sent || canSeeAnyEnemy(p) || G.time - p.lastShotT < 0.8 || (p.trade && G.time < p.trade.until) || p.chase || stalled(p) || !p.task || p.task.cmd || p.task.drop || p.task.lurk || p.task.stop) continue;
+    o.sent = true; takePost(o, { pre: true }); go.push(p);
+  }
+  if (!go.length) return;
+  G.v15.preN += go.length;
+  if (br.pre.log) return;
+  br.pre.log = true; G.v15.pre++;
+  voiceCall(team, `${vNames(team, [c])}下包，其他人先站好`);
+  log(`${c.name} 去下包，${go.map(p => p.name).join('、')} 先去守包位${stay ? `，${stay.name} ${br.goal === 'front' ? '架着后半' : '看着他'}` : ''}`, 'call', team);
+}

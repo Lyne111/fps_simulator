@@ -471,7 +471,7 @@ function attackTick(br, team) {
       && contactsOf(team, 1).some(c => c.src !== 'heard' && inGoal(br.site, br.goal, c)) && !clearSkip(br, team, carrier)) { G.v15.halt++; carryWait(br, team, carrier); }
     if (carrier && carrier.alive && lead && !carrier.planting && (!carrier.task || carrier.task.kind !== 'plant') && (inRect(carrier, S.rect) || G.time > ex.goAt + 2) && ex.order.some(e => e.id === carrier.id && e.sent)
       && !plantTask(br, team, carrier) && !canSeeAnyEnemy(carrier) && !(carrier.task && carrier.task.clr && G.time - (carrier.clrT || -9) < 4)) carryWait(br, team, carrier);
-    // 进点后卡位：保护下包者
+    preTick(br, team, ps, carrier); // v15.1 有人去下包，其他人先去守包位
     return;
   }
 }
@@ -621,70 +621,6 @@ function cutSide(team, site) {
 }
 function ppMode(team, site, nA, nD) {
   return nA === 1 ? 'solo' : nA >= nD ? 'spread' : cutSide(team, site) >= 0 ? 'cut' : 'spread';
-}
-function setupPostPlant(br, team, why = '') {
-  const ps = alive(team).filter(p => !p.planting), nA = alive(team).length, nD = alive(1 - team).length;
-  const site = G.spike.site, S = SITES[site];
-  const mode = ppMode(team, site, nA, nD);
-  if (!why) { G.rinfo.ppMode = mode; br.ppLogged = false; br.ppMolly = false; br.ppRetLog = false; }
-  br.ppMode = mode; br.ppN = [nA, nD]; br.ppT = G.time;
-  const cands = ppCands(G.spike, site);
-  const used = [];
-  const free = q => used.every(u => D(u, q) > 3);
-  const assign = (p, q, label, mode = 'auto', extra = {}) => {
-    // v12：守包也分预瞄位/非预瞄位；一个人守包是最后一道防线，更愿意赌非预瞄位
-    const off = offPP(q, site);
-    used.push(q); setTask(p, goTask(q, extra.aim || G.spike, (off ? '非预瞄位 · ' : '') + label, mode, { hold: true, hk: off ? 'off' : 'pre', noCover: off, ...extra })); p.ppRole = label;
-  };
-  const wantOff = p => rng() < offChance(p, site, 'both', mode === 'solo');
-  const offFirst = (p, list) => wantOff(p) ? [...list.filter(q => offPP(q, site)), ...list.filter(q => !offPP(q, site))] : list;
-  let rest = [...ps];
-  const nearest = (q, list) => list.sort((a, b) => travelDist(a, q) - travelDist(b, q))[0];
-  if (mode === 'cut') {
-    // 人数劣势：一人（人多时两人）推到回防必经、又能看包的位置截人
-    const ri = cutSide(team, site), rp = S.retake[ri];
-    // 截点：能看包、在回防必经路上、贴掩体、离包不太远（队友能补到），不深推
-    const c = cands.filter(q => q.sees.includes(ri) && q.dr[ri] < D(G.spike, rp) - 2 && q.d > 6 && q.d < 13 && q.cs >= 1)
-      .sort((a, b) => (Math.min(b.cs, 3) - Math.min(a.cs, 3)) * 0.8 + (a.dr[ri] - b.dr[ri]) * 0.12);
-    const k = 1;
-    for (let i = 0; i < k && rest.length > 1; i++) {
-      const q = c.find(free);
-      if (!q) break;
-      const p = nearest(q, rest.filter(x => x.role !== 'sent'));
-      if (!p) break;
-      rest = rest.filter(x => x !== p);
-      assign(p, q, `截回防 ${zoneName(rp.x, rp.y)}`, 'walk', { aim: rp, quiet: true, quietR: 99 });
-      log(`${why}人数劣势（${nA}v${nD}），${p.name} 推到 ${zoneName(q.x, q.y)} 截回防`, 'call', team);
-    }
-  }
-  if (mode === 'spread' || mode === 'cut') {
-    // 每个回防入口至少一人看，尽量不同角度
-    for (const ri of [0, 1]) {
-      if (!rest.length) break;
-      const rp = S.retake[ri];
-      const c0 = cands.filter(q => q.sees.includes(ri) && free(q)).sort((a, b) => (a.sees.length - b.sees.length) * 1.5 + a.cs * 0.5 - b.cs * 0.5 + (Math.abs(a.d - 9) - Math.abs(b.d - 9)) * 0.2);
-      if (!c0[0]) continue;
-      const p = nearest(c0[0], rest); rest = rest.filter(x => x !== p);
-      const q = offFirst(p, c0)[0];
-      assign(p, q, `守包 看${zoneName(rp.x, rp.y)}`, 'auto', { aim: rp });
-    }
-    if (mode === 'spread' && !br.ppLogged) log(nA < nD ? `${why}下包后人数劣势（${nA}v${nD}），不知道回防从哪来，一起守包不分散` : `${why}下包后人数${nA > nD ? '优势' : '持平'}（${nA}v${nD}），在包点铺开枪线看住回防入口`, 'call', team);
-  }
-  // 剩下的人：远一点、掩体好、能看包（拖时间）
-  for (const p of rest) {
-    const c = offFirst(p, cands.filter(free).sort((a, b) => a.cs - b.cs + (b.d - a.d) * 0.15 + (a.sees.length - b.sees.length) * 0.8));
-    const q = c[0];
-    if (!q) { setTask(p, goTask(G.spike, G.spike, '守包', 'auto')); continue; }
-    // 准星架在回防会来的入口上，而不是对着包（回防的人是从入口拉出来的）
-    const ri = q.sees.length ? q.sees.slice().sort((a, b) => q.dr[a] - q.dr[b])[0] : null;
-    const r2 = ri != null ? q.sees.find(i => i !== ri) : undefined;
-    const extra = ri == null ? {} : r2 == null ? { aim: S.retake[ri] } : { aim: S.retake[ri], watch: [S.retake[ri], S.retake[r2]], per: rr(3, 5) };
-    assign(p, q, mode === 'solo' ? '独守包 拖时间' : '守包', 'auto', extra);
-  }
-  if (mode === 'solo') log(`${why}只剩 ${ps[0] ? ps[0].name : ''} 守包（1v${nD}），找远处掩体拖时间`, 'call', team);
-  br.ppLogged = true;
-  br.post = cands;
-  G.clearPts[team] = S.retake.map(r => P(r.x, r.y)).concat(CLEAR_PTS[site].slice(0, 4));
 }
 function postPlantTick(br, team) {
   const ps = alive(team), nA = ps.length, nD = alive(1 - team).length;
