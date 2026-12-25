@@ -48,7 +48,7 @@ function plantPick(br, team, c, any) {
   const L = plantList(site).filter(q => (!front || q.half === 'f') && (any || safe(q))).map(q => {
     const exp = spotExp(team, q), back = front ? Math.max(0, q.back - BACK_OK) : 0;
     const thr = near6.reduce((m, e) => Math.min(m, D(e, q)), 99);
-    return { q, exp, clean: exp <= EXP_OK && !back && safe(q), go: travelDist(c, q) - Math.min(thr, 10) * 0.6 + burn(q) + (safe(q) ? 0 : 8), bad: exp * 0.25 + (front ? (q.back - Math.min(minB, q.back)) * 0.3 : 0) };
+    return { q, exp, clean: exp <= EXP_OK && !back && safe(q), go: travelDist(c, q) - Math.min(thr, 10) * 0.6 + burn(q) + (safe(q) ? 0 : 8), bad: exp * 0.25 + (back ? 6 + (q.back - minB) * 0.2 : 0) };
   });
   if (!L.length) return null;
   const sc = o => o.go + (any ? o.bad * 0.5 : o.bad) + (!any && o.clean ? -6 : 0);
@@ -60,6 +60,7 @@ function plantPick(br, team, c, any) {
     o.side = s || 'in'; o.s = sc(o) + (s ? -1.5 : 0) + (o.q.sees && plantHide(o.q, site) > 0.23 ? 4 : 0);
   }
   top.sort((a, b) => a.s - b.s);
+  top[0].noHid = front && !L.some(o => o.q.back <= BACK_OK); // 现在能用的格子后点都看得到
   return top[0];
 }
 

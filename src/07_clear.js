@@ -52,15 +52,15 @@ function plantTask(br, team, c, spot) {
   if (!o) return false;
   const q = o.q;
   // v15.5 前半没有后点看不见的位置，人不比对面少、时间也够：先去拿后点（一回合一次）
-  if (!skip && !spot && br.goal === 'front' && q.back > BACK_OK && br.upR !== G.round && alive(team).length >= alive(1 - team).length && timeLeft() > attackNeed(br, team, alive(team)) + 14) {
+  if (!skip && !spot && br.goal === 'front' && o.noHid && br.upR !== G.round && alive(team).length >= alive(1 - team).length && timeLeft() > attackNeed(br, team, alive(team)) + 14) {
     br.upR = G.round; br.goal = 'full'; br.clr = null; G.v15.goalUp++;
     voiceCall(team, '这里会被后点看到，先把后点拿下来');
-    log(`${br.site} 点前半能下的位置都会被后点看到，时间还够 → 先拿后点再下`, 'call', team);
+    log(`${br.site} 点前半现在能用的位置都会被后点看到，时间还够 → 先拿后点再下`, 'call', team);
     if (!siteClear(br, team, 'full')) return false;
   }
   const lab = skip ? `去下包（${skip}）` : '去下包', mates = alive(team).filter(p => p !== c);
   br.ppStyle = o.side = o.side || outWhy(team, q, br.site, mates, mates.length + 1, alive(1 - team).length) || 'in';
-  if (br.spR !== G.round) { br.spR = G.round; G.v15[spotExp(team, q) <= EXP_OK ? 'spClean' : 'spOpen']++; }
+  if (br.spR !== G.round) { br.spR = G.round; if (br.goal === 'front') G.v15[q.back <= BACK_OK ? 'bkHid' : 'bkSee']++; G.v15[spotExp(team, q) <= EXP_OK ? 'spClean' : 'spOpen']++; }
   if (!(br.clr && br.clr.said)) {
     (br.clr = br.clr || {}).said = true;
     if (skip) G.v15.skip++; else {
