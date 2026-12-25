@@ -445,9 +445,10 @@ function attackTick(br, team) {
     // 去下包的路上点里又冒出人（看到的，不是脚步）：先停下来等队友打掉
     if (carrier && carrier.alive && !carrier.planting && ps.length > 1 && carrier.task && carrier.task.kind === 'plant' && D(carrier, carrier.task.pos) > 2 && G.time - (carrier.clrT || -9) > 4 && !canSeeAnyEnemy(carrier)
       && contactsOf(team, 1).some(c => c.src !== 'heard' && inGoal(br.site, br.goal, c)) && !clearSkip(br, team, carrier)) { G.v15.halt++; carryWait(br, team, carrier); }
-    if (carrier && carrier.alive && lead && !carrier.planting && (!carrier.task || carrier.task.kind !== 'plant') && (inRect(carrier, S.rect) || G.time > ex.goAt + 2) && ex.order.some(e => e.id === carrier.id && e.sent)
+    fakeTick(br, team, ps, carrier); // v15.3 要不要先假埋
+    if (carrier && carrier.alive && lead && !fakeOn(br) && !carrier.planting && (!carrier.task || carrier.task.kind !== 'plant') && (inRect(carrier, S.rect) || G.time > ex.goAt + 2) && ex.order.some(e => e.id === carrier.id && e.sent)
       && !plantTask(br, team, carrier) && !canSeeAnyEnemy(carrier) && !(carrier.task && carrier.task.clr && G.time - (carrier.clrT || -9) < 4)) carryWait(br, team, carrier);
-    preTick(br, team, ps, carrier); // v15.0 有人去下包，其他人先去守包位
+    if (!fakeOn(br)) preTick(br, team, ps, carrier); // v15.0 有人去下包，其他人先去守包位
     return;
   }
 }
@@ -894,6 +895,8 @@ function defenseTick(br, team) {
   const atkTeam = 1 - team;
   goInTick(br, team, ps); // v15.1 点里还有自己人：坚决出烟进点
   defSmokeTick(br, team, ps);
+  if (G.spike.state === 'planted') { for (const p of ps) if (p.lurk) lurkEnd(p, '包下好了'); }
+  else { tapTick(br, team, ps); if (!br.saving) hideTick(br, team, ps); }
 
   // 前顶拿信息
   const fw = br.fwd;
@@ -988,13 +991,10 @@ function defenseTick(br, team) {
   }
 
   // 反下包：知道有人在下包 → 燃烧弹烧下包点
-  if (G.spike.state === 'carried') {
-    const c = byId(G.spike.carrier);
-    const ct = G.intel[team].c.get(c.id);
-    if (c.planting && ct && G.time - ct.t < 1.5 && !br.antiPlant) {
-      const m = ps.find(p => p.util.molly && D(p, c) < 32);
-      if (m) { br.antiPlant = true; reqUtil(m, 'molly', P(ct.x, ct.y), G.time); log(`${m.name} 发现对方在下包，燃烧弹封下包点`, 'call', team); }
-    }
+  if (G.spike.state !== 'planted' && !br.antiPlant) {
+    // v15.3 只凭听到的埋包声：可能是假的，火会被骗掉
+    const m = ps.find(p => { const h = p.util.molly && !p.lurk && tapKnown(team, p); return h && D(p, h) < 32; });
+    if (m) { const h = tapKnown(team, m); br.antiPlant = true; reqUtil(m, 'molly', P(h.x, h.y), G.time); log(`${m.name} 听到对方在下包，燃烧弹封下包点`, 'call', team); }
   }
   // 听到大规模进攻道具：控场者封住入口
   for (const site of ['A', 'B']) {
@@ -1080,8 +1080,7 @@ function defenseTick(br, team) {
     const grp = pu.ids.map(byId).filter(p => p.alive);
     if (!pu.split) { pu.split = true; splitRally(team, grp, pu.site, S.center, timeLeft()); }
     const arrived = grp.filter(p => p.task && D(p, p.task.pos) < 3);
-    const carrier = G.spike.state === 'carried' ? byId(G.spike.carrier) : null;
-    const planting = carrier && carrier.planting;
+    const planting = grp.some(p => tapKnown(team, p)); // v15.3 听到埋包声，不看真假
     if (!grp.length) pu.done = true;
     const late = grp.length ? lateMates(grp, p => p.task && p.task.pos, 10) : [];
     if (grp.length && !planting) holdForMates(br, 'push' + pu.site, grp, late, `一起夺回 ${pu.site} 点`);

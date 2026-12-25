@@ -5,6 +5,7 @@ function setTask(p, t) {
   if (p.blastEsc && !(t && t.blast)) return; // 正在撤出爆炸范围
   if (p.saving && !(t && t.save)) return; // 决定保枪的人不再接别的任务
   if (p.hunting && !(t && t.hunt)) return; // 去搜保枪人员的人同理
+  if (p.lurk && !(t && (t.save || t.hunt || t.blast))) return; // v15.3 藏着、听到埋包在处理的人，别的调度改不了他
   if (t && t.kind === 'go' && t.pos && !t.noCover && !p.saving) {
     const watch = [t.aim, ...(t.watch || [])].filter(Boolean);
     const q = coverSpot(t.pos, watch, p.team);
@@ -449,7 +450,7 @@ function playerUpdate(p) {
     if (p.planting) {
       const spotted = tgt.spot[p.id] && tgt.spot[p.id].vis;
       const cover = alive(p.team).some(q => q !== p && D(q, p) < 8 && q.spot[tgt.id] && q.spot[tgt.id].vis);
-      const keep = (!spotted && D(p, tgt) > 7) || (p.plantProg > 2.6 && (cover || D(p, tgt) > 10)) || (p.plantProg > 3.4);
+      const keep = !fakeOn(G.brains[p.team]) && ((!spotted && D(p, tgt) > 7) || (p.plantProg > 2.6 && (cover || D(p, tgt) > 10)) || (p.plantProg > 3.4));
       if (!keep) { p.planting = false; p.plantProg = 0; p.plCutT = now; G.rinfo.plantCancel = (G.rinfo.plantCancel || 0) + 1; }
     }
     if (p.defusing && !defuseCommit(p)) stopDefuse(p);
@@ -556,7 +557,7 @@ function playerUpdate(p) {
           if (!p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.6 && D(p, p.tuck.q) < 0.4 && now >= p.throwUntil) p.reloadUntil = now + w.reload;
         } else p.tuck = null;
         // 空闲时换弹
-        if (!p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.lastEnemy || now - p.lastEnemy.t > 1.2) && !(p.ready && p.mag > 0) && !(p.mag >= 5 && contactsFor(p, 3).some(c => D(c, p) < 12))) p.reloadUntil = now + w.reload;
+        if (!p.reloadUntil && !(p.lurk && p.mag > 0) && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.lastEnemy || now - p.lastEnemy.t > 1.2) && !(p.ready && p.mag > 0) && !(p.mag >= 5 && contactsFor(p, 3).some(c => D(c, p) < 12))) p.reloadUntil = now + w.reload;
         // 投掷道具
         for (let i = 0; i < p.utilReq.length; i++) {
           const u = p.utilReq[i];
@@ -605,7 +606,7 @@ function playerUpdate(p) {
             if (holdStill && p.task && ['plant', 'pickup', 'defuse'].includes(p.task.kind)) { if (tr.hs === undefined) tr.hs = now; holdStill = now - tr.hs < 1; }
             p.intent = `架住 ${byId(tr.id).name} 的出口`;
           } else p.trade = null;
-          if (p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && !stalled(p) && !p.blastEsc && !(p.waitGrp > now) && (p.team === G.atk || G.spike.state === 'planted')) {
+          if (p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && !lurkStill(p) && !stalled(p) && !p.blastEsc && !(p.waitGrp > now) && (p.team === G.atk || G.spike.state === 'planted')) {
             const why = chaseWhy(p);
             if (why) G.v14.chase++, p.chaseWhy = why;
             if (why) p.chase = { x: p.lastEnemy.x, y: p.lastEnemy.y, until: now + 2.5 };
@@ -616,9 +617,9 @@ function playerUpdate(p) {
           if (curTask(p) && !p.jig) {
             const t = curTask(p);
             const d = D(p, t.pos);
-            if (t.kind === 'plant' && d < 0.5 && isPlantable(p.x, p.y) && G.spike.carrier === p.id && !(now - (p.plCutT || -9) < 1) && plantGate(p)) {
-              p.planting = true; p.plantProg = 0; p.intent = '下包中'; if (alive(p.team).length > 1) sayOnce(p.team, p, '我下包，看着我', 'spike', 'plant', 8);
-              noise(p, 25, 'heard');
+            if (t.kind === 'plant' && d < 0.5 && isPlantable(p.x, p.y) && G.spike.carrier === p.id && !(now - (p.plCutT || -9) < 1) && plantGate(p) && fakeGate(p)) {
+              p.planting = true; p.plantProg = 0; p.intent = '下包中'; if (alive(p.team).length > 1 && !fakeOn(G.brains[p.team])) sayOnce(p.team, p, '我下包，看着我', 'spike', 'plant', 8);
+              p.tapT = -9;
             } else if (t.kind === 'defuse' && D(p, G.spike) < 0.9 && G.spike.state === 'planted') {
               if (!G.spike.defuser || !byId(G.spike.defuser).alive) startDefuse(p);
             } else if (t.num && p.waitGrp > now) {
@@ -646,9 +647,12 @@ function playerUpdate(p) {
   }
   if (p.planting && inEnemyMolly(p)) { p.planting = false; p.plantProg = 0; }
   if (p.planting) {
-    p.intent = '下包中';
+    p.intent = fakeOn(G.brains[p.team]) ? '假埋中' : '下包中';
     p.plantProg += DT;
-    if (p.plantProg >= RULES.plantTime) plantSpike(p);
+    tapSound(p); // v15.3 埋包期间一直有声音，真假一样
+    { const f = G.brains[p.team].fake; if (f && f.st === 'go' && wantAim === null) wantAim = ang(p, f.ex); } // 假埋时枪口就朝着他会出来的地方
+    if (fakeStop(p)) {}
+    else if (p.plantProg >= RULES.plantTime) plantSpike(p);
   } else if (p.defusing) {
     p.intent = '拆包中';
     G.spike.defProg += DT;
@@ -739,6 +743,7 @@ function plantSpike(p) {
   Object.assign(G.spike, { state: 'planted', carrier: -1, x: p.x, y: p.y, site, plantT: G.time, defProg: 0, defuser: null });
   p.stats.plants++;
   G.planted = true;
+  { const f = G.brains[p.team].fake; if (f && !f.out) G.v15.fkPl++; }
   if (G.brains[p.team].didReset) G.v13.reset.plant++;
   say(p.team, p, '包下了', 'spike');
   log(`${p.name} 在 ${site} 点安放了炸弹`, 'spike', p.team);

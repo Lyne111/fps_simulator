@@ -274,6 +274,7 @@ function damage(t, dmg, src, head, wname) {
 function kill(t, src, head, wname) {
   if (t.defusing) G.rinfo.defStop = (G.rinfo.defStop || 0) + 1;
   t.alive = false; t.hp = 0; t.planting = false; t.defusing = false;
+  fakeKill(t, src);
   if (G.phase === 'live') { // v12：架枪位的击杀/阵亡、击杀后 2 秒内被补、暴露后原地再拉被打死
     const V = G.v12;
     if (src && src.team !== t.team && src.task && src.task.hold && src.task.hk && D(src, src.task.pos) < 1.5) { V.hk[src.task.hk]++; src.hkT = G.time; src.hkK = src.task.hk; }
@@ -328,7 +329,7 @@ function kill(t, src, head, wname) {
     { const br = G.brains[t.team]; if (br.phase === 'exec' && br.exec && t.team === G.atk && G.spike.state !== 'planted' && inRect(t, SITES[br.site].rect)) { (br.exec.dw = br.exec.dw || []).push({ k: src.id, t: G.time }); G.v15.foDie++; } }
     let logged = false;
     for (const m of alive(t.team)) {
-      if (D(m, t) > 18 || m.planting || m.defusing || m.saving || m.blastEsc) continue;
+      if (D(m, t) > 18 || m.planting || m.defusing || m.saving || m.blastEsc || lurkStill(m)) continue;
       const dec = tradeDecision(m, src, t);
       if (dec.act === 'go') { m.trade = null; if (!logged) { logged = true; log(`${m.name} ${dec.why}`, 'trade', m.team); } continue; }
       m.trade = { x: src.x, y: src.y, vx: t.x, vy: t.y, id: src.id, until: G.time + (dec.act === 'swing' ? 2.5 : 3.5), aimOnly: dec.act !== 'swing', act: dec.act };

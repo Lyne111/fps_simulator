@@ -173,7 +173,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
 <div id="app">
   <header>
     <div class="ts" id="tsL"></div>
-    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v15.2</div></div>
+    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v15.3</div></div>
     <div class="ts r" id="tsR"></div>
   </header>
   <main>
@@ -2351,6 +2351,7 @@ function damage(t, dmg, src, head, wname) {
 function kill(t, src, head, wname) {
   if (t.defusing) G.rinfo.defStop = (G.rinfo.defStop || 0) + 1;
   t.alive = false; t.hp = 0; t.planting = false; t.defusing = false;
+  fakeKill(t, src);
   if (G.phase === 'live') { // v12：架枪位的击杀/阵亡、击杀后 2 秒内被补、暴露后原地再拉被打死
     const V = G.v12;
     if (src && src.team !== t.team && src.task && src.task.hold && src.task.hk && D(src, src.task.pos) < 1.5) { V.hk[src.task.hk]++; src.hkT = G.time; src.hkK = src.task.hk; }
@@ -2405,7 +2406,7 @@ function kill(t, src, head, wname) {
     { const br = G.brains[t.team]; if (br.phase === 'exec' && br.exec && t.team === G.atk && G.spike.state !== 'planted' && inRect(t, SITES[br.site].rect)) { (br.exec.dw = br.exec.dw || []).push({ k: src.id, t: G.time }); G.v15.foDie++; } }
     let logged = false;
     for (const m of alive(t.team)) {
-      if (D(m, t) > 18 || m.planting || m.defusing || m.saving || m.blastEsc) continue;
+      if (D(m, t) > 18 || m.planting || m.defusing || m.saving || m.blastEsc || lurkStill(m)) continue;
       const dec = tradeDecision(m, src, t);
       if (dec.act === 'go') { m.trade = null; if (!logged) { logged = true; log(`${m.name} ${dec.why}`, 'trade', m.team); } continue; }
       m.trade = { x: src.x, y: src.y, vx: t.x, vy: t.y, id: src.id, until: G.time + (dec.act === 'swing' ? 2.5 : 3.5), aimOnly: dec.act !== 'swing', act: dec.act };
@@ -2818,6 +2819,7 @@ function setTask(p, t) {
   if (p.blastEsc && !(t && t.blast)) return; // 正在撤出爆炸范围
   if (p.saving && !(t && t.save)) return; // 决定保枪的人不再接别的任务
   if (p.hunting && !(t && t.hunt)) return; // 去搜保枪人员的人同理
+  if (p.lurk && !(t && (t.save || t.hunt || t.blast))) return; // v15.3 藏着、听到埋包在处理的人，别的调度改不了他
   if (t && t.kind === 'go' && t.pos && !t.noCover && !p.saving) {
     const watch = [t.aim, ...(t.watch || [])].filter(Boolean);
     const q = coverSpot(t.pos, watch, p.team);
@@ -3262,7 +3264,7 @@ function playerUpdate(p) {
     if (p.planting) {
       const spotted = tgt.spot[p.id] && tgt.spot[p.id].vis;
       const cover = alive(p.team).some(q => q !== p && D(q, p) < 8 && q.spot[tgt.id] && q.spot[tgt.id].vis);
-      const keep = (!spotted && D(p, tgt) > 7) || (p.plantProg > 2.6 && (cover || D(p, tgt) > 10)) || (p.plantProg > 3.4);
+      const keep = !fakeOn(G.brains[p.team]) && ((!spotted && D(p, tgt) > 7) || (p.plantProg > 2.6 && (cover || D(p, tgt) > 10)) || (p.plantProg > 3.4));
       if (!keep) { p.planting = false; p.plantProg = 0; p.plCutT = now; G.rinfo.plantCancel = (G.rinfo.plantCancel || 0) + 1; }
     }
     if (p.defusing && !defuseCommit(p)) stopDefuse(p);
@@ -3369,7 +3371,7 @@ function playerUpdate(p) {
           if (!p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.6 && D(p, p.tuck.q) < 0.4 && now >= p.throwUntil) p.reloadUntil = now + w.reload;
         } else p.tuck = null;
         // 空闲时换弹
-        if (!p.reloadUntil && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.lastEnemy || now - p.lastEnemy.t > 1.2) && !(p.ready && p.mag > 0) && !(p.mag >= 5 && contactsFor(p, 3).some(c => D(c, p) < 12))) p.reloadUntil = now + w.reload;
+        if (!p.reloadUntil && !(p.lurk && p.mag > 0) && p.ammo > 0 && p.mag < w.mag * 0.45 && (!p.lastEnemy || now - p.lastEnemy.t > 1.2) && !(p.ready && p.mag > 0) && !(p.mag >= 5 && contactsFor(p, 3).some(c => D(c, p) < 12))) p.reloadUntil = now + w.reload;
         // 投掷道具
         for (let i = 0; i < p.utilReq.length; i++) {
           const u = p.utilReq[i];
@@ -3418,7 +3420,7 @@ function playerUpdate(p) {
             if (holdStill && p.task && ['plant', 'pickup', 'defuse'].includes(p.task.kind)) { if (tr.hs === undefined) tr.hs = now; holdStill = now - tr.hs < 1; }
             p.intent = `架住 ${byId(tr.id).name} 的出口`;
           } else p.trade = null;
-          if (p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && !stalled(p) && !p.blastEsc && !(p.waitGrp > now) && (p.team === G.atk || G.spike.state === 'planted')) {
+          if (p.lastEnemy && now - p.lastEnemy.t < 0.5 && !p.chase && !lurkStill(p) && !stalled(p) && !p.blastEsc && !(p.waitGrp > now) && (p.team === G.atk || G.spike.state === 'planted')) {
             const why = chaseWhy(p);
             if (why) G.v14.chase++, p.chaseWhy = why;
             if (why) p.chase = { x: p.lastEnemy.x, y: p.lastEnemy.y, until: now + 2.5 };
@@ -3429,9 +3431,9 @@ function playerUpdate(p) {
           if (curTask(p) && !p.jig) {
             const t = curTask(p);
             const d = D(p, t.pos);
-            if (t.kind === 'plant' && d < 0.5 && isPlantable(p.x, p.y) && G.spike.carrier === p.id && !(now - (p.plCutT || -9) < 1) && plantGate(p)) {
-              p.planting = true; p.plantProg = 0; p.intent = '下包中'; if (alive(p.team).length > 1) sayOnce(p.team, p, '我下包，看着我', 'spike', 'plant', 8);
-              noise(p, 25, 'heard');
+            if (t.kind === 'plant' && d < 0.5 && isPlantable(p.x, p.y) && G.spike.carrier === p.id && !(now - (p.plCutT || -9) < 1) && plantGate(p) && fakeGate(p)) {
+              p.planting = true; p.plantProg = 0; p.intent = '下包中'; if (alive(p.team).length > 1 && !fakeOn(G.brains[p.team])) sayOnce(p.team, p, '我下包，看着我', 'spike', 'plant', 8);
+              p.tapT = -9;
             } else if (t.kind === 'defuse' && D(p, G.spike) < 0.9 && G.spike.state === 'planted') {
               if (!G.spike.defuser || !byId(G.spike.defuser).alive) startDefuse(p);
             } else if (t.num && p.waitGrp > now) {
@@ -3459,9 +3461,12 @@ function playerUpdate(p) {
   }
   if (p.planting && inEnemyMolly(p)) { p.planting = false; p.plantProg = 0; }
   if (p.planting) {
-    p.intent = '下包中';
+    p.intent = fakeOn(G.brains[p.team]) ? '假埋中' : '下包中';
     p.plantProg += DT;
-    if (p.plantProg >= RULES.plantTime) plantSpike(p);
+    tapSound(p); // v15.3 埋包期间一直有声音，真假一样
+    { const f = G.brains[p.team].fake; if (f && f.st === 'go' && wantAim === null) wantAim = ang(p, f.ex); } // 假埋时枪口就朝着他会出来的地方
+    if (fakeStop(p)) {}
+    else if (p.plantProg >= RULES.plantTime) plantSpike(p);
   } else if (p.defusing) {
     p.intent = '拆包中';
     G.spike.defProg += DT;
@@ -3552,6 +3557,7 @@ function plantSpike(p) {
   Object.assign(G.spike, { state: 'planted', carrier: -1, x: p.x, y: p.y, site, plantT: G.time, defProg: 0, defuser: null });
   p.stats.plants++;
   G.planted = true;
+  { const f = G.brains[p.team].fake; if (f && !f.out) G.v15.fkPl++; }
   if (G.brains[p.team].didReset) G.v13.reset.plant++;
   say(p.team, p, '包下了', 'spike');
   log(`${p.name} 在 ${site} 点安放了炸弹`, 'spike', p.team);
@@ -4014,9 +4020,10 @@ function attackTick(br, team) {
     // 去下包的路上点里又冒出人（看到的，不是脚步）：先停下来等队友打掉
     if (carrier && carrier.alive && !carrier.planting && ps.length > 1 && carrier.task && carrier.task.kind === 'plant' && D(carrier, carrier.task.pos) > 2 && G.time - (carrier.clrT || -9) > 4 && !canSeeAnyEnemy(carrier)
       && contactsOf(team, 1).some(c => c.src !== 'heard' && inGoal(br.site, br.goal, c)) && !clearSkip(br, team, carrier)) { G.v15.halt++; carryWait(br, team, carrier); }
-    if (carrier && carrier.alive && lead && !carrier.planting && (!carrier.task || carrier.task.kind !== 'plant') && (inRect(carrier, S.rect) || G.time > ex.goAt + 2) && ex.order.some(e => e.id === carrier.id && e.sent)
+    fakeTick(br, team, ps, carrier); // v15.3 要不要先假埋
+    if (carrier && carrier.alive && lead && !fakeOn(br) && !carrier.planting && (!carrier.task || carrier.task.kind !== 'plant') && (inRect(carrier, S.rect) || G.time > ex.goAt + 2) && ex.order.some(e => e.id === carrier.id && e.sent)
       && !plantTask(br, team, carrier) && !canSeeAnyEnemy(carrier) && !(carrier.task && carrier.task.clr && G.time - (carrier.clrT || -9) < 4)) carryWait(br, team, carrier);
-    preTick(br, team, ps, carrier); // v15.0 有人去下包，其他人先去守包位
+    if (!fakeOn(br)) preTick(br, team, ps, carrier); // v15.0 有人去下包，其他人先去守包位
     return;
   }
 }
@@ -4463,6 +4470,8 @@ function defenseTick(br, team) {
   const atkTeam = 1 - team;
   goInTick(br, team, ps); // v15.1 点里还有自己人：坚决出烟进点
   defSmokeTick(br, team, ps);
+  if (G.spike.state === 'planted') { for (const p of ps) if (p.lurk) lurkEnd(p, '包下好了'); }
+  else { tapTick(br, team, ps); if (!br.saving) hideTick(br, team, ps); }
 
   // 前顶拿信息
   const fw = br.fwd;
@@ -4557,13 +4566,10 @@ function defenseTick(br, team) {
   }
 
   // 反下包：知道有人在下包 → 燃烧弹烧下包点
-  if (G.spike.state === 'carried') {
-    const c = byId(G.spike.carrier);
-    const ct = G.intel[team].c.get(c.id);
-    if (c.planting && ct && G.time - ct.t < 1.5 && !br.antiPlant) {
-      const m = ps.find(p => p.util.molly && D(p, c) < 32);
-      if (m) { br.antiPlant = true; reqUtil(m, 'molly', P(ct.x, ct.y), G.time); log(`${m.name} 发现对方在下包，燃烧弹封下包点`, 'call', team); }
-    }
+  if (G.spike.state !== 'planted' && !br.antiPlant) {
+    // v15.3 只凭听到的埋包声：可能是假的，火会被骗掉
+    const m = ps.find(p => { const h = p.util.molly && !p.lurk && tapKnown(team, p); return h && D(p, h) < 32; });
+    if (m) { const h = tapKnown(team, m); br.antiPlant = true; reqUtil(m, 'molly', P(h.x, h.y), G.time); log(`${m.name} 听到对方在下包，燃烧弹封下包点`, 'call', team); }
   }
   // 听到大规模进攻道具：控场者封住入口
   for (const site of ['A', 'B']) {
@@ -4649,8 +4655,7 @@ function defenseTick(br, team) {
     const grp = pu.ids.map(byId).filter(p => p.alive);
     if (!pu.split) { pu.split = true; splitRally(team, grp, pu.site, S.center, timeLeft()); }
     const arrived = grp.filter(p => p.task && D(p, p.task.pos) < 3);
-    const carrier = G.spike.state === 'carried' ? byId(G.spike.carrier) : null;
-    const planting = carrier && carrier.planting;
+    const planting = grp.some(p => tapKnown(team, p)); // v15.3 听到埋包声，不看真假
     if (!grp.length) pu.done = true;
     const late = grp.length ? lateMates(grp, p => p.task && p.task.pos, 10) : [];
     if (grp.length && !planting) holdForMates(br, 'push' + pu.site, grp, late, `一起夺回 ${pu.site} 点`);
@@ -5870,6 +5875,7 @@ function plantSpot(br, team, c, any) {
 }
 // 唯一下达下包任务的地方。spot 不给就自己挑；返回 false = 还不能下
 function plantTask(br, team, c, spot) {
+  if (fakeOn(br)) return true; // v15.3 正在假埋
   if (!spot && c.task && c.task.fireBk) return true; // v15.2 正在掩体后等火灭，灭了自己会去
   const skip = clearSkip(br, team, c);
   if (!skip && !siteClear(br, team, br.goal)) return false;
@@ -5933,7 +5939,7 @@ function clearTick(br, team, ps, c, tl) {
       return;
     }
   }
-  const free = ps.filter(p => p !== c && p.task && p.task.kind === 'go' && !p.task.drop && !p.task.lurk && !p.task.cmd && D(p, S.center) < 16 && !canSeeAnyEnemy(p) && G.time - p.lastShotT > 0.8
+  const free = ps.filter(p => p !== c && p.task && p.task.kind === 'go' && !p.task.drop && !p.task.fk && !p.task.lurk && !p.task.cmd && D(p, S.center) < 16 && !canSeeAnyEnemy(p) && G.time - p.lastShotT > 0.8
     && !(p.trade && G.time < p.trade.until) && G.time >= p.blindUntil && !stalled(p));
   const T = new Set(siteTiles(br.site, br.goal === 'front' ? 'f' : '').filter(i => dirt[i])), see = w => { let n = 0; for (const i of tilesFrom(w.x, w.y)) if (T.has(i)) n++; return n; };
   if (!T.size) return;
@@ -6344,6 +6350,298 @@ function chaseWhy(p) {
   const why = looksWeak(e) ? '残血' : lone ? '落单' : '';
   if (why && mate) return why;
   return rng() < (1 - discOf(p) / 100) * 0.2 ? '以为他残了' : '';
+}
+
+// ======================= v15.3 假埋雷包、藏点、听到埋包以后 =======================
+// 埋包有声音，25 格内听得到。真埋假埋是同一段代码、同一种声音，守方只能靠"响了多久、停没停"来猜。
+// 守方的判断只读自己听到的记录 p.tap，不读 planting / br.fake。
+
+// ---------------- 埋包声 ----------------
+const TAP_R = 25, TAP_GAP = 0.5;
+// 包只能埋在包点里：听偏了也会对到最近的能埋的地方（不然会落进箱子里，从哪都"看不到"）
+function tapNear(x, y) {
+  let best = null, bd = 9;
+  for (const i of tilesNear(P(x, y), 4)) { const w = WALK[i], d = D(w, P(x, y)); if (d < bd && isPlantable(w.x, w.y)) { bd = d; best = w; } }
+  return best || P(x, y);
+}
+function tapSound(p) {
+  const now = G.time;
+  if (now - (p.tapT || -9) < TAP_GAP) return;
+  p.tapT = now;
+  noise(p, TAP_R, 'heard');
+  for (const e of alive(1 - p.team)) {
+    const d = D(e, p);
+    if (d >= TAP_R) continue;
+    if (e.tap && now - e.tap.last < TAP_GAP + 0.6) { e.tap.last = now; continue; }
+    // 位置有误差：和脚步一样越远越不准，但一次埋包只偏一次
+    const er = 0.6 + d * 0.09, q = tapNear(p.x + rr(-er, er), p.y + rr(-er, er));
+    e.tap = { x: q.x, y: q.y, t0: now, last: now };
+  }
+}
+const tapOn = p => !!p.tap && G.time - p.tap.last < TAP_GAP + 0.2; // 他这时候还听得到
+// 队里有人听到、p 也处理完了；返回那条记录
+function tapKnown(team, p) {
+  let best = null;
+  for (const q of alive(team)) if (tapOn(q) && (q === p || G.time - q.tap.t0 > procDelay(p)) && (!best || q.tap.t0 < best.t0)) best = q.tap;
+  return best;
+}
+
+// ---------------- 守方：个人的状态 ----------------
+// p.lurk：hide 藏着 / stay 听到埋包不露头 / out 静步拉出去。这段时间别的调度都改不了他的任务（setTask 里拦）
+const lurking = p => !!p.lurk;
+const lurkStill = p => !!p.lurk && p.lurk.k !== 'out'; // 不追、不补枪、不 peek
+function lurkEnd(p, why) {
+  const l = p.lurk; if (!l) return;
+  p.lurk = null; p.laneT = G.time;
+  if (l.hid) G.v15.hdEnd[why] = (G.v15.hdEnd[why] || 0) + 1;
+}
+function lurkTask(p, pos, aim, label, mode) { const l = p.lurk; p.lurk = null; setTask(p, goTask(pos, aim, label, mode, { noCover: true, drop: true })); p.lurk = l; } // 带 drop：重新分工时跳过他
+
+// ---- 藏点 ----
+// 点里只剩自己、对面两个人以上压进来、撤的路又看得到：藏到后半不容易看到的角落，等他们以为没人了
+const HIDE_MAX = 25;
+function hideSpot(p, site, foes) {
+  const S = SITES[site], E = [S.entries.main.choke, S.entries.link.choke];
+  let best = null;
+  for (const i of tilesNear(p, 8)) {
+    const w = WALK[i];
+    if (halfAt(w.x, w.y) !== 'b' || !inRect(w, S.rect) || coverScore(w.x | 0, w.y | 0) < 2 || E.some(e => losGrid(e.x, e.y, w.x, w.y)) || foes.some(f => losGrid(f.x, f.y, w.x, w.y))) continue;
+    if (smokeCovers(w, p.team) || G.mollies.some(m => D(m, w) < m.r + 0.8)) continue;
+    const sc = tilesFrom(w.x, w.y).length * 0.03 + travelDist(p, w); // 看得到的地方越少越不容易被扫到
+    if (!best || sc < best.sc) best = { x: w.x, y: w.y, sc };
+  }
+  return best && travelDist(p, best) < 9 && pathHidden(p, best, foes) ? best : null;
+}
+function hideTick(br, team, ps) {
+  const now = G.time;
+  for (const p of ps) {
+    const site = ['A', 'B'].find(k => inRect(p, SITES[k].rect));
+    if (p.lurk || !site || p.saving || p.hunting || p.blastEsc || p.goIn || now < p.blindUntil || canSeeAnyEnemy(p) || now - p.lastShotT < 2.5 || now - (p.hideT || -99) < 6) continue;
+    if (p.lastEnemy && now - p.lastEnemy.t < 2.5) continue; // 刚对过眼：他们知道我在这
+    const S = SITES[site], foes = contactsFor(p, 3).filter(c => inRect(c, S.rect) || D(c, S.center) < 11);
+    if (foes.length < 2 || !foes.some(c => inSiteArea(c, site)) || ps.some(q => q !== p && !q.saving && inRect(q, S.rect))) continue;
+    if (ps.some(q => q !== p && foes.some(f => D(q, f) < 18 && tradeAngle(q, f) <= 2.5))) continue; // 有人能补：照常守
+    if (S.retake.some(r => travelDist(p, r) < 30 && pathHidden(p, r, foes))) continue; // 撤得掉就照旧撤
+    p.hideT = now;
+    const h = hideSpot(p, site, foes);
+    if (!h) continue;
+    p.lurk = { k: 'hide', hid: true, site, t: now, x: h.x, y: h.y };
+    p.trade = null; p.chase = null; p.jig = null; p.order = null;
+    lurkTask(p, h, S.center, `藏在 ${site} 点后面`, 'walk');
+    G.v15.hide++; br.hideR = G.round;
+    say(team, p, '我藏着，别急着来', 'self');
+    log(`${p.name} 知道至少 ${foes.length} 人压进 ${site} 点，没人能补、也撤不掉 → 藏在后面不出声`, 'call', team);
+  }
+}
+
+// ---- 听到埋包：拉出去打，还是不露头 ----
+function tapScore(p, q, site) {
+  const T = p.tap, d = discOf(p) / 100, w = WEAPONS[p.weapon].type, why = [], no = [];
+  let s = p.st.aggr / 100 - 0.45 * d;
+  if (p.hp >= 80) s += 0.1; else { s -= 0.3; no.push('血不多'); }
+  s += w === 'pistol' ? -0.1 : 0.1;
+  if (q.r <= 1.5) { s += 0.1; why.push('一步就能看到他'); } else if (q.r > 3) { s -= 0.06 * (q.r - 3); if (q.r > 5) no.push('要走好几步才看得到他'); }
+  // 知道有人架着；纪律低的人会低估
+  const n = contactsFor(p, 4).filter(c => D(c, T) > 2.5 && D(c, q) < 14 && losGrid(c.x, c.y, q.x, q.y)).length;
+  if (n) { s -= 0.2 * n * (0.4 + 0.6 * d); no.push(`至少 ${n} 人架着`); }
+  const M = matesOf(p).filter(m => !m.saving), eta = M.length ? Math.min(...M.map(m => runT(m, SITES[site].center))) : 99;
+  if (!M.length) { s += 0.15; why.push('没人能来了'); } else if (eta < 6) { s -= 0.2; no.push('队友马上到'); }
+  if (G.time - T.t0 > 2.5) { s += 0.3; why.push('响了这么久，多半是真埋'); }
+  return { s, why, no };
+}
+// 最少走几步能看到埋包的位置（可以绕过箱子，静步走三秒左右以内）
+function tapAngle(p, T) {
+  let best = null;
+  for (const i of tilesNear(p, 8)) {
+    const w = WALK[i];
+    if ((best && D(w, p) > best.r) || !losGrid(w.x, w.y, T.x, T.y)) continue;
+    const r = travelDist(p, w);
+    if (r < 8.5 && (!best || r < best.r)) best = { x: w.x, y: w.y, r };
+  }
+  return best;
+}
+const TAP_GO = 0.45;
+function tapTick(br, team, ps) {
+  const now = G.time;
+  for (const p of ps) {
+    const T = p.tap, l = p.lurk;
+    if (l) {
+      // 什么时候结束
+      if (p.saving || p.hunting || p.blastEsc) { lurkEnd(p, '别的事'); continue; }
+      if (canSeeAnyEnemy(p) || now - p.lastShotT < 0.5) { if (!l.met) { l.met = now; if (l.heard) G.v15.tapMet++; } }
+      if (l.met && !canSeeAnyEnemy(p) && now - p.lastShotT > 1.5) { lurkEnd(p, '交火'); continue; }
+      if (l.k === 'hide' && now - l.t > 2 && (now - l.t > HIDE_MAX || (!contactsFor(p, 6).length && !tapOn(p)))) { lurkEnd(p, '人走了'); continue; }
+      const pu = br.push;
+      if (l.k !== 'out' && !l.met && ps.some(q => q !== p && !q.saving && !q.lurk && D(q, SITES[l.site].center) < 11 && (canSeeAnyEnemy(q) || (pu && pu.done && pu.site === l.site)))) {
+        say(team, p, '我也出来，一起打', 'self'); log(`${p.name} 队友打进来了 → 不藏了，一起出来`, 'call', team); lurkEnd(p, '队友来了'); continue;
+      }
+      if (l.k === 'out' && !l.met && !tapOn(p) && !l.back && G.spike.state !== 'planted') {
+        // 走到一半声音停了：可能是骗我的
+        if (!losGrid(p.x, p.y, T.x, T.y)) {
+          l.k = 'stay'; l.back = true; l.t = now; G.v15.tapBack++;
+          lurkTask(p, P(l.x, l.y), P(T.x, T.y), '埋包声停了，不露头', 'walk');
+          log(`${p.name} 拉到一半埋包声停了 → 可能是假埋，缩回去`, 'call', team);
+          continue;
+        }
+      }
+      if (l.k === 'out' && !l.met && now - l.t > 5) { lurkEnd(p, '没碰到'); continue; }
+      if (l.k === 'stay' && !l.hid && !tapOn(p) && now - T.last > 3) { lurkEnd(p, '停了'); continue; }
+    }
+    if (!tapOn(p) || (l && l.k === 'out') || (l && l.back) || p.saving || p.hunting || p.blastEsc || p.goIn || canSeeAnyEnemy(p) || now < p.blindUntil) continue;
+    const age = now - T.t0;
+    if (age < 0.35 + 0.35 * procDelay(p)) continue;
+    const k = age > 2.5 ? 2 : 1;
+    if (T.dec >= k) continue;
+    T.dec = k;
+    const site = l ? l.site : ['A', 'B'].find(s => inSiteArea(T, s) || inRect(T, SITES[s].rect));
+    if (!site || !(inRect(p, SITES[site].rect) || D(p, T) < 9)) continue; // 在点外：走回防
+    if (losGrid(p.x, p.y, T.x, T.y)) { if (p.task) p.task.aim = P(T.x, T.y); continue; } // 看得到那里：把枪转过去就行
+    const q = tapAngle(p, T);
+    const r = q ? tapScore(p, q, site) : { s: -1, why: [], no: ['几步内拉不出角度'] };
+    const base = l || { hid: false, site, x: p.x, y: p.y };
+    if (r.s > TAP_GO) {
+      p.lurk = { ...base, k: 'out', t: now, heard: true, met: 0 };
+      p.trade = null; p.jig = null;
+      lurkTask(p, q, P(T.x, T.y), '听到埋包，静步拉出去', 'walk');
+      G.v15.tapOut++;
+      say(team, p, `他们在${site}埋包，我拉出去打`, 'self');
+      log(`${p.name} 听到埋包声${r.why.length ? '，' + r.why.join('，') : ''} → 静步拉出去找击杀`, 'call', team);
+    } else if (k === 1) {
+      p.lurk = { ...base, k: 'stay', t: now, heard: true, met: 0 };
+      if (!l) lurkTask(p, P(p.x, p.y), P(T.x, T.y), '听到埋包，不露头', 'auto'); else if (p.task) { p.task.label = '听到埋包，不露头'; p.task.aim = P(T.x, T.y); }
+      G.v15.tapStay++;
+      say(team, p, `他们在${site}埋包，我不露头，快来`, 'self');
+      log(`${p.name} 听到埋包声${r.no.length ? '，' + r.no.join('，') : ''} → 不露头，架着等队友回防`, 'call', team);
+    }
+  }
+}
+
+// 统计：假埋骗出来的人被打掉 / 打死了我们，藏着的人的击杀和阵亡（kill 里调用）
+function fakeKill(t, src) {
+  if (G.phase !== 'live' || !src || src.team === t.team) return;
+  const f = G.brains[G.atk].fake;
+  if (f && f.out && G.time - f.out < 6) G.v15[t.team === G.atk ? 'fkDie' : 'fkKill']++;
+  if (src.lurk && src.lurk.hid) G.v15.hdK++;
+  if (t.lurk && t.lurk.hid) G.v15.hdD++;
+}
+
+// ---------------- 攻方：指挥决定假埋 ----------------
+const FAKE_OLD = 15; // 点里最后一次碰到他是多久以前；再久他多半已经走了（实测 15 秒内八成以上还在，之后四成）
+const FAKE_TAP = 1.5, FAKE_AIM = 2, FAKE_SET = 2.5;
+const fakeOn = br => !!br.fake && br.fake.st !== 'done';
+// 藏着的人要看到埋包的人，得从哪里露出来：看得到 spot、又挨着可疑格子的地方。返回最要紧的一处
+function fakeExit(team, site, spot, at) {
+  const dirt = G.ctl.T[team].dirt, L = siteTiles(site, '').filter(i => dirt[i]).map(i => WALK[i]);
+  if (L.length < 3) return null;
+  let best = null;
+  for (const i of tilesFrom(spot.x, spot.y)) {
+    const w = WALK[i];
+    if (D(w, spot) > 14 || D(w, spot) < 1.5) continue;
+    let n = 0; for (const q of L) if (D(q, w) < 3 && losGrid(q.x, q.y, w.x, w.y)) n++;
+    if (n < 3) continue;
+    const sc = Math.min(n, 12) - D(w, spot) * 0.3 - D(w, at) * 0.8; // 离他最后出现的地方越近越像
+    if (!best || sc > best.sc) best = { x: w.x, y: w.y, sc, n };
+  }
+  return best;
+}
+const fakeAt = (team, site) => contactsOf(team, FAKE_OLD).filter(q => inRect(q, SITES[site].rect)).sort((a, b) => b.t - a.t)[0];
+// 返回 { ex } = 可以假埋；{ no } = 直接真埋的理由
+function fakeWhy(br, team, c, ps) {
+  // 实测：在点里碰到过、后来没打死也没在别处见到的，八成多还在；从没碰到过的只有 5% 有人，不值得骗
+  const spot = c.task.pos, at = fakeAt(team, br.site);
+  if (!at) return { no: '点里没有对不上的人' };
+  const ex = fakeExit(team, br.site, spot, at);
+  if (!ex) return { no: '点里没有还能藏人的角落' };
+  if (timeLeft() < FAKE_SET + FAKE_TAP + FAKE_AIM + RULES.plantTime + 6 + runT(c, spot)) return { no: '时间不够' };
+  if (fakeRush(team, br.site, spot)) return { no: '回防的人快到了' };
+  return { ex, at };
+}
+const fakeRush = (team, site, spot) => contactsOf(team, 3).some(c => !inRect(c, SITES[site].rect) && travelDist(c, spot) / RULES.runSpeed < 6);
+// 架住露头位置的人：已经看得到的最好，不然两秒内能走到看得到的地方
+function fakeWatch(br, ps, c, ex) {
+  const out = [], used = [P(c.task.pos.x, c.task.pos.y)];
+  const L = ps.filter(p => p !== c && p.task && p.task.kind === 'go' && !p.task.lurk && !p.task.drop && !p.task.cmd && !canSeeAnyEnemy(p) && !stalled(p) && D(p, ex) < 16).sort((a, b) => D(a, ex) - D(b, ex));
+  for (const p of L) {
+    if (out.length >= 2) break;
+    let best = null;
+    for (const i of tilesNear(p, 6)) {
+      const w = WALK[i], d = D(w, ex);
+      if (d < 3 || d > 16 || !losGrid(w.x, w.y, ex.x, ex.y) || used.some(u => D(u, w) < 1.8)) continue;
+      const sc = travelDist(p, w) - Math.min(coverScore(w.x | 0, w.y | 0), 2) * 0.8;
+      if (!best || sc < best.sc) best = { x: w.x, y: w.y, sc };
+    }
+    if (!best || runT(p, best) > 2.2) continue;
+    used.push(best); out.push({ p, q: best });
+  }
+  return out;
+}
+function fakeEnd(br, team, c, why) {
+  const f = br.fake;
+  f.st = 'done'; br.pre = null; // 守包位重新排
+  if (why) log(why, 'call', team);
+  if (c.alive && isCarrier(c) && !c.planting) { c.task.fk = false; if (!plantTask(br, team, c)) carryWait(br, team, c); }
+}
+function fakeTick(br, team, ps, c) {
+  const now = G.time, f = br.fake;
+  if (!f) {
+    if (!c || !c.alive || c.planting || !c.task || c.task.kind !== 'plant' || D(c, c.task.pos) > 5 || canSeeAnyEnemy(c) || br.fkR === G.round) return;
+    if (contactsOf(team, 2).some(q => q.src !== 'heard' && inGoal(br.site, 'full', q))) return; // 点里还在打：先打
+    br.fkR = G.round;
+    const r = fakeWhy(br, team, c, ps), W = r.ex ? fakeWatch(br, ps, c, r.ex) : [];
+    if (r.ex && !W.length && ps.length > 1) r.no = '没有人能架住他会出来的地方';
+    if (r.ex && ps.length === 1 && !fakeSolo(c, r.ex)) r.no = '身边没有能架枪的掩体';
+    if (r.no) { G.v15.fkNo[r.no] = (G.v15.fkNo[r.no] || 0) + 1; if (ps.length > 1) log(`指挥 ${byId(G.igl[team]).name}：${r.no} → 直接真埋`, 'call', team); return; }
+    br.fake = { st: 'set', t: now, ex: P(r.ex.x, r.ex.y), spot: P(c.task.pos.x, c.task.pos.y), W: W.map(o => o.p.id), nk: G.kills.length };
+    G.v15.fk++; if (ps.length === 1) G.v15.fkSolo++;
+    for (const o of W) setTask(o.p, goTask(o.q, r.ex, `架住 ${zoneName(r.ex.x, r.ex.y)} 会出来的地方`, 'run', { noCover: true, fk: true, hold: true }));
+    if (ps.length > 1) voiceCall(team, `${zoneName(r.at.x, r.at.y)}那个人没打死，先假下，${vNames(team, W.map(o => o.p))}架好`);
+    log(`${ps.length > 1 ? `指挥 ${byId(G.igl[team]).name}：` : `${c.name} `}${zoneName(r.at.x, r.at.y)} 有过人，没打死也没见他走 → 可能还藏着，先假埋骗他出来${W.length ? `，${W.map(o => o.p.name).join('、')} 架住` : '，自己架枪'}`, 'call', team);
+    return;
+  }
+  if (f.st === 'done') {
+    // 他没出来，人还在那边：真埋的时候架枪的人不动，等他被打掉或在别处见到才放开
+    if (!f.free && !fakeAt(team, br.site)) { f.free = true; for (const p of ps) if (p.task && p.task.fk) p.task.fk = false; }
+    return;
+  }
+  if (!c || !c.alive) { fakeEnd(br, team, c || { alive: false }, ''); return; }
+  const W = f.W.map(byId).filter(p => p.alive), out = contactsOf(team, 1.5).some(q => q.src !== 'heard' && inGoal(br.site, 'full', q));
+  if (out && !f.out) { f.out = now; G.v15.fkOut++; log(`有人从 ${zoneName(f.ex.x, f.ex.y)} 那边露头了 → 先打掉他再埋`, 'call', team); }
+  if (f.st === 'set') {
+    if (out) { fakeEnd(br, team, c, ''); return; }
+    if (W.every(p => D(p, p.task.pos) < 0.8) || now - f.t > FAKE_SET) { f.st = 'go'; f.t = now; }
+  } else if (f.st === 'go') {
+    if (now - f.t > 6) fakeEnd(br, team, c, '');
+  } else if (f.st === 'aim') {
+    const rush = !out && fakeRush(team, br.site, f.spot);
+    if (out && now - f.t < 6) return;
+    if (now - f.t < FAKE_AIM && !rush) return;
+    if (!f.out) { G.v15.fkNone++; if (rush) G.v15.fkRush++; }
+    fakeEnd(br, team, c, f.out ? '' : rush ? `听到有人回防 → ${c.name} 马上真埋` : `假埋没人出来 → ${c.name} 马上真埋`);
+    if (!f.out) sayOnce(team, c, '没人出来，我真埋了', 'spike', 'fake', 6);
+  }
+}
+// 自己架枪的位置：离包点一两步、有掩体、看得到他会出来的地方
+function fakeSolo(c, ex, at = c.task.pos) {
+  let best = null;
+  for (const i of tilesNear(at, 2.5)) {
+    const w = WALK[i];
+    if (coverScore(w.x | 0, w.y | 0) < 1 || D(w, ex) < 3 || !losGrid(w.x, w.y, ex.x, ex.y)) continue;
+    const sc = D(w, at) - Math.min(coverScore(w.x | 0, w.y | 0), 3) * 0.4;
+    if (!best || sc < best.sc) best = { x: w.x, y: w.y, sc };
+  }
+  return best;
+}
+// 走到下包点了能不能开始：队友还没架好就先等
+const fakeGate = p => { const f = G.brains[p.team].fake; return !f || f.st !== 'set'; };
+// 假埋到点了停手，把枪转向他会出来的地方（playerUpdate 每帧调用）
+function fakeStop(p) {
+  const br = G.brains[p.team], f = br.fake;
+  if (!f || f.st !== 'go' || p.plantProg < FAKE_TAP) return false;
+  p.planting = false; p.plantProg = 0; f.st = 'aim'; f.t = G.time;
+  const q = fakeSolo(p, f.ex, p) || P(p.x, p.y);
+  setTask(p, goTask(q, f.ex, '假埋，架枪等人出来', 'walk', { noCover: true, fk: true }));
+  sayOnce(p.team, p, '假的，看好', 'spike', 'fake', 6);
+  return true;
 }
 
 // ======================= v14.3 闪光要有目标 =======================
@@ -6858,7 +7156,7 @@ function zxMustStay(p, b) {
   const team = p.team;
   if (G.players.some(m => m.alive && m.team === team && m !== p && m.trade && G.time < m.trade.until && m.trade.id === b.by)) return '队友在补';
   if (team === G.atk) return G.spike.state === 'planted' && G.spike.defuser != null ? '有人在拆' : '';
-  if (G.spike.state === 'carried') { const c = byId(G.spike.carrier); if (c.planting) return '对方在下包'; }
+  if (G.spike.state !== 'planted' && tapKnown(team, p)) return '听到对方在下包';
   return '';
 }
 function nextHoldSpot(p, b) {
@@ -7477,7 +7775,7 @@ function preTick(br, team, ps, c) {
   const go = [];
   for (const o of br.pre.items) {
     const p = o.p;
-    if (!p.alive || p === stay || o.sent || canSeeAnyEnemy(p) || G.time - p.lastShotT < 0.8 || (p.trade && G.time < p.trade.until) || p.chase || stalled(p) || !p.task || p.task.cmd || p.task.drop || p.task.lurk || p.task.stop) continue;
+    if (!p.alive || p === stay || o.sent || canSeeAnyEnemy(p) || G.time - p.lastShotT < 0.8 || (p.trade && G.time < p.trade.until) || p.chase || stalled(p) || !p.task || p.task.cmd || p.task.drop || p.task.lurk || p.task.stop || p.task.fk) continue;
     o.sent = true; takePost(o, { pre: true }); go.push(p);
   }
   if (!go.length) return;
@@ -8183,7 +8481,7 @@ function newMatch(seed) {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
-    log: [], voice: [[], []], feed: [], history: [], rs: [], stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v15: { fo: 0, foIn: 0, foT: 0, foDie: 0, foTr: 0, fiGo: 0, dfOut: 0, fiBack: 0, smCar: 0, mvN: 0, mvNo: 0, fiMove: 0, fiWait: 0, fiStay: 0, smGo: 0, dfGo: 0, dfIn: 0, dfCut: 0, stop: 0, atN: 0, atY: 0, defLive: 0, defDead: 0, rtClr: 0, rtRush: 0, rtOK: 0, rtLate: 0, styIn: 0, styOut: 0, pre: 0, preN: 0, carryBack: 0, drop: 0, got: 0, grab: 0, prep: 0, team: 0, teamOK: 0, util: 0, late: 0, guard: 0, give: 0, stay: 0, burn: 0, gFull: 0, gFront: 0, okFull: 0, okFront: 0, swFront: 0, skip: 0, gate: 0, halt: 0, clr: 0, res: {} }, v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0, ready: 0, turn: 0, stop: 0, tap: 0, out: 0, greed: 0, cut: 0, chase: 0, hunt: 0, map: 0, hug: 0, peekA: 0, peekD: 0, peekSee: 0, pkBurn: 0, pkMove: 0, guard: 0, fireWait: 0, ctlN: 0, linkBlind: 0, flN: 0, flHit: 0, flAim: 0, flKeep: 0, rlStop: 0, unst: 0, dash: 0, offWall: 0, utilDrop: 0, tbFight: 0, tbCalm: 0, rtSplit: 0, giveUp: 0, giveTap: 0, giveHold: 0, lfGo: 0, lfBack: 0, noleak: 0, wave: 0, unsave: 0, unhunt: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
+    log: [], voice: [[], []], feed: [], history: [], rs: [], stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v15: { fk: 0, fkSolo: 0, fkOut: 0, fkNone: 0, fkKill: 0, fkDie: 0, fkPl: 0, fkRush: 0, hdK: 0, hdD: 0, fkNo: {}, hide: 0, hdEnd: {}, tapOut: 0, tapStay: 0, tapMet: 0, tapBack: 0, fo: 0, foIn: 0, foT: 0, foDie: 0, foTr: 0, fiGo: 0, dfOut: 0, fiBack: 0, smCar: 0, mvN: 0, mvNo: 0, fiMove: 0, fiWait: 0, fiStay: 0, smGo: 0, dfGo: 0, dfIn: 0, dfCut: 0, stop: 0, atN: 0, atY: 0, defLive: 0, defDead: 0, rtClr: 0, rtRush: 0, rtOK: 0, rtLate: 0, styIn: 0, styOut: 0, pre: 0, preN: 0, carryBack: 0, drop: 0, got: 0, grab: 0, prep: 0, team: 0, teamOK: 0, util: 0, late: 0, guard: 0, give: 0, stay: 0, burn: 0, gFull: 0, gFront: 0, okFull: 0, okFront: 0, swFront: 0, skip: 0, gate: 0, halt: 0, clr: 0, res: {} }, v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0, ready: 0, turn: 0, stop: 0, tap: 0, out: 0, greed: 0, cut: 0, chase: 0, hunt: 0, map: 0, hug: 0, peekA: 0, peekD: 0, peekSee: 0, pkBurn: 0, pkMove: 0, guard: 0, fireWait: 0, ctlN: 0, linkBlind: 0, flN: 0, flHit: 0, flAim: 0, flKeep: 0, rlStop: 0, unst: 0, dash: 0, offWall: 0, utilDrop: 0, tbFight: 0, tbCalm: 0, rtSplit: 0, giveUp: 0, giveTap: 0, giveHold: 0, lfGo: 0, lfBack: 0, noleak: 0, wave: 0, unsave: 0, unhunt: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
     lossStreak: [0, 0],
     mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0 })),
   };
@@ -8206,7 +8504,7 @@ function startRound() {
   penalty.fill(0); smokePen[0].fill(0); smokePen[1].fill(0);
   G.lastExit = [-9, -9]; G.utilLog = [];
   G.board = [mkBoard(), mkBoard()]; G.call = [null, null]; G.callUrgent = [[], []]; pickIgl(); voiceRound();
-  for (const p of G.players) { p.pushFrom = 0; p.pushUntil = 0; p.pushGo = false; p.diveUntil = 0; p.follow = null; p.fireGo = 0; p.fireW = null; p.fireClip = 0; p.smW = null; p.goIn = null; p.mvW = null; p.smkDecT = 0; p.goInT = null; p.goInX = -99; }
+  for (const p of G.players) { p.pushFrom = 0; p.pushUntil = 0; p.pushGo = false; p.diveUntil = 0; p.follow = null; p.fireGo = 0; p.fireW = null; p.fireClip = 0; p.smW = null; p.goIn = null; p.mvW = null; p.smkDecT = 0; p.goInT = null; p.tap = null; p.tapT = -9; p.lurk = null; p.hideT = -99; p.goInX = -99; }
   G.spike = { state: 'none' };
   const aS = shuffle(ATK_SPAWN.slice()), dS = shuffle(DEF_SPAWN.slice());
   for (const p of G.players) {
@@ -9453,7 +9751,7 @@ function updateUI() {
     if (ik !== c.icKey) { c.icKey = ik; c.gic.innerHTML = (ik.includes('H') ? ICON.heavy : ik.includes('L') ? ICON.light : '') + (ik.includes('B') ? ICON.bomb : ''); }
     c.kda.textContent = `${p.stats.k} / ${p.stats.d} / ${p.stats.a}`;
     c.el.classList.toggle('igl', !!G.igl && G.igl[p.team] === p.id);
-    c.intent.textContent = p.alive ? (G.phase === 'buy' ? '购买中' : p.intent) : '阵亡';
+    c.intent.textContent = p.alive ? (G.phase === 'buy' ? '购买中' : R.view >= 0 && p.team !== R.view ? hideIntent(p.intent) : p.intent) : '阵亡';
     const uk = Object.entries(ROLES[p.role].util).map(([k, max]) => k + (p.util[k] || 0)).join();
     if (uk !== c.utKey) {
       c.utKey = uk;
@@ -9489,6 +9787,8 @@ function updateUI() {
 
 // ---- 文字播报：两队语音频道 + 解说 ----
 // 只画当前打开的标签；没打开的有新消息就在标签上亮一个小圆点
+// v15.3 只看某一队的视角时，对面的假埋和藏点不说破
+const hideIntent = s => s.includes('假埋中') ? '下包中' : /假埋|藏在|听到埋包|埋包声停了/.test(s) ? '架枪' : s;
 const logList = tab => tab < 2 ? G.voice[tab] : G.log;
 const lastId = L => L.length ? L[L.length - 1].id : 0;
 function logLine(tab, l) {

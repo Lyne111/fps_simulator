@@ -130,7 +130,7 @@ function updateUI() {
     if (ik !== c.icKey) { c.icKey = ik; c.gic.innerHTML = (ik.includes('H') ? ICON.heavy : ik.includes('L') ? ICON.light : '') + (ik.includes('B') ? ICON.bomb : ''); }
     c.kda.textContent = `${p.stats.k} / ${p.stats.d} / ${p.stats.a}`;
     c.el.classList.toggle('igl', !!G.igl && G.igl[p.team] === p.id);
-    c.intent.textContent = p.alive ? (G.phase === 'buy' ? '购买中' : p.intent) : '阵亡';
+    c.intent.textContent = p.alive ? (G.phase === 'buy' ? '购买中' : R.view >= 0 && p.team !== R.view ? hideIntent(p.intent) : p.intent) : '阵亡';
     const uk = Object.entries(ROLES[p.role].util).map(([k, max]) => k + (p.util[k] || 0)).join();
     if (uk !== c.utKey) {
       c.utKey = uk;
@@ -166,6 +166,8 @@ function updateUI() {
 
 // ---- 文字播报：两队语音频道 + 解说 ----
 // 只画当前打开的标签；没打开的有新消息就在标签上亮一个小圆点
+// v15.3 只看某一队的视角时，对面的假埋和藏点不说破
+const hideIntent = s => s.includes('假埋中') ? '下包中' : /假埋|藏在|听到埋包|埋包声停了/.test(s) ? '架枪' : s;
 const logList = tab => tab < 2 ? G.voice[tab] : G.log;
 const lastId = L => L.length ? L[L.length - 1].id : 0;
 function logLine(tab, l) {

@@ -53,6 +53,7 @@ function plantSpot(br, team, c, any) {
 }
 // 唯一下达下包任务的地方。spot 不给就自己挑；返回 false = 还不能下
 function plantTask(br, team, c, spot) {
+  if (fakeOn(br)) return true; // v15.3 正在假埋
   if (!spot && c.task && c.task.fireBk) return true; // v15.2 正在掩体后等火灭，灭了自己会去
   const skip = clearSkip(br, team, c);
   if (!skip && !siteClear(br, team, br.goal)) return false;
@@ -116,7 +117,7 @@ function clearTick(br, team, ps, c, tl) {
       return;
     }
   }
-  const free = ps.filter(p => p !== c && p.task && p.task.kind === 'go' && !p.task.drop && !p.task.lurk && !p.task.cmd && D(p, S.center) < 16 && !canSeeAnyEnemy(p) && G.time - p.lastShotT > 0.8
+  const free = ps.filter(p => p !== c && p.task && p.task.kind === 'go' && !p.task.drop && !p.task.fk && !p.task.lurk && !p.task.cmd && D(p, S.center) < 16 && !canSeeAnyEnemy(p) && G.time - p.lastShotT > 0.8
     && !(p.trade && G.time < p.trade.until) && G.time >= p.blindUntil && !stalled(p));
   const T = new Set(siteTiles(br.site, br.goal === 'front' ? 'f' : '').filter(i => dirt[i])), see = w => { let n = 0; for (const i of tilesFrom(w.x, w.y)) if (T.has(i)) n++; return n; };
   if (!T.size) return;
