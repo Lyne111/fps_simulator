@@ -111,7 +111,7 @@ function coverFill(br, team, c, ps, spot) {
   v.W = v.W.filter(o => { const q = byId(o.id); return q.alive && q.task && q.task.cv; });
   const miss = v.dirs.filter(d => !v.W.some(o => o.ex === d));
   if (!miss.length) return;
-  const cv = planCover(br, team, c, ps.filter(p => p.task && !p.task.cv), spot, miss, [P(spot.x, spot.y), ...v.W.map(o => byId(o.id).task.pos)]);
+  const cv = planCover(br, team, c, ps.filter(p => p.task && !p.task.cv && !['lead', 'cover'].includes(p.task.clr)), spot, miss, [P(spot.x, spot.y), ...v.W.map(o => byId(o.id).task.pos)]);
   for (const o of cv.items) { v.W.push({ id: o.p.id, ex: o.ex }); G.v15.cvFill++; coverTask(o); }
 }
 const coverTask = o => setTask(o.p, goTask(o.q, o.ex, `架${o.ex.back ? '' : '住 '}${comeName(o.ex)}`, 'run', { noCover: true, hold: true, pre: true, cv: true, ris: [] }));
@@ -213,5 +213,5 @@ function midFollow(br, team) {
   br.midP = null; p.ctrlZone = null; G.v15.midF++;
   setTask(p, goTask(S.entries.link.choke, S.center, `从${S.entries.link.name}跟进`, 'auto'));
   say(team, p, `中路没动静，我从${S.entries.link.name}跟`, 'self');
-  log(`${p.name} 看完中路，大部队已经进点 → 从${S.entries.link.name}跟进`, 'call', team);
+  log(`${p.name} 看完中路，${ex.in ? '有人冲进点了' : '大部队开打了'} → 从${S.entries.link.name}跟进`, 'call', team);
 }

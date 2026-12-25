@@ -5967,7 +5967,8 @@ function clearTick(br, team, ps, c, tl) {
   }
   const lead = free.find(p => p.task.clr === 'lead' && !p.task.done && G.time - p.task.t0 < 5);
   if (lead) return;
-  const ready = free.filter(p => p.task.clr || D(p, p.task.pos) < 1.5 || in2(p));
+  const idle = free.filter(p => !p.task.cv); // v15.6 先用没在架枪的人
+  const ready = (idle.length ? idle : free).filter(p => p.task.clr || D(p, p.task.pos) < 1.5 || in2(p));
   if (!ready.length) return;
   let best = null;
   for (let y = S.rect[1] - 3; y < S.rect[3] + 3; y += 1) for (let x = S.rect[0] - 3 + (y & 1); x < S.rect[2] + 3; x += 2) {
@@ -8612,7 +8613,7 @@ function coverFill(br, team, c, ps, spot) {
   v.W = v.W.filter(o => { const q = byId(o.id); return q.alive && q.task && q.task.cv; });
   const miss = v.dirs.filter(d => !v.W.some(o => o.ex === d));
   if (!miss.length) return;
-  const cv = planCover(br, team, c, ps.filter(p => p.task && !p.task.cv), spot, miss, [P(spot.x, spot.y), ...v.W.map(o => byId(o.id).task.pos)]);
+  const cv = planCover(br, team, c, ps.filter(p => p.task && !p.task.cv && !['lead', 'cover'].includes(p.task.clr)), spot, miss, [P(spot.x, spot.y), ...v.W.map(o => byId(o.id).task.pos)]);
   for (const o of cv.items) { v.W.push({ id: o.p.id, ex: o.ex }); G.v15.cvFill++; coverTask(o); }
 }
 const coverTask = o => setTask(o.p, goTask(o.q, o.ex, `架${o.ex.back ? '' : '住 '}${comeName(o.ex)}`, 'run', { noCover: true, hold: true, pre: true, cv: true, ris: [] }));
@@ -8714,7 +8715,7 @@ function midFollow(br, team) {
   br.midP = null; p.ctrlZone = null; G.v15.midF++;
   setTask(p, goTask(S.entries.link.choke, S.center, `从${S.entries.link.name}跟进`, 'auto'));
   say(team, p, `中路没动静，我从${S.entries.link.name}跟`, 'self');
-  log(`${p.name} 看完中路，大部队已经进点 → 从${S.entries.link.name}跟进`, 'call', team);
+  log(`${p.name} 看完中路，${ex.in ? '有人冲进点了' : '大部队开打了'} → 从${S.entries.link.name}跟进`, 'call', team);
 }
 
 // ======================= v12.3 补枪角度 =======================

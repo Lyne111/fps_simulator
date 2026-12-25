@@ -131,7 +131,8 @@ function clearTick(br, team, ps, c, tl) {
   }
   const lead = free.find(p => p.task.clr === 'lead' && !p.task.done && G.time - p.task.t0 < 5);
   if (lead) return;
-  const ready = free.filter(p => p.task.clr || D(p, p.task.pos) < 1.5 || in2(p));
+  const idle = free.filter(p => !p.task.cv); // v15.6 先用没在架枪的人
+  const ready = (idle.length ? idle : free).filter(p => p.task.clr || D(p, p.task.pos) < 1.5 || in2(p));
   if (!ready.length) return;
   let best = null;
   for (let y = S.rect[1] - 3; y < S.rect[3] + 3; y += 1) for (let x = S.rect[0] - 3 + (y & 1); x < S.rect[2] + 3; x += 2) {
