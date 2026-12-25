@@ -1,4 +1,4 @@
-// ======================= v15.1 下包位置和下包后的打法 =======================
+// ======================= v15.0 下包位置和下包后的打法 =======================
 // 拆包的人能蹲的位置：包周围一步以内
 const DEF_RING = new Map();
 function defRing(q) {
@@ -92,7 +92,7 @@ function inPost(spot, site) {
 }
 const postCands = (spot, site, style) => style === 'out' ? outPost(spot, site) : inPost(spot, site);
 // 地图上标的下包点，每个先算好：sees 几个回防口直接看得到包；hide 守包位里平均有多少看不到蹲着拆包的人
-// 同一局面换位置重打过（v15.1）：给每个点打分挑"最好的"没有好处，所以只避开明显不好的（bad）
+// 同一局面换位置重打过（v15.0）：给每个点打分挑"最好的"没有好处，所以只避开明显不好的（bad）
 const PLANTS = {};
 function plantList(site) {
   const key = MAP_ID + site;

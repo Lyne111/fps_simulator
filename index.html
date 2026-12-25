@@ -173,7 +173,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
 <div id="app">
   <header>
     <div class="ts" id="tsL"></div>
-    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v14.4</div></div>
+    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v15.0</div></div>
     <div class="ts r" id="tsR"></div>
   </header>
   <main>
@@ -4028,7 +4028,7 @@ function attackTick(br, team) {
       && contactsOf(team, 1).some(c => c.src !== 'heard' && inGoal(br.site, br.goal, c)) && !clearSkip(br, team, carrier)) { G.v15.halt++; carryWait(br, team, carrier); }
     if (carrier && carrier.alive && lead && !carrier.planting && (!carrier.task || carrier.task.kind !== 'plant') && (inRect(carrier, S.rect) || G.time > ex.goAt + 2) && ex.order.some(e => e.id === carrier.id && e.sent)
       && !plantTask(br, team, carrier) && !canSeeAnyEnemy(carrier) && !(carrier.task && carrier.task.clr && G.time - (carrier.clrT || -9) < 4)) carryWait(br, team, carrier);
-    preTick(br, team, ps, carrier); // v15.1 有人去下包，其他人先去守包位
+    preTick(br, team, ps, carrier); // v15.0 有人去下包，其他人先去守包位
     return;
   }
 }
@@ -4877,7 +4877,7 @@ function retakeTick(br, team, site) {
     return;
   }
   runLater(R);
-  if (atkAlive && retakeClearTick(br, team, ps.filter(p => !(R.q || []).some(e => e.id === p.id)).length ? ps.filter(p => !(R.q || []).some(e => e.id === p.id)) : ps, R)) return; // v15.1 先清再拆
+  if (atkAlive && retakeClearTick(br, team, ps.filter(p => !(R.q || []).some(e => e.id === p.id)).length ? ps.filter(p => !(R.q || []).some(e => e.id === p.id)) : ps, R)) return; // v15.0 先清再拆
   // go：如果拆包者阵亡，下一个人接手
   if (!(R.q || []).some(e => e.task.kind === 'defuse') && !ps.some(p => p.task && p.task.kind === 'defuse')) {
     const p = [...ps].sort((a, b) => D(a, G.spike) - D(b, G.spike))[0];
@@ -6935,7 +6935,7 @@ function peekSeen(p, e) {
   return J.s;
 }
 
-// ======================= v15.1 下包位置和下包后的打法 =======================
+// ======================= v15.0 下包位置和下包后的打法 =======================
 // 拆包的人能蹲的位置：包周围一步以内
 const DEF_RING = new Map();
 function defRing(q) {
@@ -7029,7 +7029,7 @@ function inPost(spot, site) {
 }
 const postCands = (spot, site, style) => style === 'out' ? outPost(spot, site) : inPost(spot, site);
 // 地图上标的下包点，每个先算好：sees 几个回防口直接看得到包；hide 守包位里平均有多少看不到蹲着拆包的人
-// 同一局面换位置重打过（v15.1）：给每个点打分挑"最好的"没有好处，所以只避开明显不好的（bad）
+// 同一局面换位置重打过（v15.0）：给每个点打分挑"最好的"没有好处，所以只避开明显不好的（bad）
 const PLANTS = {};
 function plantList(site) {
   const key = MAP_ID + site;
