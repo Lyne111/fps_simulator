@@ -519,135 +519,151 @@ const MAPS = {
   },
 
   mist: {
-    name: '雾林站', desc: '包点不对称：A 点在西北，从西侧长廊或斜坡楼梯进（斜坡有矮墙窗口和一道窄门通庭院）；B 点在东侧，只有窄隧道和绕行侧廊；中间是开阔庭院，防守方有北侧回廊连通两点',
+    // v16 按用户在沙盒里改过的方案“甲”重做：A 点 L 形墙、B 点横墙隔出前点，两条大道都折弯，B 车库绕一圈才到侧廊
+    name: '雾林站', desc: '包点不对称：A 点在西北，长廊和楼梯都直接进前点；B 点在东侧，从隧道和侧廊进；中央庭院能直接进 A楼梯，中路窄道能直接进 B 点后面',
     floors: [
-      [28, 2, 43, 8],   // 防守出生
-      [16, 3, 28, 8],   // A 后巷
-      [12, 8, 27, 22],  // A 点
-      [27, 11, 29, 15], // A 点 → 北回廊
-      [29, 8, 41, 17],  // 北回廊（中路高台）
-      [32, 17, 35, 21], // 中路窄道（拐弯，挡住两边出生点的直线视野）
-      [35, 19, 39, 24],
-      [26, 24, 39, 36], // 中央庭院
-      [41, 11, 48, 14], // 北回廊 → B 后巷
-      [41, 15, 45, 18], // 北回廊 → B 点西北角（防守近路）
-      [43, 4, 48, 8],   // 出生 → B 后巷
-      [48, 6, 53, 17],  // B 后巷
-      [44, 17, 62, 32], // B 点
-      [40, 24, 42, 37], // B 侧廊（从车库北上绕进 B 点）
-      [42, 24, 44, 27], // B 侧廊 → B 点
-      [52, 32, 55, 36], // B 隧道（窄，中间错开一次，大厅看不到点内）
-      [55, 35, 58, 41],
-      [51, 40, 58, 46], // B 隧道口
-      [38, 44, 58, 50], // B 大厅
-      [20, 44, 38, 51], // 进攻出生
-      [27, 36, 35, 44], // 庭院南口
-      [36, 36, 40, 41], // 庭院 → 车库
-      [40, 37, 51, 41], // B 车库
-      [4, 20, 9, 44],   // A 长廊
-      [4, 12, 10, 20],  // A 长廊尽头
-      [10, 15, 12, 17], // A 长廊 → A 点（窄口）
-      [4, 42, 20, 48],  // A 大厅
-      [20, 22, 24, 32], // A 楼梯（从 A 斜坡上来）
-      [9, 36, 15, 39],  // A 斜坡（之字形）
-      [13, 34, 19, 37],
-      [17, 32, 26, 35],
+      [28, 2, 43, 7], [16, 3, 28, 7], [22, 7, 25, 8],       // 防守出生、A 后巷（一个口进后点）
+      [38, 7, 41, 9], [29, 9, 41, 17],                      // 出生 → 北回廊
+      [27, 13, 29, 16],                                     // 北回廊 → A 点东侧
+      [43, 4, 48, 8], [48, 6, 53, 17],                      // 出生 → B 后巷
+      [41, 11, 48, 14], [41, 15, 47, 17],                   // 北回廊 → B 后巷、B 近路
+      [12, 8, 27, 22], [44, 17, 62, 32],                    // A 点、B 点
+      [32, 17, 35, 21], [34, 19, 37, 24], [32, 19, 37, 21], // 中路窄道，折两次
+      [10, 16, 12, 19],                                     // A 长廊 → A 点
+      [17, 22, 20, 25], [17, 24, 24, 27], [21, 26, 24, 33], // A 楼梯，折两次
+      [42, 25, 44, 28], [40, 24, 43, 29], [39, 28, 43, 36],                   // B 侧廊 → B 点
+      [52, 32, 55, 36], [51, 35, 59, 41], [56, 41, 59, 44], // B 隧道，两头错开
+      [4, 42, 20, 48], [20, 44, 38, 51], [38, 44, 60, 50],  // A 大厅、进攻出生、B 大厅
+      [4, 36, 8, 42], [3, 26, 12, 36], [8, 21, 12, 26], [4, 13, 10, 21], [8, 16, 12, 21], // A 长廊：下口在西、上口在东，中间一间屋
+      [13, 38, 17, 42], [13, 33, 24, 39], [24, 35, 26, 38],                 // A 斜坡
+      [26, 24, 37, 36], [28, 36, 32, 40], [26, 39, 37, 42], [33, 42, 37, 44], // 庭院、南口
+      [37, 39, 40, 41], [39, 36, 50, 42], [47, 42, 50, 44]
     ],
     covers: [
-      [21, 16, 23, 18, T_CRATE], [13, 19, 15, 21, T_CRATE], [19, 9, 22, 10, T_CRATE], [24, 19, 26, 20, T_CRATE],
-      [48, 20, 50, 22, T_CRATE], [52, 28, 54, 30, T_CRATE], [58, 18, 60, 20, T_CRATE], [46, 27, 48, 28, T_CRATE],
-      [29, 27, 31, 29, T_CRATE], [35, 30, 37, 32, T_CRATE], [31, 33, 34, 34, T_LOW],
-      [33, 11, 35, 13, T_CRATE], [38, 14, 40, 15, T_LOW],
-      // v9：北回廊里两段错开的墙，A 点出口到 B 后巷/B 近路成 S 形，切断两点之间的直线
-      [31, 12, 33, 17, T_WALL], [36, 8, 38, 14, T_WALL],
-      [35, 5, 37, 8, T_CRATE], // 出生南侧的箱子：挡住 A 点斜看 B 后巷
-      // v9 A 点：中间一根柱子、下包区南侧矮墙、东出口旁的箱子
-      // v11.3 A 点横墙（两格厚），西端、中间、东端留缺口：前区（长廊/楼梯进来）和后区（后巷/北回廊）分开
-      [14, 12, 19, 14, T_WALL], [22, 12, 25, 14, T_WALL], [17, 15, 19, 16, T_CRATE], [25, 15, 27, 16, T_CRATE],
-      // v9 B 点：西侧柱子、中间横箱、南侧矮墙
-      [45, 21, 46, 22, T_WALL], [51, 22, 55, 26, T_WALL], // v11.3 B 点中央大块
-      [49, 26, 51, 27, T_CRATE],
-      [4, 30, 6, 32, T_CRATE], [25, 32, 26, 34, T_LOW], [21, 28, 23, 30, T_CRATE], [50, 43, 52, 45, T_CRATE], [14, 44, 16, 46, T_CRATE], [44, 46, 46, 48, T_CRATE],
+      // A 点：L 形墙，前点在西南角。① 北口 ② 东口
+      [12, 12, 23, 14, T_WALL], [21, 14, 23, 22, T_WALL], [15, 12, 18, 14, 0], [21, 16, 23, 19, 0],
+      [12, 9, 14, 11, T_CRATE], [25, 20, 27, 22, T_CRATE], [19, 9, 21, 11, T_CRATE], // 后点
+      [16, 17, 18, 19, T_CRATE], [12, 20, 14, 22, T_CRATE],             // 前点
+      // B 点：横墙，前点在南边。① 中间窟窿 ② 东口 ③ 西口
+      [44, 22, 62, 24, T_WALL], [54, 22, 57, 24, 0], [60, 22, 62, 24, 0], [45, 22, 47, 24, 0],
+      [57, 18, 59, 20, T_CRATE], [49, 19, 51, 21, T_CRATE],             // 后点
+      [55, 27, 57, 29, T_CRATE], [60, 28, 62, 30, T_CRATE], [48, 28, 50, 30, T_CRATE], // 前点
+      // 防守出生和两条后巷
+      [28, 2, 30, 4, T_WALL], [25, 5, 27, 7, T_WALL], [21, 3, 23, 5, T_WALL], [40, 2, 43, 4, T_WALL], [41, 6, 43, 7, T_WALL],
+      [34, 4, 36, 6, T_WALL], [45, 6, 48, 8, T_WALL], [48, 14, 50, 17, T_WALL], [51, 9, 53, 11, T_WALL],
+      // 北回廊：两段错开的墙，从 A 点看不到 B 后巷
+      [31, 12, 33, 17, T_WALL], [36, 9, 38, 14, T_WALL], [39, 15, 41, 16, T_CRATE],
+      // 进攻出生和两边大厅
+      [18, 42, 20, 45, T_WALL], [21, 47, 23, 51, T_WALL], [28, 47, 30, 49, T_CRATE], [36, 44, 38, 48, T_WALL], [40, 47, 42, 50, T_WALL],
+      [10, 45, 12, 48, T_WALL], [15, 42, 17, 44, T_CRATE],
+      [44, 44, 46, 47, T_WALL], [55, 47, 57, 50, T_WALL],
+      // 点外：A 长廊、斜坡、庭院、侧廊、车库
+      [3, 26, 6, 28, T_CRATE], [10, 33, 12, 36, T_CRATE], [6, 30, 9, 32, T_WALL], [4, 13, 6, 15, T_CRATE], [17, 35, 20, 37, T_WALL], [22, 33, 24, 34, T_LOW],
+      [30, 27, 34, 30, T_WALL], [26, 28, 28, 30, T_CRATE], [35, 32, 37, 34, T_CRATE], [30, 33, 32, 34, T_LOW],
+      [39, 30, 41, 32, T_CRATE],
+      [39, 38, 47, 39, T_WALL], [43, 41, 45, 42, T_CRATE], [43, 36, 44, 37, T_CRATE],
+      // 用户改的：庭院 ↔ A楼梯、中路窄道 → B 点两条新路，B近路砌死，站房连上东墙
+      [45, 6, 48, 8, 0], [16, 7, 22, 8, 0], [12, 9, 14, 11, 0], [19, 11, 21, 12, T_CRATE], [41, 11, 44, 14, T_WALL], [39, 14, 40, 15, T_CRATE], [40, 14, 41, 15, T_LOW],
+      [44, 14, 47, 15, 0], [41, 15, 44, 17, T_WALL], [37, 19, 44, 21, 0], [44, 21, 45, 22, T_WALL], [26, 24, 27, 27, T_WALL], [51, 24, 52, 26, T_WALL],
+      [58, 24, 60, 25, T_WALL], [58, 25, 59, 30, T_WALL], [24, 27, 26, 28, 0], [34, 27, 37, 30, T_WALL], [55, 27, 57, 29, 0], [24, 28, 28, 29, 0], [60, 28, 62, 29, 0],
+      [24, 29, 25, 32, 0], [26, 29, 27, 34, T_WALL], [27, 29, 28, 30, 0], [6, 30, 7, 32, 0], [9, 30, 12, 32, T_WALL], [55, 30, 56, 32, T_CRATE], [60, 30, 62, 31, T_LOW],
+      [23, 32, 25, 33, T_CRATE], [22, 33, 23, 34, 0], [24, 33, 25, 34, T_LOW], [30, 33, 32, 34, 0], [24, 34, 25, 35, 0], [17, 42, 18, 44, T_WALL], [44, 46, 46, 47, 0],
+      [28, 47, 30, 49, 0], [20, 48, 21, 51, T_WALL],
     ],
-    plant: { A: [15, 10, 25, 19], B: [47, 19, 58, 29] },
-    spawnRects: { atk: [20, 44, 38, 51], def: [28, 2, 43, 8] },
+    plant: { A: [14, 9, 26, 21], B: [47, 19, 60, 31] },
+    linkAtk: true, // 小道在攻方那一侧：沙盒算前点暴露时不算小道
+    front: { A: [[12, 14, 21, 22]], B: [[44, 24, 62, 32]] },
+    gaps: {
+      A: [
+        { k: 1, name: '北口', r: [15, 12, 18, 14], at: P(16.5, 13), wall: true, use: '后巷下来的人架前点的主枪线' },
+        { k: 2, name: '东口', r: [21, 16, 23, 19], at: P(22, 17.5), wall: true, use: '从北回廊过来的人夹前点' },
+      ],
+      B: [
+        { k: 1, name: '中间窟窿', r: [54, 22, 57, 24], at: P(55.5, 23), wall: true, use: '后点架前点的主枪线' },
+        { k: 2, name: '东口', r: [60, 22, 62, 24], at: P(61, 23), wall: true, use: '绕到隧道口侧面的近路' },
+        { k: 3, name: '西口', r: [45, 22, 47, 24], at: P(46, 23), wall: true, use: '从后点西头直接下来，贴着侧廊口' },
+      ],
+    },
+    // ctrl：默认控图时去争它的人从哪个控图区来（不写就是同名的控图区）
+    contest: [
+      { k: 'mid', n: '中央庭院', r: [26, 24, 37, 36], atk: [{ x: 27.5, y: 32.5, aim: P(28.5, 25.5) }, { x: 29.5, y: 30.5, aim: P(28.5, 25.5) }], def: [{ x: 31.5, y: 26.5, aim: P(28.5, 26.5) }, { x: 36.5, y: 25.5, aim: P(28.5, 25.5) }],
+        hear: { atk: { x: 27.5, y: 26.5, aim: P(35.5, 24.5) } } },
+      { k: 'Blink', n: 'B侧廊', ctrl: 'Bgar', r: [39, 24, 44, 36], atk: [{ x: 42.5, y: 34.5, aim: P(42.5, 27.5) }, { x: 41.5, y: 32.5, aim: P(42.5, 27.5) }], def: [{ x: 40.5, y: 24.5, aim: P(42.5, 32.5) }, { x: 43.5, y: 25.5, aim: P(41.5, 29.5) }],
+        hear: { atk: { x: 41.5, y: 28.5, aim: P(43.5, 26.5) } } },
+    ],
+    sightOk: ['Aback-midtop', 'Aback-Alink', 'Bback-Bshort', 'Aback-Amain'], // 有意留的跨区视线（用户定的）
+    spawnRects: { atk: [23, 44, 36, 51], def: [28, 2, 43, 7] },
     zones: [
       { k: 'Asite', n: 'A点', r: [12, 8, 27, 22] },
-      { k: 'dspawn', n: '防守出生', r: [28, 2, 43, 8] },
       { k: 'Aback', n: 'A后巷', r: [16, 3, 28, 8] },
-      { k: 'Alink', n: 'A楼梯', r: [20, 22, 24, 32] },
+      { k: 'Alink', n: 'A楼梯', r: [17, 22, 26, 31] },
       { k: 'Amain', n: 'A长廊', r: [3, 12, 12, 42] },
       { k: 'Alobby', n: 'A大厅', r: [3, 42, 20, 49] },
-      { k: 'Awin', n: 'A斜坡', r: [9, 31, 26, 40] },
+      { k: 'Awin', n: 'A斜坡', r: [13, 31, 26, 42] },
       { k: 'Bsite', n: 'B点', r: [44, 17, 62, 32] },
-      { k: 'Bback', n: 'B后巷', r: [41, 4, 54, 17] },
-      { k: 'Bshort', n: 'B近路', r: [41, 15, 44, 18] },
-      { k: 'Blink', n: 'B侧廊', r: [40, 23, 44, 37] },
-      { k: 'Bmain', n: 'B隧道', r: [51, 32, 58, 44] },
-      { k: 'Blobby', n: 'B大厅', r: [38, 44, 59, 51] },
-      { k: 'Bgar', n: 'B车库', r: [36, 36, 51, 42] },
-      { k: 'midtop', n: '北回廊', r: [27, 8, 41, 18] },
-      { k: 'mid', n: '中央庭院', r: [26, 18, 40, 36] },
-      { k: 'midbot', n: '庭院南口', r: [26, 36, 36, 44] },
+      { k: 'Bshort', n: 'B近路', r: [35, 19, 44, 21] },
+      { k: 'Bback', n: 'B后巷', r: [43, 4, 54, 17] },
+      { k: 'Blink', n: 'B侧廊', r: [39, 23, 44, 36] },
+      { k: 'Bmain', n: 'B隧道', r: [50, 32, 60, 44] },
+      { k: 'Blobby', n: 'B大厅', r: [38, 42, 61, 51] },
+      { k: 'Bgar', n: 'B车库', r: [39, 36, 51, 42] },
+      { k: 'midtop', n: '北回廊', r: [27, 8, 41, 21] },
+      { k: 'mid', n: '中央庭院', r: [26, 21, 38, 36] },
+      { k: 'midbot', n: '庭院南口', r: [26, 36, 39, 44] },
+      { k: 'dspawn', n: '防守出生', r: [28, 2, 43, 8] },
       { k: 'aspawn', n: '进攻出生', r: [20, 44, 38, 51] },
     ],
     sites: () => ({
       A: {
-        key: 'A', zone: 'Asite', rect: [12, 8, 27, 22], center: P(19.5, 15),
+        key: 'A', zone: 'Asite', rect: [12, 8, 27, 22], center: P(15, 16),
         entries: {
-          main: { choke: P(11, 16), staging: P(6.5, 26), flash: P(15, 16), name: 'A长廊', defSmoke: P(8, 16), dir: P(-1, 0) },
-          link: { choke: P(22, 22.5), staging: P(22.5, 34), flash: P(22, 19), name: 'A楼梯', defSmoke: P(22, 25.5), dir: P(0, 1) },
+          main: { choke: P(11, 17.5), staging: P(7, 28), flash: P(14.5, 17), name: 'A长廊', defSmoke: P(8.5, 17.5), dir: P(-1, 0) },
+          link: { choke: P(18.5, 22.5), staging: P(22.5, 31), flash: P(19, 19.5), name: 'A楼梯', defSmoke: P(19, 25.5), dir: P(0, 1) },
         },
-        smokes: { back: P(23, 9), link: P(27.5, 13) },
-        retake: [P(30, 13.5), P(22, 5.5)],
-        recon: P(19.5, 14.5),
-        approach: ['Asite', 'Amain', 'Alobby', 'Alink'],
-        plantSpots: [P(16.5, 16.5), P(23, 10.5), P(18, 17.5), P(24, 17)],
-        forward: { pos: P(6.5, 22), aim: P(6.5, 36) },
+        smokes: { back: P(16.5, 13), link: P(22, 17.5) }, retake: [P(30, 14.5), P(20, 5.5)], recon: P(18.5, 16),
+        approach: ['Asite', 'Amain', 'Alobby', 'Alink'], plantSpots: [P(15.5, 15.5), P(19.5, 15.5), P(15.5, 19.5), P(25, 15)],
+        forward: { pos: P(8, 20), aim: P(9, 28) },
       },
       B: {
-        key: 'B', zone: 'Bsite', rect: [44, 17, 62, 32], center: P(53, 27.5),
+        key: 'B', zone: 'Bsite', rect: [44, 17, 62, 32], center: P(53, 26),
         entries: {
-          main: { choke: P(53.5, 32.5), staging: P(55, 44), flash: P(53.5, 28), name: 'B隧道', defSmoke: P(53.5, 35.5), dir: P(0, 1) },
-          link: { choke: P(43.2, 25.5), staging: P(41, 39), flash: P(48, 25.5), name: 'B侧廊', defSmoke: P(41, 29), dir: P(-1, 0) },
+          main: { choke: P(53.5, 32.5), staging: P(57, 42.5), flash: P(53.5, 28.5), name: 'B隧道', defSmoke: P(53.5, 35), dir: P(0, 1) },
+          link: { choke: P(43.5, 26.5), staging: P(41.5, 34.5), flash: P(47.5, 26.5), name: 'B侧廊', defSmoke: P(41.5, 28), dir: P(-1, 0) },
         },
-        smokes: { back: P(50.5, 18.5), link: P(47, 24.5) },
-        retake: [P(50.5, 12), P(45, 12.5)],
-        recon: P(53, 27.5),
-        approach: ['Bsite', 'Bmain', 'Blobby', 'Blink'],
-        plantSpots: [P(50, 23), P(54, 21), P(51, 27.5), P(55.5, 27)],
-        forward: { pos: P(53.5, 34.5), aim: P(56.5, 40) },
+        smokes: { back: P(55.5, 23), link: P(46, 23) }, retake: [P(50.5, 12.5), P(41, 20)], recon: P(53, 25.5),
+        approach: ['Bsite', 'Bmain', 'Blobby', 'Blink'], plantSpots: [P(50, 26.5), P(53.5, 26), P(56.5, 28.5), P(54, 20)],
+        forward: { pos: P(53.5, 34.5), aim: P(57, 38) },
       },
     }),
-    mid: () => ({ choke: P(33.5, 17.5), dir: P(0, 1), forward: { pos: P(37, 22), aim: P(33, 33) } }),
-    atkSpawn: () => [P(24, 47.5), P(26, 48.5), P(28, 47.5), P(30, 48.5), P(32, 47.5)],
-    defSpawn: () => [P(31, 4.5), P(33, 5.5), P(35, 4.5), P(37, 5.5), P(39, 4.5)],
+    mid: () => ({ choke: P(33.5, 17.5), dir: P(0, 1), forward: { pos: P(36.5, 22.5), aim: P(36, 28) } }),
+    atkSpawn: () => [P(25, 46.5), P(27, 45.5), P(29, 45.5), P(31, 46.5), P(33, 45.5)],
+    defSpawn: () => [P(31.5, 4.5), P(32.5, 5.5), P(32.5, 3), P(37.5, 3.5), P(37.5, 5.5)],
     control: () => ({
-      Amain: { pos: P(6.5, 32), aim: P(6.5, 20) },
-      mid: { pos: P(33, 30), aim: P(33.5, 18) },
-      Bmain: { pos: P(54, 44.5), aim: P(56.5, 37) },
-      Awin: { pos: P(14, 37.5), aim: P(25, 33.5) },
-      Bgar: { pos: P(46, 39), aim: P(38, 38.5) },
+      Amain: { pos: P(7.5, 33.5), aim: P(10, 26) },
+      mid: { pos: P(29, 31.5), aim: P(35, 25) },
+      Bmain: { pos: P(57, 39.5), aim: P(53.5, 36) },
+      Awin: { pos: P(21.5, 37.5), aim: P(27, 36.5) },
+      Bgar: { pos: P(47.5, 40.5), aim: P(39, 40) },
     }),
-    save: () => ({ atk: [P(5, 46), P(56, 48), P(22, 49.5), P(36, 49.5)], def: [P(29, 3), P(42, 3), P(17, 5), P(51, 7)] }),
+    save: () => ({ atk: [P(5, 46), P(58.5, 48), P(24.5, 49.5), P(35, 49.5)], def: [P(31, 3), P(38.5, 3), P(17, 4), P(49, 7)] }),
     nav: {
-      rally: { B: [[50.5, 12], [42.5, 16.5]] }, // 回防分两个方向：B 后巷 / B 近路（两个默认集合点都在后巷）
+      rally: { B: [[50.5, 12.5], [41, 20]] },
       holds: {
-        A: { main: { rects: [[12, 8, 27, 22]], avoid: [[4, 12, 9, 20]] }, link: { rects: [[12, 8, 27, 22]], avoid: [[17, 32, 26, 35], [20, 27, 24, 32]] }, both: [[4, 24, 9, 42], [17, 32, 26, 35]] },
-        B: { main: { rects: [[44, 17, 62, 32]], avoid: [[52, 34, 55, 36], [55, 35, 58, 41]] }, link: { rects: [[44, 17, 62, 32]], avoid: [[26, 24, 39, 36]] }, both: [[50, 38, 56, 46], [26, 24, 39, 36]] },
-        mid: { rects: [[27, 8, 41, 17]], avoid: [[26, 24, 39, 36]] },
+        A: { main: { rects: [[12, 8, 27, 22]], avoid: [[3, 21, 12, 36]] }, link: { rects: [[12, 8, 27, 22]], avoid: [[17, 24, 25, 40]] }, both: [[3, 21, 12, 42], [17, 24, 25, 40]] },
+        B: { main: { rects: [[44, 17, 62, 32]], avoid: [[51, 34, 59, 41]] }, link: { rects: [[44, 17, 62, 32]], avoid: [[25, 22, 40, 38]] }, both: [[51, 34, 59, 44], [25, 22, 40, 38]] },
+        mid: { rects: [[27, 8, 41, 17]], avoid: [[25, 22, 40, 38]] },
       },
       ctrl: {
-        Amain: { hold: [[4, 22, 9, 42], [6.5, 19.5], [[4, 12, 27, 22]], 4, 13], deep: [[4, 12, 10, 20], [11, 16], [[12, 8, 27, 22]], 2, 8], name: 'A长廊' },
-        Bmain: { hold: [[51, 40, 58, 46], [56.5, 37], [[44, 17, 61, 36]], 3, 10], deep: [[52, 33, 58, 41], [53.5, 32.5], [[44, 17, 62, 32]], 2, 6], name: 'B隧道' },
-        mid: { hold: [[26, 24, 39, 36], [37, 24.5], [[27, 8, 41, 24]], 4, 13], deep: [[31, 17, 39, 26], [34.5, 19.5], [[27, 8, 41, 17]], 2, 8], name: '中央庭院' },
-        Awin: { hold: [[9, 32, 26, 40], [26, 33.5], [[26, 24, 39, 36]], 4, 14], name: 'A斜坡' },
-        Bgar: { hold: [[40, 37, 51, 41], [38.5, 38.5], [[26, 24, 39, 36]], 4, 14], name: 'B车库' },
+        Amain: { hold: [[3, 21, 12, 40], [10, 20.5], [[4, 12, 27, 22]], 3, 13], deep: [[4, 13, 11, 24], [11, 17.5], [[12, 8, 27, 22]], 2, 8], name: 'A长廊' },
+        Bmain: { hold: [[51, 36, 59, 44], [53.5, 35.5], [[44, 17, 62, 36]], 2, 10], deep: [[51, 33, 57, 39], [53.5, 32.5], [[44, 17, 62, 32]], 2, 7], name: 'B隧道' },
+        mid: { hold: [[26, 24, 37, 36], [36.5, 23.5], [[27, 8, 41, 24]], 3, 13], deep: [[32, 18, 39, 27], [33.5, 18.5], [[27, 8, 41, 17]], 2, 8], name: '中央庭院' },
+        Awin: { hold: [[13, 31, 26, 42], [25.5, 36.5], [[26, 24, 37, 36]], 3, 14], name: 'A斜坡' },
+        Bgar: { hold: [[39, 36, 51, 42], [38.5, 40.5], [[26, 24, 37, 36]], 3, 14], name: 'B车库' },
       },
-      clearExtra: { A: [[12.5, 8.5], [26.5, 21.5], [26.5, 8.5]], B: [[60.5, 17.5], [44.5, 31.5], [60.5, 31.5]] },
-      ppRects: { A: [[4, 12, 12, 20], [20, 22, 24, 30]], B: [[50, 32, 56, 38], [40, 24, 44, 32]] },
-      danger: [[4, 22, 9, 42], [50, 38, 56, 46], [26, 24, 39, 36]],
-      defSpawnFor: { A: [[29, 4], [30, 6.5], [28.5, 3]], B: [[41, 4], [40, 6.5], [42, 3]], mid: [[33, 7], [35, 5], [37, 5]] },
+      clearExtra: { A: [[13, 15], [26, 9], [24.5, 21]], B: [[45, 31.5], [61, 18], [61, 31]] },
+      ppRects: { A: [[4, 12, 12, 21], [17, 22, 24, 28]], B: [[51, 32, 56, 38], [40, 24, 44, 31]] },
+      danger: [[3, 21, 12, 40], [51, 35, 59, 44], [26, 24, 37, 36]],
+      defSpawnFor: { A: [[31, 5], [31, 3], [30, 6]], B: [[39, 5], [39, 3], [40, 5]], mid: [[38.5, 6.5], [37.5, 5], [40.5, 6.5]] },
     },
   },
 };
@@ -6080,12 +6096,12 @@ function ctPair(br, team, Z) {
   const near = (L, n) => L.sort((a, b) => travelDist(a, S[0]) - travelDist(b, S[0])).slice(0, n);
   if (team === G.atk) {
     if (br.plan === 'default') { // 原来就去那边的人，加上最近的一个
-      const L = ps.filter(p => !isCarrier(p) && p.ctrlZone), a = L.find(p => p.ctrlZone === Z.k);
+      const L = ps.filter(p => !isCarrier(p) && p.ctrlZone), a = L.find(p => p.ctrlZone === (Z.ctrl || Z.k));
       const b = a && near(L.filter(p => p !== a), 1)[0];
       return b ? [a, b] : null;
     }
-    // 分推要走中路、集结要走大道：本来就经过的人先把那里拿下来
-    const g = !br.groups ? null : br.plan === 'split' && Z.k === 'mid' ? br.groups.link : ['split', 'exec'].includes(br.plan) && Z.k === br.site + 'main' ? br.groups.main : null;
+    // 分推要走中路或小道、集结要走大道：本来就经过的人先把那里拿下来
+    const g = !br.groups ? null : br.plan === 'split' && (Z.k === 'mid' || Z.k === br.site + 'link') ? br.groups.link : ['split', 'exec'].includes(br.plan) && Z.k === br.site + 'main' ? br.groups.main : null;
     const L = g ? near(g.map(byId).filter(p => p.alive && !isCarrier(p)), 2) : [];
     return L.length === 2 ? L : null;
   }
@@ -6095,7 +6111,7 @@ function ctPair(br, team, Z) {
     const b = m && near(L, 1)[0];
     return b ? [m, b] : null;
   }
-  const L = at(Z.k[0]); // 大道：这个点有 3 个人才抽得出两个
+  const L = at(Z.k[0]); // 大道、侧廊：这个点有 3 个人才抽得出两个
   return L.length >= 3 && free(L).length >= 2 ? near(free(L), 2) : null;
 }
 function ctInit(br, team) {
@@ -9106,7 +9122,7 @@ function newMatch(seed) {
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
     log: [], voice: [[], []], feed: [], history: [], rs: [], stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v16: { ct: { atk: 0, def: 0 }, ctW: { atk: 0, def: 0 }, ctMet: 0, ctU: 0, ctLook: 0, ctInfo: 0, ctQ: {}, ctR: { atkW: [0, 0], atkL: [0, 0], defW: [0, 0], defL: [0, 0] }, fb: 0, fbNo: 0, fbR: [0, 0], fbSw: 0, fbRet: 0, fbJoin: 0 }, v15: { fk: 0, fkSolo: 0, fkOut: 0, fkNone: 0, fkKill: 0, fkDie: 0, fkPl: 0, fkRush: 0, hdK: 0, hdD: 0, fkNo: {}, pass: 0, passOK: 0, spClean: 0, spOpen: 0, spMove: 0, goalUp: 0, bkHid: 0, bkSee: 0, cvN: 0, cvY: 0, cvD: 0, spN: 0, spB: 0, spHit: 0, spStop: 0, spKill: 0, pkIn: 0, pkPl: 0, kpGo: {}, kpOK: 0, kpDie: 0, kpCut: 0, kpRe: 0, cvFill: 0, cutH: 0, midN: 0, midF: 0, hide: 0, hdEnd: {}, tapOut: 0, tapNum: 0, fkCut: 0, tapStay: 0, tapMet: 0, tapBack: 0, fo: 0, foIn: 0, foT: 0, foDie: 0, foTr: 0, fiGo: 0, dfOut: 0, fiBack: 0, smCar: 0, mvN: 0, mvNo: 0, fiMove: 0, fiWait: 0, fiStay: 0, smGo: 0, dfGo: 0, dfIn: 0, dfCut: 0, stop: 0, atN: 0, atY: 0, defLive: 0, defDead: 0, rtClr: 0, rtRush: 0, rtOK: 0, rtLate: 0, styIn: 0, styOut: 0, pre: 0, preN: 0, carryBack: 0, drop: 0, got: 0, grab: 0, prep: 0, team: 0, teamOK: 0, util: 0, late: 0, guard: 0, give: 0, stay: 0, burn: 0, gFull: 0, gFront: 0, okFull: 0, okFront: 0, swFront: 0, skip: 0, gate: 0, halt: 0, clr: 0, res: {} }, v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0, ready: 0, turn: 0, stop: 0, tap: 0, out: 0, greed: 0, cut: 0, chase: 0, hunt: 0, map: 0, hug: 0, peekA: 0, peekD: 0, peekSee: 0, pkBurn: 0, pkMove: 0, guard: 0, fireWait: 0, ctlN: 0, linkBlind: 0, flN: 0, flHit: 0, flAim: 0, flKeep: 0, rlStop: 0, unst: 0, dash: 0, offWall: 0, utilDrop: 0, tbFight: 0, tbCalm: 0, rtSplit: 0, giveUp: 0, giveTap: 0, giveHold: 0, lfGo: 0, lfBack: 0, noleak: 0, wave: 0, unsave: 0, unhunt: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
     lossStreak: [0, 0],
-    mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0, ct: { mid: { w: 0, l: 0 }, Amain: { w: 0, l: 0 } } })),
+    mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0, ct: Object.fromEntries((MAP.contest || []).map(Z => [Z.k, { w: 0, l: 0 }])) })),
   };
   TEAMS.forEach((t, ti) => t.players.forEach((d, i) => G.players.push(makePlayer(d, ti, i))));
   startRound();

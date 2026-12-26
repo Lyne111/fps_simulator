@@ -30,12 +30,12 @@ function ctPair(br, team, Z) {
   const near = (L, n) => L.sort((a, b) => travelDist(a, S[0]) - travelDist(b, S[0])).slice(0, n);
   if (team === G.atk) {
     if (br.plan === 'default') { // 原来就去那边的人，加上最近的一个
-      const L = ps.filter(p => !isCarrier(p) && p.ctrlZone), a = L.find(p => p.ctrlZone === Z.k);
+      const L = ps.filter(p => !isCarrier(p) && p.ctrlZone), a = L.find(p => p.ctrlZone === (Z.ctrl || Z.k));
       const b = a && near(L.filter(p => p !== a), 1)[0];
       return b ? [a, b] : null;
     }
-    // 分推要走中路、集结要走大道：本来就经过的人先把那里拿下来
-    const g = !br.groups ? null : br.plan === 'split' && Z.k === 'mid' ? br.groups.link : ['split', 'exec'].includes(br.plan) && Z.k === br.site + 'main' ? br.groups.main : null;
+    // 分推要走中路或小道、集结要走大道：本来就经过的人先把那里拿下来
+    const g = !br.groups ? null : br.plan === 'split' && (Z.k === 'mid' || Z.k === br.site + 'link') ? br.groups.link : ['split', 'exec'].includes(br.plan) && Z.k === br.site + 'main' ? br.groups.main : null;
     const L = g ? near(g.map(byId).filter(p => p.alive && !isCarrier(p)), 2) : [];
     return L.length === 2 ? L : null;
   }
@@ -45,7 +45,7 @@ function ctPair(br, team, Z) {
     const b = m && near(L, 1)[0];
     return b ? [m, b] : null;
   }
-  const L = at(Z.k[0]); // 大道：这个点有 3 个人才抽得出两个
+  const L = at(Z.k[0]); // 大道、侧廊：这个点有 3 个人才抽得出两个
   return L.length >= 3 && free(L).length >= 2 ? near(free(L), 2) : null;
 }
 function ctInit(br, team) {

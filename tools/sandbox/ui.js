@@ -3,7 +3,7 @@ const $ = i => document.getElementById(i), esc = s => String(s).replace(/[&<>"]/
 // SET 由 build.js 写在最前面：'port' 赤砂港、'mist' 雾林站，各出一页，存档分开
 const CFG = {
   port: { map: '赤砂港', key: 'port-sandbox-1', first: 'jia', old: 'old', names: { old: '旧版', jia: '甲', yi: '乙', bing: '丙' }, oldName: '旧版：v15.7 以前的赤砂港', eyes: '后点、小道' },
-  mist: { map: '雾林站', key: 'mist-sandbox-1', first: 'mjia', old: 'mist', names: { mist: '现状', mjia: '甲', myi: '乙', mbing: '丙' }, oldName: '现状：游戏里现在的雾林站', eyes: '后点、北回廊' },
+  mist: { map: '雾林站', key: 'mist-sandbox-1', first: 'mjia', old: 'oldmist', names: { oldmist: '旧版', mjia: '甲', myi: '乙', mbing: '丙' }, oldName: '旧版：v15.7 以前的雾林站', eyes: '后点、北回廊' },
 }[SET];
 const NAMES = CFG.names, KEY = CFG.key;
 const TOOLS = [['look', '看视野'], ['smoke', '放烟'], ['fire', '放火'], ['w', '画墙'], ['c', '画箱子'], ['l', '画矮墙'], ['f', '擦成地面']];
@@ -12,7 +12,7 @@ const LAYERS = [['names', '区域名'], ['gaps', '缺口'], ['contest', '必争�
 // st：每张图各自的改动（ops 是 [x0,y0,x1,y1,类型]）、缺口状态、手放的烟
 const fresh = () => ({ ops: [], redo: [], gap: {}, smk: [], fire: [] });
 let U = { id: CFG.first, tool: 'look', on: { names: 1, gaps: 1, contest: 1, front: 1 }, note: '', st: {}, eye: null };
-try { const s = JSON.parse(localStorage.getItem(KEY)); if (SET === 'port' && s && s.id === 'port') s.id = 'old'; if (s && NAMES[s.id]) U = { ...U, ...s }; } catch (e) { /* 没有存档就用默认 */ }
+try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.id === SET) s.id = CFG.old; if (s && NAMES[s.id]) U = { ...U, ...s }; } catch (e) { /* 没有存档就用默认 */ }
 for (const k in NAMES) U.st[k] = { ...fresh(), ...(U.st[k] || {}) };
 const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(U)); } catch (e) { /* 存不了也能用 */ } };
 const S0 = () => U.st[U.id];

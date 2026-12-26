@@ -1,9 +1,9 @@
-// 检查地图：node tools/mapcheck.js [地图…]。不写地图就检查赤砂港和两张图在沙盒里的候选（雾林站是 mjia / myi / mbing）；port / mist 是游戏里的地图，old 是旧赤砂港
+// 检查地图：node tools/mapcheck.js [地图…]。不写地图就检查两张图和沙盒里的候选（雾林站是 myi / mbing）；port / mist 是游戏里的地图，old / oldmist 是旧版
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const LIST = process.argv.slice(2).filter(a => !a.startsWith('--')), FLAG = process.argv.filter(a => a.startsWith('--'));
 if (LIST.length !== 1) { // 多张图：各开一个进程同时跑，按顺序打印
   const { spawn } = require('child_process');
-  Promise.all((LIST.length ? LIST : ['port', 'yi', 'bing', 'mjia', 'myi', 'mbing']).map(id => new Promise(ok => {
+  Promise.all((LIST.length ? LIST : ['port', 'yi', 'bing', 'mist', 'myi', 'mbing']).map(id => new Promise(ok => {
     let o = ''; const c = spawn(process.execPath, [__filename, id, ...FLAG]);
     c.stdout.on('data', d => { o += d; }); c.stderr.on('data', d => { o += d; }); c.on('close', code => ok([o, code]));
   }))).then(L => { for (const [o, code] of L) { process.stdout.write(o); if (code) process.exitCode = 1; } });
@@ -11,7 +11,7 @@ if (LIST.length !== 1) { // 多张图：各开一个进程同时跑，按顺序�
 }
 const dir = path.join(__dirname, '..', 'src'), sb = path.join(__dirname, 'sandbox');
 const code = fs.readdirSync(dir).filter(f => /^0[1-8]_.*\.js$/.test(f)).sort().map(f => fs.readFileSync(path.join(dir, f), 'utf8'))
-  .concat(['old_port.js', 'maps.js', 'maps_mist.js', 'core.js'].map(f => fs.readFileSync(path.join(sb, f), 'utf8'))).join('\n');
+  .concat(['old_port.js', 'old_mist.js', 'maps.js', 'maps_mist.js', 'core.js'].map(f => fs.readFileSync(path.join(sb, f), 'utf8'))).join('\n');
 vm.runInNewContext(code + `
 const pc = v => (v * 100).toFixed(0) + '%';
 let bad = 0;
