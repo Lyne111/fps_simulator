@@ -20,7 +20,7 @@ for (let s = S0; s < S0 + N; s++) {
   for (const p of G.players) for (const k of ['dive', 'bf', 'bfk', 'exitD']) out.smoke[k] = (out.smoke[k] || 0) + (p.stats[k] || 0);
   for (const k in G.v7) out.v7[k] = (out.v7[k] || 0) + G.v7[k];
   { const v = out.v9 || (out.v9 = { dry: 0, better: 0, pdry: 0, pref: 0, pickK: 0, kills: 0, xs: 0 }); v.dry += G.v9.dry; v.better += G.v9.pick.better; v.pdry += G.v9.pick.dry; v.pref += G.v9.pick.pref; v.swap = (v.swap || 0) + G.v9.pick.swap; v.pdie = (v.pdie || 0) + G.v9.pickDie; v.pickK += G.v9.pickK; v.kills += G.players.reduce((a, p) => a + p.stats.k, 0); v.xs += G.v9.xsite || 0; }
-  { const add = (o, x) => { for (const k in x) { if (typeof x[k] === 'object') add(o[k] = o[k] || (Array.isArray(x[k]) ? [] : {}), x[k]); else o[k] = (o[k] || 0) + x[k]; } }; add(out.v11 = out.v11 || {}, G.v11); add(out.v12 = out.v12 || {}, G.v12); add(out.v13 = out.v13 || {}, G.v13); add(out.v14 = out.v14 || {}, G.v14); add(out.v15 = out.v15 || {}, G.v15); }
+  { const add = (o, x) => { for (const k in x) { if (typeof x[k] === 'object') add(o[k] = o[k] || (Array.isArray(x[k]) ? [] : {}), x[k]); else o[k] = (o[k] || 0) + x[k]; } }; add(out.v11 = out.v11 || {}, G.v11); add(out.v12 = out.v12 || {}, G.v12); add(out.v13 = out.v13 || {}, G.v13); add(out.v14 = out.v14 || {}, G.v14); add(out.v15 = out.v15 || {}, G.v15); add(out.v16 = out.v16 || {}, G.v16); }
   { const v = out.v10 || (out.v10 = {}); for (const k in G.v10) { const x = G.v10[k]; if (Array.isArray(x)) { v[k] = v[k] || x.map(() => 0); x.forEach((y, i) => v[k][i] += y); } else v[k] = (v[k] || 0) + x; } }
   out.stuck += G.stuck; out.turn = (out.turn || 0) + (G.turnBack || 0); out.duel.n += G.duel.n; out.duel.hw += G.duel.hw;
   for (const l of G.log) if (l.kind === 'trade') { const k = l.msg.split(' ').slice(1).join(' ').replace(/[ →].*$/, '').slice(0, 8); out.tradeLog[k] = (out.tradeLog[k] || 0) + 1; }
@@ -137,6 +137,9 @@ console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回�
     console.log(`v15.7 下包看见人硬扛：下完 ${v.kpOK} 被打死 ${v.kpDie}  不在进点名单的人捡到包 ${v.pkIn}（下成 ${v.pkPl}）  对着烟里的包打 ${v.spN} 人次 ${v.spB} 串（打中 ${v.spHit} 打死 ${v.spKill} 逼停 ${v.spStop}）`); }
   console.log(`v15 清点/场 目标整点 ${f(v.gFull)} 只要前半 ${f(v.gFront)}  清完整点才下 ${f(v.okFull)} 清完前半才下 ${f(v.okFront)} 改下前点 ${v.swFront} 例外直接下 ${f(v.skip)}  要下时又有人 ${v.gate + v.halt}  下在前半（攻方）${w('plantf')} 后半 ${w('plantb')}`);
   console.log(`v15 下包后/场 先站好 ${f(v.pre)}（下完半秒已到位 ${(100 * v.atY / Math.max(1, v.atN)).toFixed(0)}%） 去打断拆包 ${f(v.stop)} 人次  被拆 ${v.defLive + v.defDead}（攻方还有人活着 ${v.defLive}）  守点内（攻方）${w('in')} 退到点外 ${w('out')}  守方先清再拆 ${w('rtc')}（看完 ${v.rtOK}，到时限或人不在 ${v.rtLate}） 直接拆 ${w('rtd')}`); }
+{ const v = res.v16, n = res.rounds.length, w = r => `${r[0]} 回合胜 ${(100 * r[1] / Math.max(1, r[0])).toFixed(0)}%`, q = Object.entries(v.ctQ).sort((a, b) => b[1] - a[1]).map(([k, c]) => `${k} ${c}`).join('、') || '无';
+  console.log(`v16.0 争必争区 攻方去 ${v.ct.atk}（拿下 ${v.ctW.atk}） 守方去 ${v.ct.def}（拿下 ${v.ctW.def}）/${n} 回合  打赢来争的人 ${v.ctMet} 用道具 ${v.ctU} 看死角 ${v.ctLook} 拿下后听到消息 ${v.ctInfo}  攻方拿下 ${w(v.ctR.atkW)} 没拿下 ${w(v.ctR.atkL)}  守方拿下 ${w(v.ctR.defW)} 没拿下 ${w(v.ctR.defL)}  放弃：${q}`);
+  console.log(`v16.0 退到隔墙后 ${v.fb} 人次（守方 ${w(v.fbR)}） 退不掉 ${v.fbNo} 换口 ${v.fbSw} 回前点 ${v.fbRet} 一起夺回 ${v.fbJoin}`); }
 { const v = res.v13, M = res.matches.length, f = x => (x / M).toFixed(1);
   console.log(`v13 报点/场 至少 ${f(v.rep.least)} 确切 ${f(v.rep.exact)} 没人 ${f(v.rep.empty)}  指挥整理 ${f(v.igl)}  指挥人数核对→全员转点 ${v.acc}  个人自己对上→直接回防 ${v.self}  看的位置没人→去支援 ${v.selfSup}  自己判断大举进攻→先回防 ${v.selfRot}  换防区被承诺拦下 ${v.held} 发现被骗掉头 ${v.turn}`);
   console.log(`v13.4 动态防守/场 加一人 ${f(v.add)} 调回 ${f(v.back)} 确认进攻→集合回防 ${f(v.sure)} 重新分工 ${f(v.post)} 人次 架过点 ${f(v.cross)}`);

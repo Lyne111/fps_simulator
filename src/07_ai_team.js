@@ -183,7 +183,7 @@ function atkDefaultTick(br, team) {
 // 控图推进：在一条路上用闪光（或侦察）开路，推进到更靠前的掩体位
 function takeSpace(br, team, ps, only) {
   br.space = { t: G.time, n: ((br.space || {}).n || 0) + 1 };
-  const lanes = (only ? [only] : ['Amain', 'Bmain', 'mid']).filter(k => CTRL_SPOTS[k].deep.length &&
+  const lanes = (only ? [only] : ['Amain', 'Bmain', 'mid']).filter(k => CTRL_SPOTS[k].deep.length && !(ctOn(br) && br.ct.Z.k === k) &&
     ps.some(p => p.ctrlZone === k && p.task && D(p, p.task.pos) < 4));
   if (!lanes.length) return;
   // 优先估计敌人少的那一路（拿空间而不是硬顶枪线）
@@ -971,7 +971,7 @@ function defenseTick(br, team) {
   for (const p of ps) {
     const site = br.area[p.id];
     if (site !== 'A' && site !== 'B') continue;
-    if (G.time - p.lastShotT > 2 || canSeeAnyEnemy(p) || G.time - (p.reposT || -99) < 5 || p.defusing) continue;
+    if (G.time - p.lastShotT > 2 || canSeeAnyEnemy(p) || G.time - (p.reposT || -99) < 5 || p.defusing || (p.task && (p.task.ct || p.task.fb))) continue;
     const near = contactsOf(team, 3).filter(c => D(c, p) < 16);
     if (near.length < 2) continue;
     const cand = HOLDS[site].main.concat(HOLDS[site].link)
@@ -1021,6 +1021,7 @@ function defenseTick(br, team) {
   readRush(br, team, ps);
   dropDef(br, team, ps); // v15 包掉了：架包，或者放包拿图权
   postureTick(br, team, ps);
+  fallTick(br, team, ps); // v16.0 前点守不住：退到隔墙后面
   tierTick(br, team, ps);
   laneTick(br, team, ps);
   pairTick(br, team, ps);
@@ -1389,7 +1390,7 @@ function lanesOf(br, p) {
   return e ? [a + e] : [];
 }
 function laneFree(p) {
-  return !canSeeAnyEnemy(p) && !(p.trade && G.time < p.trade.until) && !p.defusing && G.time - p.lastShotT > 2 && !(p.pairUntil > G.time) && !(p.task && (p.task.fwdUntil || p.task.supp || p.task.drop)) && G.time - (p.laneT || -99) > 6;
+  return !canSeeAnyEnemy(p) && !(p.trade && G.time < p.trade.until) && !p.defusing && G.time - p.lastShotT > 2 && !(p.pairUntil > G.time) && !(p.task && (p.task.fwdUntil || p.task.supp || p.task.drop || p.task.ct || p.task.fb)) && G.time - (p.laneT || -99) > 6;
 }
 function laneTick(br, team, ps) {
   if (G.spike.state === 'planted' || G.time - (br.laneTk || -9) < 1) return;

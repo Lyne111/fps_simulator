@@ -34,7 +34,8 @@ for (const id of ARGS) {
   }
   console.log('  中路架位 ' + HOLDS.mid.length + '  控图位 ' + Object.entries(CTRL_SPOTS).map(([k, v]) => k + ' ' + v.hold.length + '+' + v.deep.length).join('  '));
   const t = arrive(), at = p => { const i = (p.y | 0) * MW + (p.x | 0); return '攻 ' + t.a[i].toFixed(1) + ' 守 ' + t.d[i].toFixed(1); };
-  console.log('  到达秒数 A大门口 ' + at(SITES.A.entries.main.choke) + ' | B大门口 ' + at(SITES.B.entries.main.choke) + ' | 中路口 ' + at(MID.choke) + (MAP.contest || []).map(c => ' | 必争 ' + c.n + ' ' + at(c.hear)).join(''));
+  const near = (T, L) => Math.min(...L.map(p => T[(p.y | 0) * MW + (p.x | 0)])).toFixed(1);
+  console.log('  到达秒数 A大门口 ' + at(SITES.A.entries.main.choke) + ' | B大门口 ' + at(SITES.B.entries.main.choke) + ' | 中路口 ' + at(MID.choke) + (MAP.contest || []).map(c => ' | 必争 ' + c.n + ' ' + (c.atk ? '攻 ' + near(t.a, c.atk) + ' 守 ' + near(t.d, c.def) + '（到各自落脚位）' : at(c.hear))).join(''));
 }
 if (bad) process.exitCode = 1;
 `, { console, process, ARGS: LIST, SHOW: FLAG.includes('--show') });
