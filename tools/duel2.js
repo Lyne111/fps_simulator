@@ -1,10 +1,9 @@
 // 对枪场景表：node tools/duel2.js [每场景次数]
-const fs = require('fs'), path = require('path'), vm = require('vm');
+const fs = require('fs'), path = require('path'), run = require('./run');
 const dir = path.join(__dirname, '..', 'src');
 const code = fs.readdirSync(dir).filter(f => /^0[1-8]_.*\.js$/.test(f)).sort().map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
 const N = +process.argv[2] || 300;
-const ctx = { console, N }; vm.createContext(ctx);
-vm.runInContext(code + `
+run(code + `
 loadMap('port');
 const BASE = { aimS: 80, aimD: 80, stop: 80, reaction: 80, sense: 80, util: 70, comp: 80, aggr: 50, team: 50 };
 function scen(opt) {
@@ -107,4 +106,4 @@ let GROUND = false; { const h0 = headOnly; headOnly = (s, t) => !GROUND && h0(s,
 console.log('隔着箱子只露头      ', perchDuel(false));
 console.log('同样位置当全身打    ', perchDuel(false, true));
 console.log('从露全身的一侧拉    ', perchDuel(true));
-`, ctx);
+`, { N });

@@ -418,6 +418,7 @@ function tradeDecision(m, k, victim) {
 function throwUtil(p, type, target) {
   if (!p.util[type]) return false;
   p.util[type]--;
+  { const k = (p.team === G.atk ? '攻' : '守') + (G.spike.state === 'planted' ? '下包后' : '') + UTIL[type].name; G.v162.util[k] = (G.v162.util[k] || 0) + 1; }
   if (type === 'dash') { p.dashUntil = G.time + UTIL.dash.dur; return true; }
   const err = (1 - p.st.util / 100) * 2 + 0.25;
   const a = rng() * Math.PI * 2, e = rng() * err;

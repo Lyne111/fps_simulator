@@ -1,5 +1,5 @@
 // 检查地图：node tools/mapcheck.js [地图…]，也可以直接写地图编辑器存的 .json。不写地图就检查两张图和沙盒里的候选（雾林站是 myi / mbing）；port / mist 是游戏里的地图，old / oldmist 是旧版
-const fs = require('fs'), path = require('path'), vm = require('vm');
+const fs = require('fs'), path = require('path'), run = require('./run');
 const LIST = process.argv.slice(2).filter(a => !a.startsWith('--')), FLAG = process.argv.filter(a => a.startsWith('--'));
 if (LIST.length !== 1) { // 多张图：各开一个进程同时跑，按顺序打印
   const { spawn } = require('child_process');
@@ -13,7 +13,7 @@ const dir = path.join(__dirname, '..', 'src'), sb = path.join(__dirname, 'sandbo
 const code = fs.readdirSync(dir).filter(f => /^0[1-8]_.*\.js$/.test(f)).sort().map(f => fs.readFileSync(path.join(dir, f), 'utf8'))
   .concat(['old_port.js', 'old_mist.js', 'maps.js', 'maps_mist.js', 'core.js'].map(f => fs.readFileSync(path.join(sb, f), 'utf8'))).join('\n')
   + (/\.json$/.test(LIST[0]) ? '\n{' + fs.readFileSync(path.join(__dirname, 'editor', 'doc.js'), 'utf8') + '\nconst d = readDoc(TXT); if (!d.nav) throw new Error("这张图还没有关键点"); MAPS[ARGS[0]] = toGame(d); }' : '');
-vm.runInNewContext(code + `
+run(code + `
 const pc = v => (v * 100).toFixed(0) + '%';
 let bad = 0;
 for (const id of ARGS) {
@@ -40,4 +40,4 @@ for (const id of ARGS) {
   console.log('  到达秒数 A大门口 ' + at(SITES.A.entries.main.choke) + ' | B大门口 ' + at(SITES.B.entries.main.choke) + ' | 中路口 ' + at(MID.choke) + (MAP.contest || []).map(c => ' | 必争 ' + c.n + ' ' + (c.atk ? '攻 ' + near(t.a, c.atk) + ' 守 ' + near(t.d, c.def) + '（到各自落脚位）' : at(c.hear))).join(''));
 }
 if (bad) process.exitCode = 1;
-`, { console, process, TXT: /\.json$/.test(LIST[0]) ? fs.readFileSync(LIST[0], 'utf8') : '', ARGS: LIST, SHOW: FLAG.includes('--show') });
+`, { TXT: /\.json$/.test(LIST[0]) ? fs.readFileSync(LIST[0], 'utf8') : '', ARGS: LIST, SHOW: FLAG.includes('--show') });

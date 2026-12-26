@@ -1,5 +1,5 @@
 // 无头批量测试：node tools/test.js [场数] [起始种子] [地图 port|mist]
-const fs = require('fs'), path = require('path'), vm = require('vm');
+const fs = require('fs'), path = require('path'), run = require('./run');
 const dir = path.join(__dirname, '..', 'src');
 const files = fs.readdirSync(dir).filter(f => /^0[1-8]_.*\.js$/.test(f)).sort();
 const code = files.map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
@@ -20,7 +20,7 @@ for (let s = S0; s < S0 + N; s++) {
   for (const p of G.players) for (const k of ['dive', 'bf', 'bfk', 'exitD']) out.smoke[k] = (out.smoke[k] || 0) + (p.stats[k] || 0);
   for (const k in G.v7) out.v7[k] = (out.v7[k] || 0) + G.v7[k];
   { const v = out.v9 || (out.v9 = { dry: 0, better: 0, pdry: 0, pref: 0, pickK: 0, kills: 0, xs: 0 }); v.dry += G.v9.dry; v.better += G.v9.pick.better; v.pdry += G.v9.pick.dry; v.pref += G.v9.pick.pref; v.swap = (v.swap || 0) + G.v9.pick.swap; v.pdie = (v.pdie || 0) + G.v9.pickDie; v.pickK += G.v9.pickK; v.kills += G.players.reduce((a, p) => a + p.stats.k, 0); v.xs += G.v9.xsite || 0; }
-  { const add = (o, x) => { for (const k in x) { if (typeof x[k] === 'object') add(o[k] = o[k] || (Array.isArray(x[k]) ? [] : {}), x[k]); else o[k] = (o[k] || 0) + x[k]; } }; add(out.v11 = out.v11 || {}, G.v11); add(out.v12 = out.v12 || {}, G.v12); add(out.v13 = out.v13 || {}, G.v13); add(out.v14 = out.v14 || {}, G.v14); add(out.v15 = out.v15 || {}, G.v15); add(out.v16 = out.v16 || {}, G.v16); add(out.v161 = out.v161 || {}, G.v161); }
+  { const add = (o, x) => { for (const k in x) { if (typeof x[k] === 'object') add(o[k] = o[k] || (Array.isArray(x[k]) ? [] : {}), x[k]); else o[k] = (o[k] || 0) + x[k]; } }; add(out.v11 = out.v11 || {}, G.v11); add(out.v12 = out.v12 || {}, G.v12); add(out.v13 = out.v13 || {}, G.v13); add(out.v14 = out.v14 || {}, G.v14); add(out.v15 = out.v15 || {}, G.v15); add(out.v16 = out.v16 || {}, G.v16); add(out.v161 = out.v161 || {}, G.v161); add(out.v162 = out.v162 || {}, G.v162); }
   { const v = out.v10 || (out.v10 = {}); for (const k in G.v10) { const x = G.v10[k]; if (Array.isArray(x)) { v[k] = v[k] || x.map(() => 0); x.forEach((y, i) => v[k][i] += y); } else v[k] = (v[k] || 0) + x; } }
   out.stuck += G.stuck; out.turn = (out.turn || 0) + (G.turnBack || 0); out.duel.n += G.duel.n; out.duel.hw += G.duel.hw;
   for (const l of G.log) if (l.kind === 'trade') { const k = l.msg.split(' ').slice(1).join(' ').replace(/[ →].*$/, '').slice(0, 8); out.tradeLog[k] = (out.tradeLog[k] || 0) + 1; }
@@ -29,14 +29,11 @@ for (let s = S0; s < S0 + N; s++) {
     for (const k of ['tr', 'trd', 'hw', 'hl', 'pw', 'pl', 'loud']) o[k] = (o[k] || 0) + p.stats[k];
     o.k += p.stats.k; o.d += p.stats.d; o.a += p.stats.a; o.dmg += p.stats.dmg; o.r += p.stats.rounds; o.hs += p.stats.hs; o.hits += p.stats.hits; o.fk += p.stats.fk;
   }
-  for (const l of G.log) { const m = l.msg.match(/投掷(\\S+?) →/); if (m) out.util[m[1]] = (out.util[m[1]] || 0) + 1; }
 }
 out.ms = Date.now() - t0;
-out;
+return out;
 `;
-const ctx = { console, S0, N, MAPID };
-vm.createContext(ctx);
-const res = vm.runInContext(code + '\n' + harness, ctx);
+const res = run(code + '\n' + harness, { S0, N, MAPID });
 const R = res.rounds;
 const pct = (n, d) => (100 * n / Math.max(1, d)).toFixed(1) + '%';
 console.log('比赛', res.matches.map(m => `#${m.seed} ${m.score.join(':')}`).join('  '));
@@ -49,7 +46,7 @@ console.log(`平均回合时长 ${(R.reduce((s, r) => s + r.dur, 0) / R.length).
 const bp = {};
 for (const r of R) { const o = bp[r.plan] || (bp[r.plan] = [0, 0]); o[0]++; if (r.atkWin) o[1]++; }
 console.log('战术', Object.entries(bp).map(([k, v]) => `${k} ${v[0]}局 胜${pct(v[1], v[0])}`).join('  '));
-console.log('道具', JSON.stringify(res.util));
+console.log('道具', Object.entries(res.v162.util).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join('  '));
 console.log('卡住次数', res.stuck, ' 掉头', res.turn);
 console.log(`连续掉头 平时 ${res.v14.tbCalm} 交火或捡枪时 ${res.v14.tbFight}`);
 { const v = res.v7; console.log(`v7 站定贴掩体 ${(v.covY / Math.max(1, v.covN) * 100).toFixed(1)}%（${v.covN}）  防守在敌烟里 ${v.smkN} 次 平均 ${(v.smkT / Math.max(1, v.smkN)).toFixed(2)}s`);
