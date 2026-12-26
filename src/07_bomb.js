@@ -129,6 +129,19 @@ function dropClose(br, back) {
 function dropTake(br, p, t) { if (!br.drop.back.has(p.id)) br.drop.back.set(p.id, p.task && !p.task.drop && p.task.kind !== 'pickup' ? curTask(p) : null); t.drop = true; return t; }
 const pickupTask = label => ({ kind: 'pickup', pos: P(G.spike.x, G.spike.y), aim: null, mode: 'run', label });
 
+// v15.7 开打以后，只有进点名单里的人才会接到下包任务。看中路的、断后的人拿到包，也要加进来
+function joinExec(br, p) {
+  const ex = br.exec, S = SITES[br.site], E = S.entries;
+  if (br.midP === p.id) br.midP = null;
+  if (br.lurker === p.id) br.lurker = null;
+  p.ctrlZone = null;
+  if (ex.order.some(e => e.id === p.id)) return false;
+  const link = travelDist(p, E.link.choke) < travelDist(p, E.main.choke);
+  if (br.groups && !br.groups.main.includes(p.id) && !br.groups.link.includes(p.id)) br.groups[link ? 'link' : 'main'].push(p.id);
+  ex.order.push({ id: p.id, at: G.time, sent: true, spot: S.plantSpots.slice().sort((a, b) => D(a, p) - D(b, p))[0] });
+  return true;
+}
+
 function dropPicked(p) { // 有人捡到包（playerUpdate 里调用）
   const team = p.team, br = G.brains[team], d = br.drop, S = SITES[br.site], T = d ? d.th : [];
   if (d && d.st === 'go' && d.cov.some(c => byId(c.id).alive)) G.v15.teamOK++;
@@ -137,7 +150,16 @@ function dropPicked(p) { // 有人捡到包（playerUpdate 里调用）
   say(team, p, '包拿到了', 'spike');
   if (br.phase === 'control') { const q = carrySpot(team, alive(team).filter(m => m !== p), contactsOf(team, 4)); if (q) carryTask(p, q, `带包 · 跟在 ${q.m.name} 身后`); }
   else if (br.phase === 'gather') { br.gatherT0 = G.t; const e = br.groups && br.groups.link.includes(p.id) ? 'link' : 'main'; setTask(p, rallyFor(p, S.entries[e].staging, 5, S.entries[e].choke, `带包回集合 ${S.entries[e].name}`, 'run')); }
-  else if (!inRect(p, S.rect)) { const h = dropHide(p, T.length ? T : contactsOf(team, 4), p, []); if (h) setTask(p, goTask(h, T[0] || S.center, '拿到包，先退回掩体', 'run', { noCover: true })); }
+  else if (br.phase === 'exec' && br.exec && dropLeft(p, timeLeft()) < 0) {
+    // 走过去也下不完了：不去白送
+    if (!br.dropLate) { br.dropLate = true; G.v15.late++; const r = decideSaves(team, alive(team), SAVE_SPOTS.atk, `${p.name} 捡到包了，但剩 ${Math.ceil(timeLeft())} 秒来不及下了`); if (!r.go.length) br.saving = true; }
+  } else if (br.phase === 'exec' && br.exec && joinExec(br, p)) {
+    G.v15.pkIn++; p.pkIn = G.round;
+    if (!plantTask(br, team, p)) carryWait(br, team, p);
+    const go = p.task.kind === 'plant';
+    say(team, p, go ? '包在我这，我去下' : '包在我这，点里清了我就下', 'spike');
+    log(`${p.name} 本来没跟着进点，现在包在他手里 → ${go ? '直接去下' : '等队友清完就去下'}`, 'call', team);
+  } else if (!inRect(p, S.rect)) { const h = dropHide(p, T.length ? T : contactsOf(team, 4), p, []); if (h) setTask(p, goTask(h, T[0] || S.center, '拿到包，先退回掩体', 'run', { noCover: true })); }
 }
 
 // 返回 true = 这一拍先管包，不做别的

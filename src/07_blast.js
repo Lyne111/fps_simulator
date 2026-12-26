@@ -42,7 +42,7 @@ function blastExitPoint(p) {
 // 还要多少秒才能拆完（拆过一半有进度保留）
 const defuseLeftFor = p => RULES.defuseTime - (p.defusing ? G.spike.defProg : (G.spike.defProg >= RULES.defuseHalf ? RULES.defuseHalf : 0));
 function startBlastEscape(p, why) {
-  if (p.defusing) { p.defusing = false; if (G.spike.defuser === p.id) G.spike.defuser = null; }
+  if (p.defusing) { p.defusing = false; gunUp(p); if (G.spike.defuser === p.id) G.spike.defuser = null; }
   p.trade = null; p.chase = null; p.pick = null;
   p.blastEsc = true; G.v11.blastEsc[p.team === G.atk ? 0 : 1]++;
   const q = blastExitPoint(p);

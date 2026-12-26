@@ -273,6 +273,7 @@ function damage(t, dmg, src, head, wname) {
 }
 function kill(t, src, head, wname) {
   if (t.defusing) G.rinfo.defStop = (G.rinfo.defStop || 0) + 1;
+  if (t.planting && t.keepW && t.keepW.r === G.round) G.v15.kpDie++;
   t.alive = false; t.hp = 0; t.planting = false; t.defusing = false;
   fakeKill(t, src);
   if (G.phase === 'live') { // v12：架枪位的击杀/阵亡、击杀后 2 秒内被补、暴露后原地再拉被打死

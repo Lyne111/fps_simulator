@@ -151,7 +151,8 @@ function keepPlant(p, t) {
   if (alive(p.team).some(q => q !== p && D(q, t) < 24 && sees(q, t) && G.time >= q.blindUntil && !q.reloadUntil)) return '队友正和他打';
   // 他要多久才能打死我：反应、枪、距离，加上我的血
   const w = WEAPONS[t.weapon], kill = (him ? 0.3 : 0.7) + (p.hp + p.armor * 0.5) / (w.type === 'sniper' ? 150 : 100) * (0.5 + d * 0.05);
-  return left < kill ? '马上就下好了' : '';
+  // v15.7 下包时不能还手：还差 1 秒以上就别硬扛（实测多半被打死，不如停手打）
+  return left < Math.min(kill, 1) ? '马上就下好了' : '';
 }
 
 // ---- 交包：附近有人血更低，让他下，血多的人架枪 ----
@@ -188,7 +189,7 @@ function passTick(br, team, ps, c) {
   if (!k.near) { k.near = now; return true; }
   if (now - k.near < 0.5) return true;
   end(); G.spike.carrier = b.id; G.v15.passOK++;
-  if (br.exec) for (const e of br.exec.order) if (e.id === a.id || e.id === b.id) e.sent = true;
+  if (br.exec) { joinExec(br, b); for (const e of br.exec.order) if (e.id === a.id || e.id === b.id) e.sent = true; }
   br.pre = null; br.cov = null;
   if (!plantTask(br, team, b)) carryWait(br, team, b);
   return true;

@@ -316,7 +316,7 @@ const fakeGate = p => { const f = G.brains[p.team].fake; return !f || f.st !== '
 function fakeStop(p) {
   const br = G.brains[p.team], f = br.fake;
   if (!f || f.st !== 'go' || p.plantProg < FAKE_TAP) return false;
-  p.planting = false; p.plantProg = 0; f.st = 'aim'; f.t = G.time;
+  p.planting = false; p.plantProg = 0; gunUp(p); f.st = 'aim'; f.t = G.time;
   const q = fakeSolo(p, f.ex, p) || P(p.x, p.y);
   setTask(p, goTask(q, f.ex, '假埋，架枪等人出来', 'walk', { noCover: true, fk: true }));
   if (alive(p.team).length > 1) sayOnce(p.team, p, '假的，看好', 'spike', 'fake', 6);

@@ -449,8 +449,8 @@ function playerUpdate(p) {
     // 下包中看到人：对方没发现我且不近，或者快下完、有队友掩护 → 继续下
     if (p.planting) {
       const keep = fakeOn(G.brains[p.team]) ? '' : keepPlant(p, tgt), kk = G.round + ':' + tgt.id;
-      if (keep) { if (p.keepK !== kk) { p.keepK = kk; G.v15.kpGo[keep] = (G.v15.kpGo[keep] || 0) + 1; if (keep !== '他没发现我') log(`${p.name} 下包时看见 ${tgt.name}，${keep} → 继续下`, 'call', p.team); } }
-      else { if (!fakeOn(G.brains[p.team])) { G.v15.kpCut++; p.recut = G.round; p.cutK = { r: G.round, id: tgt.id, x: tgt.x, y: tgt.y, at: P(p.x, p.y), until: 1e9 }; log(`${p.name} 下包时看见 ${tgt.name}，没人帮忙、他能打到我 → 停手先打`, 'call', p.team); } p.planting = false; p.plantProg = 0; p.plCutT = now; G.rinfo.plantCancel = (G.rinfo.plantCancel || 0) + 1; }
+      if (keep) { if (p.keepK !== kk) { p.keepK = kk; p.keepW = { r: G.round, w: keep }; G.v15.kpGo[keep] = (G.v15.kpGo[keep] || 0) + 1; if (keep !== '他没发现我') log(`${p.name} 下包时看见 ${tgt.name}，${keep} → 继续下`, 'call', p.team); } }
+      else { if (!fakeOn(G.brains[p.team])) { G.v15.kpCut++; p.recut = G.round; p.cutK = { r: G.round, id: tgt.id, x: tgt.x, y: tgt.y, at: P(p.x, p.y), until: 1e9 }; log(`${p.name} 下包时看见 ${tgt.name}，没人帮忙、他能打到我 → 停手先打`, 'call', p.team); } p.planting = false; p.plantProg = 0; p.plCutT = now; gunUp(p); G.rinfo.plantCancel = (G.rinfo.plantCancel || 0) + 1; }
     }
     if (p.defusing && !defuseCommit(p)) stopDefuse(p);
     const nVis = visibleEnemyCount(p);
@@ -503,7 +503,8 @@ function playerUpdate(p) {
       }
     }
     const sp = p.spot[tgt.id];
-    if (!reloading && now >= sp.ready && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
+    // v15.7 正在下包、拆包：两只手都占着，想开枪先停手
+    if (!p.planting && !p.defusing && !reloading && now >= sp.ready && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
       Math.abs(adiff(p.aim, wantAim)) < 0.16 && !(moveTo && w.type === 'sniper')) {
       const d = D(p, tgt);
       const burstPause = (w.type === 'rifle' && d > 16 && p.spray >= 3 && now - p.lastShotT < 0.32) ||
@@ -647,7 +648,7 @@ function playerUpdate(p) {
     const d = G.drops.find(q => q.id === p.pick.id);
     if (d) { moveTo = D(p, d) > 0.3 ? d : null; mode = 'run'; wantAim = wantAim === null && p.task && p.task.aim ? ang(p, p.task.aim) : wantAim; p.intent = `去捡${WEAPONS[d.w].name}`; }
   }
-  if (p.planting && inEnemyMolly(p)) { p.planting = false; p.plantProg = 0; }
+  if (p.planting && inEnemyMolly(p)) { p.planting = false; p.plantProg = 0; gunUp(p); }
   if (p.planting) {
     p.intent = fakeOn(G.brains[p.team]) ? '假埋中' : '下包中';
     p.plantProg += DT;
@@ -734,13 +735,18 @@ function startDefuse(p) {
   if (alive(p.team).length > 1) sayOnce(p.team, p, '在拆！', 'spike', 'defuse', 8);
   log(`${p.name} 开始拆包`, 'spike', p.team);
 }
+// v15.7 手从包上拿开：重新端枪要 0.3 秒，这段时间不能开枪
+const GUN_UP = 0.3;
+function gunUp(p) { p.nextShot = Math.max(p.nextShot || 0, G.time + GUN_UP); }
 function stopDefuse(p) {
-  p.defusing = false;
+  p.defusing = false; gunUp(p);
   if (G.spike.defuser === p.id) G.spike.defuser = null;
   G.spike.defProg = G.spike.defProg >= RULES.defuseHalf ? RULES.defuseHalf : 0;
 }
 function plantSpike(p) {
-  p.planting = false;
+  p.planting = false; gunUp(p);
+  if (p.keepW && p.keepW.r === G.round) G.v15.kpOK++;
+  if (p.pkIn === G.round) G.v15.pkPl++;
   const site = isPlantable(p.x, p.y) === 1 ? 'A' : 'B';
   Object.assign(G.spike, { state: 'planted', carrier: -1, x: p.x, y: p.y, site, plantT: G.time, defProg: 0, defuser: null });
   p.stats.plants++;
