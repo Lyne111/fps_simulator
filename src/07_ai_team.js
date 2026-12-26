@@ -118,6 +118,7 @@ function initAttack(br, team) {
     br.phase = 'control';
     br.spaceAt = rr(12, 20); br.space = null;
   }
+  if (br.plan === 'rush' || br.plan === 'exec' || br.plan === 'split') boomSet(br, team, ps, br.plan === 'rush' ? 'run' : 'auto'); // v16.4
   setupAtkDefault(br, team, ps);
   G.clearPts[team] = [...CLEAR_PTS.A, ...CLEAR_PTS.B];
   voiceCall(team, br.plan === 'default' ? '这把打默认，先拿信息' : br.plan === 'fake' ? `先在${other(br.site)}假打，转${br.site}` : br.plan === 'rush' ? `这把快攻${br.site}` : `这把打${br.site}`);
@@ -234,6 +235,7 @@ function collapse(br, team, ps) {
   br.groups = { main: main.map(p => p.id), link: link.map(p => p.id) };
   carrierLast(main).forEach((p, i) => setTask(p, rallyFor(p, S.entries.main.staging, i, S.entries.main.choke, `转进 ${S.entries.main.name}`, 'auto', { quiet: true, quietR: 20 })));
   carrierLast(link).forEach((p, i) => setTask(p, rallyFor(p, S.entries.link.staging, i, MID.choke, `转进 中路→${S.entries.link.name}`, 'auto', { quiet: true, quietR: 20 })));
+  boomSet(br, team, rest, 'auto', { quiet: true, quietR: 20 }); // v16.4 挑一种爆弹，按它的位置集合
   if (lurker) {
     // 牵制：留在另一侧，进点开始时出声，之后去堵回防
     const st = O.entries.main.staging;
@@ -350,14 +352,14 @@ function attackTick(br, team) {
         const ids = br.groups[g].filter(id => byId(id).alive);
         if (!ids.length) return true;
         const st = S.entries[g].staging;
-        return ids.filter(id => D(byId(id), st) < 3.2).length >= Math.ceil(ids.length * 0.7);
+        return ids.filter(id => D(byId(id), boomStage(br, id) || st) < 3.2).length >= Math.ceil(ids.length * 0.7);
       });
     } else {
-      const late = lateMates(gm, p => p.task && p.task.pos ? p.task.pos : S.entries[grpOf(p.id)].staging, 14);
+      const late = lateMates(gm, p => p.task && p.task.pos ? p.task.pos : S.entries[grpOf(p.id)].staging, boomOf(br) ? 20 : 14); // v16.4 爆弹要一起露头，远的人也等
       groupsReady = late.length === 0;
       holdForMates(br, 'atk', gm, late, `进 ${br.site} 点`);
     }
-    const anyArrived = ps.some(p => D(p, S.entries.main.staging) < 3.5 || D(p, S.entries.link.staging) < 3.5);
+    const anyArrived = ps.some(p => D(p, boomStage(br, p.id) || S.entries.main.staging) < 3.5 || D(p, S.entries.link.staging) < 3.5);
     if (anyArrived && br.firstArrive == null) br.firstArrive = G.t;
     const waitMax = rush ? 3 : br.plan === 'default' ? 6 : 10;
     // 牵制位听到/看到防守往进点方向转：不等了，马上打
@@ -444,7 +446,7 @@ function attackTick(br, team) {
         if (!plantTask(br, team, p)) carryWait(br, team, p); // v15 没清完先在入口掩体等
         continue;
       }
-      setTask(p, goTask(e.spot, pick(S.retake), isHurt(p) && !e.first ? '残血，跟在后面补枪' : p.role === 'entry' ? '突破进点' : e.pair ? '和突破手一起进点' : '跟进', 'run', { entry: p.role === 'entry' }));
+      if (!(e.up && boomUp(p, e, br.site))) setTask(p, goTask(e.spot, pick(S.retake), isHurt(p) && !e.first ? '残血，跟在后面补枪' : p.role === 'entry' ? '突破进点' : e.pair ? '和突破手一起进点' : '跟进', 'run', { entry: p.role === 'entry' }));
       if (p.role === 'entry') reqUtil(p, 'dash', null, G.time);
     }
     smokePushTick(br, team, ps); // 坚决突烟
@@ -518,6 +520,8 @@ function startExecute(br, team) {
   { const ri = G.rinfo; ri.execT = G.t; ri.execSet = alive(1 - team).filter(p => p.stillT > 0.8).length;
     ri.execUtil = ps.reduce((n, p) => n + (p.util.smoke || 0) + (p.util.flash || 0) + (p.util.recon || 0), 0);
     ri.gather = br.gatherT0 != null ? G.t - br.gatherT0 : null; }
+  const bm = boomExec(br, team, ps); // v16.4
+  if (bm) { br.exec = bm; G.clearPts[team] = CLEAR_PTS[br.site].concat(perchPts(br.site)); G.mem[team].lastSite = br.site; return; }
   const rush = br.plan === 'rush' && !br.didReset;
   const linkGroup = br.groups.link.map(byId).filter(p => p.alive);
   const mainGroup = br.groups.main.map(byId).filter(p => p.alive);

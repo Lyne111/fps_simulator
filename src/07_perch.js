@@ -138,7 +138,7 @@ function perchDown(p) {
   if (inEnemyMolly(p) || G.mollies.some(m => m.team !== p.team && D(m, pc) < m.r + 0.3)) return '脚下着火';
   const h = p.lastHitBy != null && G.time - p.lastHitT < 1 ? byId(p.lastHitBy) : null;
   if (h && h.alive && perchFull(pc, h)) return '侧面挨枪';
-  if (p.task.rk && !p.up && !p.climb && D(p, pc.foot) > 3) return ''; // v16.3 回防去占枪位的人：走到跟前再看能不能上
+  if ((p.task.rk || p.task.bmUp) && !p.up && !p.climb && D(p, pc.foot) > 3) return ''; // v16.3 回防去占枪位的人：走到跟前再看能不能上
   if (contactsFor(p, 3).some(e => perchFull(pc, e) && D(e, pc) < 25)) return '有人到了能打全身的一侧';
   if (contactsFor(p, 2).some(e => D(e, pc) < 3 && (!keyPost(pc) || perchFull(pc, e)))) return '人贴到箱子跟前了';
   if (p.burn && p.burn.lost && !p.up) return '位置暴露了';

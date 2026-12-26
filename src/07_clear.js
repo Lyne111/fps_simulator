@@ -117,7 +117,7 @@ function clearTick(br, team, ps, c, tl) {
       return;
     }
   }
-  const free = ps.filter(p => p !== c && p.task && p.task.kind === 'go' && !p.task.drop && !p.task.fk && !p.task.lurk && !p.task.cmd && D(p, S.center) < 16 && !canSeeAnyEnemy(p) && G.time - p.lastShotT > 0.8
+  const free = ps.filter(p => p !== c && p.task && p.task.kind === 'go' && !p.task.drop && !p.task.fk && !p.task.lurk && !p.task.cmd && !p.task.bmUp && D(p, S.center) < 16 && !canSeeAnyEnemy(p) && G.time - p.lastShotT > 0.8
     && !(p.trade && G.time < p.trade.until) && G.time >= p.blindUntil && !stalled(p));
   const T = new Set(siteTiles(br.site, br.goal === 'front' ? 'f' : '').filter(i => dirt[i])), see = w => { let n = 0; for (const i of tilesFrom(w.x, w.y)) if (T.has(i)) n++; return n; };
   if (!T.size) return;
