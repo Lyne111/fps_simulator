@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>赤砂港地图沙盒</title>
-<meta name="claude:search" content="战术射击对局模拟器的地图沙盒：俯视图上比较赤砂港的现状和三个候选地形，点任意位置看视野和脚步范围，放烟、放火或砌墙堵住包点缺口，查看双方到达时间、跨区视线和守方架位，也能直接改墙和箱子并复制改动。">
+<title>/*MAP*/地图沙盒</title>
+<meta name="claude:search" content="战术射击对局模拟器的地图沙盒：俯视图上比较/*MAP*/的现状和三个候选地形，点任意位置看视野和脚步范围，放烟、放火或砌墙堵住包点缺口，查看双方到达时间、跨区视线和守方架位，也能直接改墙和箱子并复制改动。">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700;800&display=swap" rel="stylesheet">
 <style>
@@ -41,7 +41,7 @@ textarea{width:100%;min-height:88px;background:var(--bg);border:1px solid var(--
 </style>
 </head>
 <body>
-<header><h1>赤砂港地图沙盒</h1><div class="row" id="maps"></div></header>
+<header><h1>/*MAP*/地图沙盒</h1><div class="row" id="maps"></div></header>
 <main>
 <div id="stage">
   <canvas id="cv" aria-label="地图俯视图，北在上，守方从北边出生，攻方从南边出生"></canvas>
@@ -54,7 +54,7 @@ textarea{width:100%;min-height:88px;background:var(--bg);border:1px solid var(--
   <section><h2>鼠标用来做什么</h2><div class="row" id="tools"></div>
     <p class="mute" style="margin-top:8px" id="tnote"></p>
     <div class="row"><button id="undo">撤销</button><button id="redo">重做</button><button id="wipe">清掉这张图的改动</button></div></section>
-  <section><h2>给我的反馈</h2><textarea id="note" aria-label="想法" placeholder="想法写这里，例如：选甲，A 点封两个口，中路大厅再窄一点"></textarea>
+  <section><h2>给我的反馈</h2><textarea id="note" aria-label="想法" placeholder="想法写这里，/*HINT*/"></textarea>
     <button id="copy">复制反馈和改动</button> <span id="msg" role="status"></span>
     <textarea id="out" readonly aria-label="将要复制的内容" style="margin-top:8px"></textarea></section>
   <section><h2>每块东西的用途</h2><ul id="why"></ul></section>

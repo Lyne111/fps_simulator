@@ -26,7 +26,7 @@ const smkCut = (S, p, q) => S.some(s => segDist(s.x, s.y, p.x, p.y, q.x, q.y) < 
 // 前点能下包的格子里，有多少还会被前点以外、守方那一侧看到
 // fires：火里站不了人，那些格子不算枪位
 function frontSeen(k, smokes, fires = []) {
-  const S = SITES[k], v = k === 'A' ? 1 : 2, pl = [], eyes = [], home = [S.zone, k + 'back', k + 'link', 'midtop', 'dspawn'];
+  const S = SITES[k], v = k === 'A' ? 1 : 2, pl = [], eyes = [], home = [S.zone, k + 'back', k + 'short', 'midtop', 'dspawn', ...(MAP.linkAtk ? [] : [k + 'link'])]; // 小道在攻方那一侧的图（雾林站）不算小道
   for (const w of WALK) {
     if (inRect(w, S.rect) && inFront(k, w)) { if (plantZ[w.k] === v) pl.push(w); continue; }
     const z = zoneAt(w.x, w.y); if (z && home.includes(z.k) && fires.every(m => D(m, w) >= UTIL.molly.r)) eyes.push(w);

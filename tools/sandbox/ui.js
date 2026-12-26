@@ -1,13 +1,18 @@
 // 沙盒界面。地形、视线、路程都来自游戏源码，这里只画和改。
 const $ = i => document.getElementById(i), esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const NAMES = { old: '旧版', jia: '甲', yi: '乙', bing: '丙' }, KEY = 'port-sandbox-1';
+// SET 由 build.js 写在最前面：'port' 赤砂港、'mist' 雾林站，各出一页，存档分开
+const CFG = {
+  port: { map: '赤砂港', key: 'port-sandbox-1', first: 'jia', old: 'old', names: { old: '旧版', jia: '甲', yi: '乙', bing: '丙' }, oldName: '旧版：v15.7 以前的赤砂港', eyes: '后点、小道' },
+  mist: { map: '雾林站', key: 'mist-sandbox-1', first: 'mjia', old: 'mist', names: { mist: '现状', mjia: '甲', myi: '乙', mbing: '丙' }, oldName: '现状：游戏里现在的雾林站', eyes: '后点、北回廊' },
+}[SET];
+const NAMES = CFG.names, KEY = CFG.key;
 const TOOLS = [['look', '看视野'], ['smoke', '放烟'], ['fire', '放火'], ['w', '画墙'], ['c', '画箱子'], ['l', '画矮墙'], ['f', '擦成地面']];
 const TT = { w: T_WALL, c: T_CRATE, l: T_LOW, f: T_FLOOR }, TN = ['地面', '墙', '箱子', '矮墙'];
 const LAYERS = [['names', '区域名'], ['gaps', '缺口'], ['contest', '必争区'], ['front', '前点暴露'], ['time', '谁先到'], ['cross', '跨区视线'], ['holds', '守方架位']];
 // st：每张图各自的改动（ops 是 [x0,y0,x1,y1,类型]）、缺口状态、手放的烟
 const fresh = () => ({ ops: [], redo: [], gap: {}, smk: [], fire: [] });
-let U = { id: 'jia', tool: 'look', on: { names: 1, gaps: 1, contest: 1, front: 1 }, note: '', st: {}, eye: null };
-try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.id === 'port') s.id = 'old'; if (s && NAMES[s.id]) U = { ...U, ...s }; } catch (e) { /* 没有存档就用默认 */ }
+let U = { id: CFG.first, tool: 'look', on: { names: 1, gaps: 1, contest: 1, front: 1 }, note: '', st: {}, eye: null };
+try { const s = JSON.parse(localStorage.getItem(KEY)); if (SET === 'port' && s && s.id === 'port') s.id = 'old'; if (s && NAMES[s.id]) U = { ...U, ...s }; } catch (e) { /* 没有存档就用默认 */ }
 for (const k in NAMES) U.st[k] = { ...fresh(), ...(U.st[k] || {}) };
 const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(U)); } catch (e) { /* 存不了也能用 */ } };
 const S0 = () => U.st[U.id];
@@ -16,6 +21,7 @@ let gapsNow = {}, seenNow = {}, tm = null, sight = null, holdsOk = false, drag =
 function gapList(k) {
   if (MAP.gaps) return MAP.gaps[k];
   const s = SITES[k].smokes; // 旧版：游戏里扔烟的两个位置
+  if (SET === 'mist') return [{ k: 1, name: '后点烟', at: s.back, use: '现在的进攻只会往这两处扔烟' }, { k: 2, name: k === 'A' ? '东侧烟' : '小道烟', at: s.link, use: '另一处固定的烟' }];
   return [{ k: 1, name: '后巷口', at: s.back, use: '现在的进攻只会往这里和小道口扔烟' }, { k: 2, name: '小道口', at: s.link, use: '守方从中路回来的口' }];
 }
 function rebuild() {
@@ -109,10 +115,10 @@ const pct = v => (v * 100).toFixed(0) + '%';
 function panel() {
   const st = S0();
   pressed('maps', Object.entries(NAMES), k => k === U.id, 'm'); pressed('tools', TOOLS, k => k === U.tool, 't'); pressed('layers', LAYERS, k => U.on[k], 'l');
-  $('mname').textContent = U.id === 'old' ? '旧版：v15.7 以前的赤砂港' : MAP.name;
-  $('mdesc').textContent = U.id === 'old' ? '拿来对照。打开“跨区视线”，能看到哪些区域互相看穿。' : MAP.desc;
+  $('mname').textContent = U.id === CFG.old ? CFG.oldName : MAP.name;
+  $('mdesc').textContent = U.id === CFG.old ? '拿来对照。打开“跨区视线”，能看到哪些区域互相看穿。' : MAP.desc;
   $('contest').innerHTML = (MAP.contest || []).map(c => { const [a, d] = tAt(c.hear), v = a - d; return `<p><b>${c.n}</b>：${c.gain}。<span class="mute">从出生点跑过去，攻方 ${sec(a)}，守方 ${sec(d)}，${Math.abs(v) <= 1.2 ? '几乎同时到' : v < 0 ? '攻方先到' : '守方先到'}。</span></p>`; }).join('');
-  $('gaps').innerHTML = ['A', 'B'].map(k => `<p class="big">${k} 点前半：<b>${pct(seenNow[k].frac)}</b> 的下包格会被后点、小道那边看到</p>` + gapsNow[k].map(q => {
+  $('gaps').innerHTML = ['A', 'B'].map(k => `<p class="big">${k} 点前半：<b>${pct(seenNow[k].frac)}</b> 的下包格会被${CFG.eyes}那边看到</p>` + gapsNow[k].map(q => {
     const s = st.gap[k + q.k] || 'open';
     return `<div class="gap"><div>${q.k} ${q.name}<small>${q.use}</small></div><div class="seg">${[['open', '敞开'], ['smoke', '封烟'], ...(q.wall ? [['wall', '砌死']] : [])].map(([v, n]) => `<button data-g="${k + q.k}" data-v="${v}" aria-pressed="${s === v}" aria-label="${k} 点${q.name}${n}">${n}</button>`).join('')}</div></div>`;
   }).join('')).join('');
@@ -120,11 +126,11 @@ function panel() {
   $('lines').innerHTML = U.on.cross ? (sight.some(c => c.bad) ? '<ul>' + sight.filter(c => c.bad).map(c => `<li>${ZONES[ZK[c.a]].n} 和 ${ZONES[ZK[c.b]].n}，最远 ${c.mx.toFixed(0)} 格</li>`).join('') + '</ul>' : '<p>没有互相看穿的区域。</p>') : '';
   $('tnote').textContent = U.tool === 'look' ? '虚线圈是跑步声能听到的范围，墙挡不住声音。' : U.tool === 'smoke' ? '点一下放一颗，点已有的烟就收掉。大小和游戏里一样。' : U.tool === 'fire' ? `点一下放一颗，点已有的火就收掉。火烧 ${UTIL.molly.dur} 秒，圈里站不了人，所以那里的枪位不再算进前点暴露；火不挡视线。` : '按住拖出一块长方形。改完各图层会马上重算。';
   $('undo').disabled = !st.ops.length; $('redo').disabled = !st.redo.length; $('wipe').disabled = !st.ops.length && !st.smk.length && !st.fire.length && !Object.keys(st.gap).length;
-  $('why').innerHTML = (MAP.why || [['旧版', '这张图没有写用途，正好说明为什么要重做']]).map(([a, b]) => `<li><b>${a}</b>：${b}</li>`).join('');
+  $('why').innerHTML = (MAP.why || [[NAMES[CFG.old], '这张图没有写用途，正好说明为什么要重做']]).map(([a, b]) => `<li><b>${a}</b>：${b}</li>`).join('');
   $('out').value = report(); cv.classList.toggle('edit', U.tool.length === 1);
 }
 function report() {
-  const G2 = { smoke: '封烟', wall: '砌死' }, L = [`【赤砂港沙盒】方案 ${NAMES[U.id]}`];
+  const G2 = { smoke: '封烟', wall: '砌死' }, L = [`【${CFG.map}沙盒】方案 ${NAMES[U.id]}`];
   if (U.note.trim()) L.push('想法：' + U.note.trim());
   for (const id in NAMES) {
     const s = U.st[id], gp = Object.entries(s.gap).filter(([, v]) => G2[v]);

@@ -25,8 +25,8 @@
 node tools/build.js               # 把 src 拼成 index.html（改完 src 必须重新构建）
 node tools/test.js 30 501 port    # 无头批量测试：场数 起始种子 地图（port=赤砂港 / mist=雾林站）
 node tools/duel2.js 300           # 对枪场景表（校准架枪优势）
-node tools/mapcheck.js            # 检查地形：走得通、跨区视线、缺口、架位、到达时间（不写地图 = 赤砂港和沙盒里的候选）
-node tools/sandbox/build.js       # 拼出地图沙盒页面（v16，只用来选地形，不进游戏）
+node tools/mapcheck.js            # 检查地形：走得通、跨区视线、缺口、架位、到达时间（不写地图 = 赤砂港和两张图的沙盒候选）
+node tools/sandbox/build.js       # 拼出地图沙盒（v16，只用来选地形，不进游戏）：index.html 赤砂港、mist.html 雾林站
 ```
 
 - 每场无头模拟约 13–15 秒。回归时同时跑多组并放到后台，例如赤砂港种子 501/701/901/1101、雾林站 501/901，各 30 场，16 个进程同时跑大约 15 分钟（v15.7）。
