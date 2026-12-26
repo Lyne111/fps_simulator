@@ -7,7 +7,7 @@ const LAYERS = [['names', '区域名'], ['gaps', '缺口'], ['contest', '必争�
 // st：每张图各自的改动（ops 是 [x0,y0,x1,y1,类型]）、缺口状态、手放的烟
 const fresh = () => ({ ops: [], redo: [], gap: {}, smk: [], fire: [] });
 let U = { id: 'jia', tool: 'look', on: { names: 1, gaps: 1, contest: 1, front: 1 }, note: '', st: {}, eye: null };
-try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && NAMES[s.id]) U = { ...U, ...s }; } catch (e) { /* 没有存档就用默认 */ }
+try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.id === 'port') s.id = 'old'; if (s && NAMES[s.id]) U = { ...U, ...s }; } catch (e) { /* 没有存档就用默认 */ }
 for (const k in NAMES) U.st[k] = { ...fresh(), ...(U.st[k] || {}) };
 const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(U)); } catch (e) { /* 存不了也能用 */ } };
 const S0 = () => U.st[U.id];
