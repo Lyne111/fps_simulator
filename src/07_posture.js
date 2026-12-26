@@ -97,6 +97,7 @@ function posture(br, team, ps, why, f0, v) {
     // 先留住已经在看对应位置的人（动不了的人先占位）
     let needX = wantX;
     for (const p of [...mem].sort((a, b) => postureFree(a) - postureFree(b) || !!(b.task && b.task.cross) - !!(a.task && a.task.cross))) {
+      if (!(v && v.id === p.id) && formHeld(br, p)) { take(entOf(p.task, site)) || slots.pop(); continue; } // v16.5 阵型里的人先不动
       const e = plan(p), free = postureFree(p) && !going(p);
       const isX = p.order ? p.order.cross : !!(p.task && p.task.cross);
       if (e === 'link' && needX && !isX && free && slots.includes('link')) { left.push(p); continue; }
@@ -125,7 +126,7 @@ function posture(br, team, ps, why, f0, v) {
   for (const p of ps) {
     const s = br.area[p.id];
     if (!p.leakT || G.time - p.leakT > 5) { p.leakT = 0; continue; }
-    if (p.order || !SITES[s] || siteBusy(br, s) || !postureFree(p) || entOf(p.task, s) !== 'main') continue;
+    if (p.order || !SITES[s] || formHeld(br, p) || siteBusy(br, s) || !postureFree(p) || entOf(p.task, s) !== 'main') continue;
     p.leakT = 0; p.order = { r: G.round, site: s, ent: 'main', noleak: true, ctl: true, at: G.time + delay(p), go: false };
     notes.push(`${p.name} 换到不漏给 ${SITES[s].entries.link.name} 的位置`);
   }
@@ -199,7 +200,7 @@ function linkBack(br, team, ps) {
   for (const site of ['A', 'B']) {
     if (linkFree(team, site) || owns(team, site + 'link') || (br.push && !br.push.done && br.push.site === site)) continue;
     const mem = ps.filter(p => br.area[p.id] === site && p.task && p.task.pos && inSiteArea(p, site));
-    if (mem.length < 2 || mem.some(p => p.order || entOf(p.task, site) !== 'main' || p.task.cmd) || entryCount(team, site, 'main') >= 3) continue;
+    if (mem.length < 2 || mem.some(p => p.order || formHeld(br, p) || entOf(p.task, site) !== 'main' || p.task.cmd) || entryCount(team, site, 'main') >= 3) continue;
     const used = ps.filter(q => q.task && q.task.pos).map(q => q.task.pos), noMid = !ps.some(p => br.area[p.id] === 'mid');
     const c = mem.filter(p => postureFree(p) && !stalled(p) && G.time - (p.laneT || -99) > 3).map(p => {
       const L = [...(noMid ? HOLDS[site].cross : []), ...HOLDS[site].link.filter(h => h.tier === 'back'), ...noLeakSpots(site, 'link')].filter(h => freeSpot(p, h) && used.every(u => D(u, h) > 2) && travelDist(p, h) < 14);

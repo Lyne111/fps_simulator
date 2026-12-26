@@ -109,7 +109,7 @@ function perchWorth(p, t, pc, at, same, d) {
   if ((m.u === G.round ? m.pu : m.u) === G.round - 1) add(-1.5); // 上回合刚站过，老站同一处会被摸清
   return { s, why: (kf ? [kf[1], ...why.filter(w => w !== kf[1])] : why).slice(0, 2).join('，') };
 }
-const perchKind = (p, t) => t.kind === 'go' && t.aim && !t.entry && !t.ct && !t.drop && !t.pre && !t.pass && !t.stop && !t.fk && !t.fireBk && !t.num && !t.cross && !t.save && !t.hunt && !t.blast && !(t.startAt > G.time)
+const perchKind = (p, t) => t.kind === 'go' && t.aim && !t.entry && !t.ct && !t.fm && !t.drop && !t.pre && !t.pass && !t.stop && !t.fk && !t.fireBk && !t.num && !t.cross && !t.save && !t.hunt && !t.blast && !(t.startAt > G.time)
   && (t.hold || t.lane || t.cv || t.fb || t.rally || t.clr === 'cover' || p.team !== G.atk && HOLD_TILES.has((t.pos.y | 0) * MW + (t.pos.x | 0))) && t.clr !== 'lead';
 function perchPick(p) {
   const t = p.task;

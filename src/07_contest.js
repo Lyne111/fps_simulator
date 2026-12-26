@@ -46,6 +46,7 @@ function ctPair(br, team, Z) {
     const b = m && near(L, 1)[0];
     return b ? [m, b] : null;
   }
+  if (br.fm && br.fm.r === G.round) return null; // v16.5 按阵型站的回合不抽人去争
   const L = at(Z.k[0]); // 大道、侧廊：这个点有 3 个人才抽得出两个
   return L.length >= 3 && free(L).length >= 2 ? near(free(L), 2) : null;
 }

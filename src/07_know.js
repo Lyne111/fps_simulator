@@ -42,6 +42,21 @@ const KNOW = {
     { k: 'a10', n: '隧道快攻', site: 'B', goal: 'front', min: 4, fast: 1, say: '都走隧道，烟封西口和窗口，闪了就冲，火留到下包后', sm: [[45.5, 22.5], [55.5, 20.5]], mo: [], fl: [[55.5, 31.5]], slots: [
       { lane: 'tun', e: 'main', g: [53.5, 35.5], at: [53.5, 33], to: [49, 26], role: 'entry' }, { lane: 'tun', e: 'main', g: [54.5, 36], at: [53.5, 33], to: [55, 27.5] }, { lane: 'tun', e: 'main', g: [55, 37.5], at: [53.5, 33], to: [50.5, 24.5], c: 1 },
       { lane: 'tun', e: 'main', g: [52.5, 36.7], at: [53.5, 33], to: [52.5, 28.5] }, { lane: 'tun', e: 'main', g: [56, 37], at: [53.5, 33], to: [57, 29.3] }] },
+  ],
+  // 守方开局站哪套（怎么用见 07_form.js）。和战术板 samples.js 里的守方阵型对应
+  forms: [
+    { k: 'd1', n: '标准 2-1-2', w: 1.5, v: [2, 1, 2], say: 'A 点一人踩矮墙、一人站前点，打完第一波退到隔墙后', slots: [
+      { role: 'sent', a: 'A', at: [12.5, 10.5], up: 1, aim: [11.5, 26.5], e: 'main' }, { role: 'entry', a: 'A', at: [17.5, 20.5], aim: [18.5, 22.5], e: 'link', n: '前点架', back: [18.5, 11.5], backAim: [16.5, 13] }, { role: 'awp', a: 'mid', at: [35.5, 17.5], aim: [34.5, 25] }, { role: 'ctrl', a: 'B', at: [54.5, 21.5], up: 1, aim: [54, 32.5], e: 'main' },
+      { role: 'init', a: 'B', at: [48.5, 24.5], aim: [43.5, 27.5], e: 'link', n: '后点架' }] },
+    { k: 'd2', n: '让前点打回防', give: 1, v: [2, 1, 2], say: 'A 点两人都在隔墙后，前点让给他们，再打回来', slots: [
+      { role: 'sent', a: 'A', at: [12.5, 10.5], up: 1, aim: [11.5, 26.5], e: 'main' }, { role: 'entry', a: 'A', at: [18.5, 11.5], aim: [16.5, 13], e: 'link', n: '隔墙后等' }, { role: 'awp', a: 'mid', at: [35.5, 17.5], aim: [34.5, 25] }, { role: 'ctrl', a: 'B', at: [54.5, 21.5], up: 1, aim: [54, 32.5], e: 'main' },
+      { role: 'init', a: 'B', at: [46.5, 19.5], aim: [42, 20], e: 'link', n: '看西头和' }] },
+    { k: 'd3', n: '重兵守 B', lean: 'B', v: [1, 1, 3], say: 'B 点三人分看隧道、侧廊和 B近路，A 点只留矮墙一人', slots: [
+      { role: 'sent', a: 'A', at: [12.5, 10.5], up: 1, aim: [11.5, 26.5], e: 'main' }, { role: 'entry', a: 'B', at: [48.5, 24.5], aim: [43.5, 27.5], e: 'link', n: '后点架' }, { role: 'awp', a: 'mid', at: [35.5, 17.5], aim: [34.5, 25] }, { role: 'ctrl', a: 'B', at: [54.5, 21.5], up: 1, aim: [54, 32.5], e: 'main' },
+      { role: 'init', a: 'B', at: [46.5, 19.5], aim: [42, 20], e: 'link', n: '看西头和' }] },
+    { k: 'd4', n: '长廊前顶', lean: 'A', far: 1, v: [3, 1, 1], say: '两人抢先到长廊口打第一波就退，没人来就去补 B', slots: [
+      { role: 'sent', a: 'A', at: [12.5, 10.5], up: 1, aim: [18.5, 22.5], e: 'link' }, { role: 'entry', a: 'A', at: [11.5, 17.5], aim: [11.5, 26.5], e: 'main', n: '前顶', back: [18.5, 11.5], backAim: [16.5, 13] }, { role: 'awp', a: 'mid', at: [35.5, 17.5], aim: [34.5, 25] }, { role: 'ctrl', a: 'B', at: [54.5, 21.5], up: 1, aim: [54, 32.5], e: 'main' },
+      { role: 'init', a: 'A', at: [14.5, 18.5], aim: [11.5, 17.5], e: 'main', n: '前顶', back: [23.5, 17.5], backAim: [22, 17.5], idle: ['B', [46.5, 19.5], [42, 20], 'link'] }] },
   ] },
 };
 const knowKeys = () => (KNOW[MAP.know || MAP_ID] || { keys: [] }).keys;

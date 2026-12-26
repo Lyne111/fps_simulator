@@ -114,7 +114,7 @@ function tierTick(br, team, ps) {
     const mates = mateHolds(p, site), many = entryCount(team, site, ent) >= 3;
     const why = many ? '大部队来了' : alive(team).length < alive(1 - team).length ? '人数劣势' : !mates.length ? '点里只剩自己'
       : mates.every(q => D(q, q.task.pos) < 1.5) && !mates.some(q => coversSpot(q, p)) ? '没人能补' : '';
-    if (!why) continue;
+    if (!why || (formHeld(br, p) && /补|自己/.test(why))) continue;
     const foes = contactsFor(p, 4);
     if (p.burn && G.time - p.burn.t < 3) continue; // 已经被看到了，这时候退是背身送
     const h = HOLDS[site][ent].filter(h => h.tier === 'back' && freeSpot(p, h) && travelDist(p, h) < 14 && pathHidden(p, h, foes)).sort((a, b) => travelDist(p, a) - travelDist(p, b))[0];

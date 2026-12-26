@@ -669,7 +669,8 @@ function initDefense(br, team) {
     { w: 1 + Math.max(0, -bias) * 4, v: [1, 1, 3] },
     { w: 0.7, v: [2, 0, 3] }, { w: 0.7, v: [3, 0, 2] },
   ];
-  let f = wpick(knowMid() ? forms.filter(o => o.v[1]) : forms).slice(); // v16.3 中路矮墙是白送的枪位，总要有人站
+  const FM = formPick(br, team, ps); // v16.5
+  let f = FM ? FM.v.slice() : wpick(knowMid() ? forms.filter(o => o.v[1]) : forms).slice(); // v16.3 中路矮墙是白送的枪位，总要有人站
   while (f[0] + f[1] + f[2] > ps.length) { if (f[1] > 0) f[1]--; else if (f[0] >= f[2]) f[0]--; else f[2]--; }
   br.form = f; br.adj = null; br.postT = null; br.rush = null; br.rot = {}; br.rotLevel = {}; br.push = null; br.antiPlant = false; br.retake = null; br.saving = false; br.defUtil = {};
   // 分配：狙击优先中路，哨卫守人多的点
@@ -683,6 +684,7 @@ function initDefense(br, team) {
     const cntA = Object.values(area).filter(v => v === 'A').length, cntB = Object.values(area).filter(v => v === 'B').length;
     area[p.id] = cntA < f[0] ? 'A' : cntB < f[2] ? 'B' : 'mid';
   }
+  if (FM) for (const p of ps) area[p.id] = formSlot(br, p).a;
   br.area = area;
   // 按分工把人放到靠近目标区域的出生位
   const SF = MAP.nav.defSpawnFor, spawnFor = { A: SF.A.map(q => P(q[0], q[1])), B: SF.B.map(q => P(q[0], q[1])), mid: SF.mid.map(q => P(q[0], q[1])) };
@@ -691,6 +693,8 @@ function initDefense(br, team) {
   const usedHolds = [];
   for (const p of ps) {
     const a = area[p.id];
+    if (FM) { setTask(p, formTask(p, formSlot(br, p))); usedHolds.push(p.task.pos); }
+    if (FM && a === 'mid') continue;
     if (a === 'mid') {
       const h = pickHold(tierList(p, 'mid', HOLDS.mid), usedHolds);
       setTask(p, goTask(h, MID.choke, '架枪 中路', 'run', { mid: true }));
@@ -701,7 +705,7 @@ function initDefense(br, team) {
       const lf = f[1] > 0 && midGuards(a); // v14.2 中路有人就挡住了小道：都看大道
       const slot = mates.length === 1 ? (lf ? 'main' : 'solo') : (lf ? ['main', 'mainX', 'link', 'main', 'main'] : ['main', 'link', 'mainX', 'linkX', 'main'])[k];
       const ent = slot.startsWith('link') ? 'link' : 'main';
-      if (slot === 'solo') soloHold(p, a, usedHolds, false);
+      if (FM) {} else if (slot === 'solo') soloHold(p, a, usedHolds, false);
       else {
         const first = slot.endsWith('X') ? mates.slice(0, k).map(q => q.task && entOf(q.task, a) === ent ? q.task.pos : null).find(Boolean) : null;
         const x = ent === 'link' && !f[1] && !first ? crossHold(p, a, usedHolds) : null; // 中路没人：看连廊的人架过点
@@ -716,7 +720,7 @@ function initDefense(br, team) {
       if (p.role === 'init' && p.util.recon) reqUtil(p, 'recon', P(S.entries.main.staging.x, S.entries.main.staging.y - 2), G.time + rr(8, 16));
     }
   }
-  settleFronts(br, ps);
+  if (!FM) settleFronts(br, ps);
   // 防守默认：最多 2 个道具。中路侦察扫进攻方的控图位；对手爱快攻时，在对手常打的点主道口预埋一颗燃烧拖节奏
   {
     let budget = 2; G.rinfo.defDef = 0;
@@ -753,7 +757,7 @@ function initDefense(br, team) {
   // 前顶拿信息：对手越喜欢慢默认越值得顶；上几次顶出去吃亏就收敛
   br.fwd = null;
   const pF = clamp(0.2 + 0.5 * mem.slow - 0.12 * mem.fwdLoss, 0.05, 0.7);
-  if (!mem.fwdLast && rng() < pF) { // 上回合前顶阵亡，这回合不顶
+  if (!mem.fwdLast && (!FM || FM.k === 'd1') && rng() < pF) { // 上回合前顶阵亡，这回合不顶
     const cand = ps.filter(p => (br.area[p.id] === 'mid' ? !MID_UP : ps.filter(q => br.area[q.id] === br.area[p.id]).length >= 2) && p.role !== 'sent')
       .sort((a, b) => b.st.aggr + (b.role === 'entry' ? 20 : 0) - a.st.aggr - (a.role === 'entry' ? 20 : 0));
     if (cand.length) br.fwd = { id: cand[0].id, lane: br.area[cand[0].id], at: rr(5, 13), state: 'wait' };
@@ -934,7 +938,7 @@ function defenseTick(br, team) {
       else if (cover) fwdLaunch(fw, p, pos, F, nm, team);
       else {
         // v12.4 没人能补：让离得最近的队友先挪到能看到前顶位置的地方（给出补枪角度），到位了再顶
-        const bd = fwdBuddySpot(ps, p, pos);
+        const bd = fwdBuddySpot(ps.filter(q => !(q.task && q.task.fm && q.task.perch)), p, pos);
         if (!bd) { fw.state = 'done'; G.rinfo.fwdSkip = (G.rinfo.fwdSkip || 0) + 1; }
         else {
           const q = bd.q;
@@ -1030,6 +1034,7 @@ function defenseTick(br, team) {
   dropDef(br, team, ps); // v15 包掉了：架包，或者放包拿图权
   midUpTick(br, team, ps); // v16.3
   postureTick(br, team, ps);
+  formTick(br, team, ps); // v16.5
   fallTick(br, team, ps); // v16.0 前点守不住：退到隔墙后面
   tierTick(br, team, ps);
   laneTick(br, team, ps);
@@ -1420,7 +1425,7 @@ function laneTick(br, team, ps) {
   // 防止钉死：长时间没有任何情报 → 同一条路换一个架点（静步）；附近有动静 → 按人数前压/后撤半步
   const nE = alive(1 - team).length;
   for (const p of ps) {
-    if (!p.task || !laneFree(p) || D(p, p.task.pos) > 1 || p.task.watch || p.task.watchE || p.task.hurt || br.area[p.id] === rushSite) continue;
+    if (!p.task || formHeld(br, p) || !laneFree(p) || D(p, p.task.pos) > 1 || p.task.watch || p.task.watchE || p.task.hurt || br.area[p.id] === rushSite) continue;
     if (!p.stiffLim) p.stiffLim = rr(14, 22) - p.st.aggr / 100 * 4;
     const lk = lanesOf(br, p)[0];
     if (!lk) continue;
