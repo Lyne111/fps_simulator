@@ -55,7 +55,7 @@ function inspect() {
 }
 function lists() {
   $('mine').innerHTML = Object.values(DOCS).sort((a, b) => (b.at || 0) - (a.at || 0)).map(d => `<div class="li"><button data-o="${d.id}" aria-pressed="${!sample && d.id === pl.id}">${esc(d.name)}<small>${esc(MAPS[d.map].name)}</small></button><button class="quiet" data-x="${d.id}" aria-label="删除 ${esc(d.name)}">删</button></div>`).join('') || '<p>还没有。新建一份，或者从样例改。</p>';
-  $('sams').innerHTML = SAMPLES.map(s => `<div class="sm"><button data-m="${s.id}" aria-pressed="${sample === s.id}" style="--c:${SC[s.side]}">${s.name}</button></div>`).join('');
+  $('sams').innerHTML = SAMPLES.map((s, i) => `${i && SAMPLES[i - 1].g === s.g ? '' : `<h3>${s.g}</h3>`}<div class="sm"><button data-m="${s.id}" aria-pressed="${sample === s.id}" style="--c:${SC[s.side]}">${s.name}</button></div>`).join('');
 }
 const theItem = () => { const [i, n] = sel.split(':'); return pl.steps[i] && pl.steps[i].u[n]; };
 // ---- 改动、撤销、存档 ----
