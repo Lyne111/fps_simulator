@@ -81,7 +81,7 @@ const mistSites = () => ({
 function mkMist(o) {
   const z = (k, n, ...r) => r.map(q => ({ k, n, r: q })), R = o.rects;
   return {
-    ...MAPS.mist, name: o.name, desc: o.desc, cand: true, linkAtk: true, sightOk: null, contest: o.contest, why: [...MIST_WHY, ...o.why],
+    ...MAPS.mist161, name: o.name, desc: o.desc, cand: true, linkAtk: true, sightOk: null, contest: o.contest, why: [...MIST_WHY, ...o.why],
     floors: [...MIST_FLOORS, ...o.floors], covers: [...MIST_COVERS, ...o.covers],
     plant: { A: [14, 9, 26, 21], B: [47, 19, 60, 31] },
     spawnRects: { atk: [23, 44, 36, 51], def: [28, 2, 43, 7] },
@@ -124,9 +124,9 @@ function mkMist(o) {
 const M_LONG = [[4, 36, 8, 42], [3, 26, 12, 36], [8, 21, 12, 26], [4, 13, 10, 21], [8, 16, 12, 21]];
 const M_LONG_C = [[3, 26, 6, 28, C], [10, 33, 12, 36, C], [6, 30, 9, 32, W], [4, 13, 6, 15, C]];
 
-// 甲已经写进游戏（v16.0，用户改过的版本），沙盒直接用游戏里的那份
+// 甲：v16.0–v16.3 游戏里的雾林站。之后用户又在编辑器里改了一版，在 src/03_map_mist.js
 MAPS.mjia = {
-  ...MAPS.mist, name: '甲：中央庭院 + B侧廊（已写进游戏）', desc: '必争区是中央庭院和 B侧廊。两个点都是两颗烟就能拿前点；庭院可以直接进 A楼梯，中路窄道可以直接进 B 点',
+  ...MAPS.mist161, name: '甲：中央庭院 + B侧廊（v16.0–v16.3 游戏用的）', desc: '必争区是中央庭院和 B侧廊。两个点都是两颗烟就能拿前点；庭院可以直接进 A楼梯，中路窄道可以直接进 B 点',
   contest: [
     { k: 'mid', n: '中央庭院', r: [26, 24, 37, 36], hear: P(35.5, 25.5), gain: '听得到 A楼梯、B侧廊 和北回廊；谁拿到谁就知道对面往哪边调人' },
     { k: 'Blink', n: 'B侧廊', r: [39, 24, 44, 36], hear: P(41.5, 29), gain: '攻方拿到：贴着侧门听 B 点有几个人。守方拿到：能听到车库、隧道来没来人' },

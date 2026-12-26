@@ -14,8 +14,8 @@ const newId = () => 'm' + Date.now().toString(36) + (Math.random() * 1296 | 0).t
 // ---------- 从游戏里的地图复制 / 新建 ----------
 function fromGame(id, name) {
   applyMapData(id);
-  const M = MAPS[id], zr = [];
-  for (let y = 0; y < MH; y++) { let s = ''; for (let x = 0; x < MW; x++) { const i = M.zones.findIndex(z => x >= z.r[0] && x < z.r[2] && y >= z.r[1] && y < z.r[3]); s += i < 0 ? '.' : ZROW_CH[i]; } zr.push(s); }
+  const M = MAPS[id], zr = M.zoneRows ? M.zoneRows.slice() : []; // 刷出来的不规则区域原样带走，不能按外框重算
+  if (!M.zoneRows) for (let y = 0; y < MH; y++) { let s = ''; for (let x = 0; x < MW; x++) { const i = M.zones.findIndex(z => x >= z.r[0] && x < z.r[2] && y >= z.r[1] && y < z.r[3]); s += i < 0 ? '.' : ZROW_CH[i]; } zr.push(s); }
   return copy({
     kind: KIND, v: 1, id: newId(), name, desc: M.desc, base: id,
     rows: Array.from({ length: MH }, (_, y) => Array.from({ length: MW }, (_, x) => ROW_CH[grid[y * MW + x]]).join('')),
@@ -125,6 +125,7 @@ function roughSites(d) {
 }
 function toGame(d) {
   const o = { name: d.name, desc: d.desc, floors: [], covers: [], rows: d.rows, zoneRows: d.zoneRows, zones: d.zones, plant: { A: d.plant.A || EMPTY, B: d.plant.B || EMPTY }, spawnRects: d.spawnRects, linkAtk: d.linkAtk, sightOk: d.sightOk };
+  if (d.base) o.know = d.base; // 从游戏地图复制来的：沿用那张图的“地图理解”（07_know.js），试打才和游戏一致
   if (d.front.A.length && d.front.B.length) o.front = d.front;
   if (d.gaps.A.length && d.gaps.B.length) o.gaps = d.gaps;
   const ct = d.contest.filter(c => c.atk && c.def); if (ct.length) o.contest = ct;
