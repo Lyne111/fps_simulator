@@ -71,7 +71,7 @@ function perchMeet(pc, src) {
   }
   pc.mt.set(k, out); return out;
 }
-// v16.2 攻方默认控图：要长时间架着等消息，附近有矮墙就优先站上去
+// v16.1 攻方默认控图：要长时间架着等消息，附近有矮墙就优先站上去
 const perchCtl = (p, t) => p.team === G.atk && !!t.lane && G.brains[p.team].plan === 'default' && G.brains[p.team].phase === 'control';
 // 他现在该防哪些方向过来的人
 function perchSrc(p, t) {
@@ -92,7 +92,7 @@ function perchOK(p, pc) {
   return !isBurnedSpot(p.team, pc) && !G.mollies.some(m => D(m, pc) < m.r + 1) && !contactsFor(p, 5).some(e => perchFull(pc, e) || D(e, pc) < 5)
     && matesOf(p).every(m => !(m.task && (m.task.perch && D(m.task.perch, pc) < 3 || m.task.pos && D(m.task.pos, pc.foot) < 0.8)) && !(m.up && D(m.up, pc) < 3)); // 一堆箱子后面只站一个人
 }
-// v16.2 矮墙只是架枪点里的一个选项：和他现在的位置比，更好才去。返回 { s 分数, why 理由 }，分数大于 0 才值得
+// v16.1 矮墙只是架枪点里的一个选项：和他现在的位置比，更好才去。返回 { s 分数, why 理由 }，分数大于 0 才值得
 function perchWorth(p, t, pc, at, same, d) {
   const type = WEAPONS[p.weapon].type, far = D(at, pc), m = pcMem(p.team, pc), why = [];
   let s = -0.12 * d;

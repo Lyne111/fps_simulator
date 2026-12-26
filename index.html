@@ -173,7 +173,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
 <div id="app">
   <header>
     <div class="ts" id="tsL"></div>
-    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v16.2</div></div>
+    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v16.1</div></div>
     <div class="ts r" id="tsR"></div>
   </header>
   <main>
@@ -569,6 +569,9 @@ const MAPS = {
       [24, 29, 25, 32, 0], [26, 29, 27, 34, T_WALL], [27, 29, 28, 30, 0], [6, 30, 7, 32, 0], [9, 30, 12, 32, T_WALL], [55, 30, 56, 32, T_CRATE], [60, 30, 62, 31, T_LOW],
       [23, 32, 25, 33, T_CRATE], [22, 33, 23, 34, 0], [24, 33, 25, 34, T_LOW], [30, 33, 32, 34, 0], [24, 34, 25, 35, 0], [17, 42, 18, 44, T_WALL], [44, 46, 46, 47, 0],
       [28, 47, 30, 49, 0], [20, 48, 21, 51, T_WALL],
+      // 用户在编辑器里改的（v16.1）：北回廊、A后巷、B侧廊各多一处矮墙，防守出生、B大厅和 B车库打开
+      [28, 3, 30, 4, 0], [34, 4, 36, 6, 0], [12, 9, 14, 11, T_LOW], [14, 9, 15, 12, T_CRATE], [12, 11, 14, 12, T_CRATE], [31, 12, 33, 13, 0], [32, 13, 33, 17, 0], [40, 15, 41, 17, T_LOW], [39, 16, 40, 17, T_CRATE],
+      [39, 29, 41, 30, T_LOW], [39, 31, 41, 32, 0], [26, 36, 27, 37, 0], [43, 41, 45, 42, 0], [40, 47, 42, 50, 0], [55, 47, 57, 50, 0],
     ],
     plant: { A: [14, 9, 26, 21], B: [47, 19, 60, 31] },
     linkAtk: true, // 小道在攻方那一侧：沙盒算前点暴露时不算小道
@@ -8069,7 +8072,7 @@ function perchMeet(pc, src) {
   }
   pc.mt.set(k, out); return out;
 }
-// v16.2 攻方默认控图：要长时间架着等消息，附近有矮墙就优先站上去
+// v16.1 攻方默认控图：要长时间架着等消息，附近有矮墙就优先站上去
 const perchCtl = (p, t) => p.team === G.atk && !!t.lane && G.brains[p.team].plan === 'default' && G.brains[p.team].phase === 'control';
 // 他现在该防哪些方向过来的人
 function perchSrc(p, t) {
@@ -8090,7 +8093,7 @@ function perchOK(p, pc) {
   return !isBurnedSpot(p.team, pc) && !G.mollies.some(m => D(m, pc) < m.r + 1) && !contactsFor(p, 5).some(e => perchFull(pc, e) || D(e, pc) < 5)
     && matesOf(p).every(m => !(m.task && (m.task.perch && D(m.task.perch, pc) < 3 || m.task.pos && D(m.task.pos, pc.foot) < 0.8)) && !(m.up && D(m.up, pc) < 3)); // 一堆箱子后面只站一个人
 }
-// v16.2 矮墙只是架枪点里的一个选项：和他现在的位置比，更好才去。返回 { s 分数, why 理由 }，分数大于 0 才值得
+// v16.1 矮墙只是架枪点里的一个选项：和他现在的位置比，更好才去。返回 { s 分数, why 理由 }，分数大于 0 才值得
 function perchWorth(p, t, pc, at, same, d) {
   const type = WEAPONS[p.weapon].type, far = D(at, pc), m = pcMem(p.team, pc), why = [];
   let s = -0.12 * d;
