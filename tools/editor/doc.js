@@ -21,7 +21,7 @@ function fromGame(id, name) {
     rows: Array.from({ length: MH }, (_, y) => Array.from({ length: MW }, (_, x) => ROW_CH[grid[y * MW + x]]).join('')),
     zones: M.zones, zoneRows: zr, plant: M.plant, front: M.front || { A: [], B: [] }, spawnRects: M.spawnRects,
     gaps: M.gaps || { A: [], B: [] }, contest: M.contest || [], sightOk: M.sightOk || [], linkAtk: !!M.linkAtk,
-    sites: M.sites(), mid: M.mid(), atkSpawn: M.atkSpawn(), defSpawn: M.defSpawn(), control: M.control(), save: M.save(), nav: M.nav, man: {},
+    sites: M.sites(), mid: M.mid(), atkSpawn: M.atkSpawn(), defSpawn: M.defSpawn(), control: M.control(), save: M.save(), nav: M.nav, man: {}, auto: false, // 手工标过的图先不动，要自动推算得自己点
   });
 }
 function blankDoc(name) {
@@ -33,7 +33,7 @@ function blankDoc(name) {
   const d = {
     kind: KIND, v: 1, id: newId(), name, desc: '', base: null, rows: g.map(r => r.join('')), zones, zoneRows: z.map(r => r.join('')),
     plant: { A: null, B: null }, front: { A: [], B: [] }, spawnRects: { atk, def }, gaps: { A: [], B: [] }, contest: [], sightOk: [], linkAtk: false,
-    sites: null, mid: null, atkSpawn: [], defSpawn: [], control: null, save: null, nav: null, man: {},
+    sites: null, mid: null, atkSpawn: [], defSpawn: [], control: null, save: null, nav: null, man: {}, auto: true,
   };
   d.atkSpawn = spreadPts(d, atk); d.defSpawn = spreadPts(d, def);
   return d;
@@ -89,7 +89,8 @@ function mirror(d, west) {
 // ---------- 关键点：[路径, 说明, 组] ----------
 const getAt = (d, path) => path.split('.').reduce((o, k) => o == null ? o : o[k], d);
 const xy = p => Array.isArray(p) ? P(p[0], p[1]) : p;
-function putAt(d, path, p) { const o = getAt(d, path); if (Array.isArray(o)) { o[0] = p.x; o[1] = p.y; } else { o.x = p.x; o.y = p.y; } d.man[path] = 1; }
+function putAt(d, path, p) { const o = getAt(d, path); if (Array.isArray(o)) { o[0] = p.x; o[1] = p.y; } else { o.x = p.x; o.y = p.y; } d.man[path] = P(p.x, p.y); } // man 记手动改过的坐标，重新推算时照旧放回去
+function dropMan(d, pre) { for (const k in d.man) if (k.startsWith(pre)) delete d.man[k]; }
 const GRP = { ent: ['入口', '#ff9d2e'], def: ['守方', '#6fb4ff'], atk: ['攻方', '#ff7f5c'], bomb: ['下包和道具', '#ffe07a'], mid: ['中路', '#7fdca8'], ct: ['必争区', '#ff7ad1'] };
 function pointList(d) {
   const o = [], add = (path, n, g, aim) => { if (getAt(d, path)) o.push({ path, n, g, aim: aim && getAt(d, aim) ? aim : null }); };
@@ -129,7 +130,8 @@ function toGame(d) {
   const ct = d.contest.filter(c => c.atk && c.def); if (ct.length) o.contest = ct;
   const S = d.sites || roughSites(d), m = d.mid || (() => { const p = S.A.entries.link.choke; return { choke: p, dir: P(0, 1), forward: { pos: p, aim: p } }; })();
   Object.assign(o, { sites: () => copy(S), mid: () => copy(m), atkSpawn: () => copy(d.atkSpawn), defSpawn: () => copy(d.defSpawn), control: () => copy(d.control || {}), save: () => copy(d.save || { atk: [], def: [] }) });
-  if (d.nav) o.nav = d.nav;
+  // 游戏会自己重算大道集合点，手动改过的要说一声才会照用
+  if (d.nav) { const m = k => !!d.man[`sites.${k}.entries.main.staging`]; o.nav = m('A') || m('B') ? { ...d.nav, stageFix: { A: m('A'), B: m('B') } } : d.nav; }
   return o;
 }
 // 打开文件时先验一遍，坏文件不能把编辑器弄坏
@@ -141,6 +143,8 @@ function readDoc(txt) {
   if (!Array.isArray(d.zones) || !d.zones.length || !d.zones.every(z => ROLE[z.k] && typeof z.n === 'string' && Array.isArray(z.r) && z.r.length === 4) || new Set(d.zones.map(z => z.k)).size !== d.zones.length) throw new Error('文件里的区域列表不对');
   if (!rowsOk(d.rows, ROW_CH)) throw new Error('文件里的地形不是 64×54 格');
   if (!rowsOk(d.zoneRows, '.' + ZROW_CH.slice(0, d.zones.length))) throw new Error('文件里的区域格子不对');
+  if (d.auto === undefined) d.auto = !d.sites; // 第一步的编辑器存的文件没有这一项
+  if (d.man) for (const k in d.man) if (d.man[k] === 1) { const p = getAt(d, k); if (p) d.man[k] = copy(xy(p)); else delete d.man[k]; }
   const b = blankDoc(''); for (const k in b) if (d[k] === undefined) d[k] = b[k];
   d.name = String(d.name || '没名字的地图'); d.id = /^[\w-]{1,40}$/.test(d.id) ? d.id : newId();
   try { MAPS.edit = toGame(d); applyMapData('edit'); pointList(d); } catch (e) { throw new Error('文件缺了东西，打不开：' + e.message); }
@@ -149,7 +153,7 @@ function readDoc(txt) {
 
 // ---------- 清单：还缺什么、哪里不对 ----------
 // lv 2 = 不改就打不了，1 = 提醒
-function checklist(d, cs) {
+function checklist(d, cs, why) {
   const out = [], add = (lv, t, at) => out.push({ lv, t, at }), ctr = r => P((r[0] + r[2]) / 2, (r[1] + r[3]) / 2);
   const cnt = {}, one = {}; WALK.forEach(w => { const z = zoneOf[w.k]; if (z >= 0) { const k = ZONES[z].k; cnt[k] = (cnt[k] || 0) + 1; one[k] = one[k] || w; } });
   const miss = ROLES.filter(r => !r.opt && !cnt[r.k]);
@@ -166,9 +170,9 @@ function checklist(d, cs) {
   }
   if (!!d.front.A.length !== !!d.front.B.length) add(1, '只有一个点标了前点：两个点都标上才会用');
   for (const [k, n, L] of [['atk', '攻方', d.atkSpawn], ['def', '守方', d.defSpawn]]) if (L.length < 5) add(2, `${n}出生区站不下 5 个人`, ctr(d.spawnRects[k]));
-  d.contest.forEach(c => { if (!c.atk || !c.def) add(1, `必争区“${c.n}”还没有落脚位（自动推算是下一步的功能）`, ctr(c.r)); });
-  if (!d.sites || !d.nav) add(2, '还没有入口、集合点这些关键点（自动推算是下一步的功能）');
-  for (const q of pointList(d)) { const p = xy(getAt(d, q.path)); if (!walkP(p.x, p.y)) add(2, `${q.n} (${p.x | 0}, ${p.y | 0}) 不能站人`, p); }
+  d.contest.forEach(c => { if (!c.atk || !c.def) add(1, `必争区“${c.n}”还没有落脚位：要两头都有路进来，里面至少 8 格地面`, ctr(c.r)); });
+  if (!d.sites || !d.nav) add(2, why || '还没有入口、集合点这些关键点');
+  for (const q of pointList(d)) { const p = xy(getAt(d, q.path)); if (!walkP(p.x, p.y)) /recon$|flash$|defSmoke$|smokes\.|\.at$/.test(q.path) ? add(1, `${q.n} (${p.x | 0}, ${p.y | 0}) 落在墙或箱子里，会偏到旁边`, p) : add(2, `${q.n} (${p.x | 0}, ${p.y | 0}) 不能站人`, p); }
   if (WALK.length) for (const p of mapProblems(cs)) if (!/ 不能站人$/.test(p.t)) add(/没有区域名|能互相看到/.test(p.t) ? 1 : 2, p.t, p.at);
   return out.sort((a, b) => b.lv - a.lv);
 }

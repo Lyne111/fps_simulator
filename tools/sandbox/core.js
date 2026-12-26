@@ -34,19 +34,18 @@ function frontSeen(k, smokes, fires = []) {
   const seen = pl.filter(p => eyes.some(e => losGrid(e.x, e.y, p.x, p.y) && !smkCut(smokes, e, p)));
   return { pl, seen, eyes, frac: pl.length ? seen.length / pl.length : 0 };
 }
-function arrive() { // 双方跑到每一格的秒数
-  const a = new Float64Array(MW * MH), d = new Float64Array(MW * MH); // 要用双精度：单精度存回去会比算出来的大，永远松弛不完
-  const run = (pts, o) => { // Dijkstra（八方向，不穿墙角）
-    o.fill(1e9); const h = [];
-    const push = (i, f) => { h.push([f, i]); let k = h.length - 1; while (k) { const p = (k - 1) >> 1; if (h[p][0] <= h[k][0]) break; [h[p], h[k]] = [h[k], h[p]]; k = p; } };
-    const pop = () => { const t = h[0], e = h.pop(); if (h.length) { h[0] = e; let k = 0; for (;;) { let c = k * 2 + 1; if (c >= h.length) break; if (c + 1 < h.length && h[c + 1][0] < h[c][0]) c++; if (h[k][0] <= h[c][0]) break; [h[c], h[k]] = [h[k], h[c]]; k = c; } } return t; };
-    for (const p of pts) { const i = (p.y | 0) * MW + (p.x | 0); o[i] = 0; push(i, 0); }
-    while (h.length) { const [f, i] = pop(); if (f > o[i]) continue; const x = i % MW, y = (i / MW) | 0; for (const [dx, dy, c] of N8) { if (!walk(x + dx, y + dy) || (dx && dy && (!walk(x + dx, y) || !walk(x, y + dy)))) continue; const j = i + dy * MW + dx; if (f + c < o[j]) { o[j] = f + c; push(j, f + c); } } }
-    for (let i = 0; i < o.length; i++) o[i] /= RULES.runSpeed;
-  };
-  run(ATK_SPAWN, a); run(DEF_SPAWN, d);
-  return { a, d };
+// 从 pts 跑到每一格的秒数；block 里的格子当成墙。Dijkstra（八方向，不穿墙角）
+function timeMap(pts, block) {
+  const o = new Float64Array(MW * MH); // 要用双精度：单精度存回去会比算出来的大，永远松弛不完
+  o.fill(1e9); const h = [];
+  const push = (i, f) => { h.push([f, i]); let k = h.length - 1; while (k) { const p = (k - 1) >> 1; if (h[p][0] <= h[k][0]) break; [h[p], h[k]] = [h[k], h[p]]; k = p; } };
+  const pop = () => { const t = h[0], e = h.pop(); if (h.length) { h[0] = e; let k = 0; for (;;) { let c = k * 2 + 1; if (c >= h.length) break; if (c + 1 < h.length && h[c + 1][0] < h[c][0]) c++; if (h[k][0] <= h[c][0]) break; [h[c], h[k]] = [h[k], h[c]]; k = c; } } return t; };
+  for (const p of pts) { const i = (p.y | 0) * MW + (p.x | 0); o[i] = 0; push(i, 0); }
+  while (h.length) { const [f, i] = pop(); if (f > o[i]) continue; const x = i % MW, y = (i / MW) | 0; for (const [dx, dy, c] of N8) { if (!walk(x + dx, y + dy) || (dx && dy && (!walk(x + dx, y) || !walk(x, y + dy)))) continue; const j = i + dy * MW + dx; if (block && block.has(j)) continue; if (f + c < o[j]) { o[j] = f + c; push(j, f + c); } } }
+  for (let i = 0; i < o.length; i++) o[i] /= RULES.runSpeed;
+  return o;
 }
+const arrive = () => ({ a: timeMap(ATK_SPAWN), d: timeMap(DEF_SPAWN) }); // 双方跑到每一格的秒数
 // 地形和参考点的问题，每条带一个位置（编辑器里点一下能跳过去）
 function mapProblems(cs) {
   const out = [], add = (t, at) => out.push({ t, at }), cell = i => P(i % MW + 0.5, ((i / MW) | 0) + 0.5);

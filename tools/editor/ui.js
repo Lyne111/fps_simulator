@@ -17,7 +17,7 @@ try { const o = JSON.parse(localStorage.getItem(KEY)); if (o) { S = { ...S, ...o
 if (!DB.cur) { const d = fromGame('mist', '雾林站（副本）'); DB.docs[d.id] = d; DB.cur = d.id; }
 const doc = () => DB.docs[DB.cur];
 const HIST = {}, FILES = new Map(), hist = () => HIST[DB.cur] = HIST[DB.cur] || { u: [], r: [] }; // 撤销只在这次打开期间有效
-let smk = [], fire = [], eye = null, tm = null, sight = [], holdsErr = '', chk = [], drag = null, pick = null, spot = null, view = { s: 1, x: 0, y: 0 }, saveT = 0, slowT = 0;
+let smk = [], fire = [], why = '', eye = null, tm = null, sight = [], holdsErr = '', chk = [], drag = null, pick = null, spot = null, view = { s: 1, x: 0, y: 0 }, saveT = 0, slowT = 0;
 const say = (t, bad) => { $('msg').textContent = t; $('msg').className = bad ? 'bad' : ''; };
 const keep = () => { clearTimeout(saveT); saveT = setTimeout(flush, 300); };
 function flush() { clearTimeout(saveT); saveT = 0; try { localStorage.setItem(KEY, JSON.stringify({ cur: DB.cur, docs: DB.docs, S })); } catch (e) { say('浏览器存不下了，请马上保存成文件', true); } }
@@ -39,7 +39,18 @@ function rebuild() {
   clearTimeout(slowT); slowT = setTimeout(slow, 200); // 慢的等手停下来再算
 }
 function slow() {
-  sight = crossSight(); chk = checklist(doc(), sight); navNow(); checks(); layers(); draw();
+  if (drag) { slowT = setTimeout(slow, 200); return; }
+  autoPoints(); sight = crossSight(); chk = checklist(doc(), sight, why); navNow(); checks(); layers(); draw();
+}
+// 关键点跟着地形重新推算；复制来的图不动，只给新加的必争区补上落脚位
+function autoPoints() {
+  const d = doc(), was = JSON.stringify([d.atkSpawn, d.defSpawn, d.sites, d.nav, d.contest, d.control, d.save, d.mid]); why = '';
+  if (d.auto) why = applyDerived(d);
+  else if (d.sites && d.contest.some(c => !c.atk)) d.contest = d.contest.map(c => c.atk ? c : footholds(c, tm.a, tm.d));
+  if (JSON.stringify([d.atkSpawn, d.defSpawn, d.sites, d.nav, d.contest, d.control, d.save, d.mid]) === was && !d.auto) return;
+  MAPS.edit = toGame(d); applyMapData('edit'); pathCache.clear(); HOLDS = null; holdsErr = '';
+  if (pick && !getAt(d, pick.path)) pick = null;
+  if (S.mode === 'point') panel(); keep();
 }
 function navNow() {
   if (HOLDS || !S.on.holds || holdsErr) return;
@@ -109,8 +120,8 @@ function paintHolds() {
 function paintPoints(px) {
   const d = doc(), r = clamp(6 * px, 0.3, 0.6); let sel = null;
   for (const q of pointList(d)) {
-    const p = xy(getAt(d, q.path)); if (pick && pick.path === q.path) { sel = q; continue; }
-    g.fillStyle = GRP[q.g][1]; g.strokeStyle = walkP(p.x, p.y) ? '#0a2227' : '#ff2f12'; g.lineWidth = (walkP(p.x, p.y) ? 1.5 : 3) * px; g.beginPath(); g.arc(p.x, p.y, r, 0, 7); g.fill(); g.stroke();
+    const p = xy(getAt(d, q.path)), ok = walkP(p.x, p.y), me = !fixed(q.path) && isMan(d, q); if (pick && pick.path === q.path) { sel = q; continue; }
+    g.fillStyle = GRP[q.g][1]; g.strokeStyle = !ok ? '#ff2f12' : me ? '#fff' : '#0a2227'; g.lineWidth = (ok && !me ? 1.5 : 3) * px; g.beginPath(); g.arc(p.x, p.y, r, 0, 7); g.fill(); g.stroke();
   }
   if (!sel) return;
   const p = xy(getAt(d, sel.path)), a = sel.aim && xy(getAt(d, sel.aim));
@@ -125,7 +136,7 @@ const sec = v => v < 1e6 ? v.toFixed(1) + ' 秒' : '到不了';
 const shapes = () => `<h2 style="margin-top:14px">怎么画</h2>${seg([['rect', '拖长方形'], ['brush', '刷子']], S.shape, 'shape')}` + (S.shape === 'brush' ? `<div class="row" style="margin-top:6px">刷子大小${seg([[1, '1 格'], [2, '2 格'], [3, '3 格'], [5, '5 格']], +S.size, 'size')}</div>` : '');
 function toolHtml() {
   const d = doc();
-  if (S.mode === 'terrain') return `<h2>画什么</h2>${seg(TERR, S.t, 't')}${shapes()}<p class="mute" style="margin-top:8px">墙和箱子挡视线、挡子弹。矮墙看得穿也打得穿。最外一圈固定是墙。</p><h2 style="margin-top:14px">左右对称</h2><div class="row"><button data-mir="w">左半边复制到右边</button><button data-mir="e">右半边复制到左边</button></div><p class="mute" style="margin-top:8px">地形、区域、下包区、前点和缺口一起翻过去，A 和 B 对调。关键点不动，要自己挪。</p>`;
+  if (S.mode === 'terrain') return `<h2>画什么</h2>${seg(TERR, S.t, 't')}${shapes()}<p class="mute" style="margin-top:8px">墙和箱子挡视线、挡子弹。矮墙看得穿也打得穿。最外一圈固定是墙。</p><h2 style="margin-top:14px">左右对称</h2><div class="row"><button data-mir="w">左半边复制到右边</button><button data-mir="e">右半边复制到左边</button></div><p class="mute" style="margin-top:8px">地形、区域、下包区、前点和缺口一起翻过去，A 和 B 对调。自动推算的关键点会跟着变，手动改过的不动。</p>`;
   if (S.mode === 'zone') {
     const cnt = {}; WALK.forEach(w => { const z = zoneOf[w.k]; if (z >= 0) cnt[ZONES[z].k] = (cnt[ZONES[z].k] || 0) + 1; }); const none = WALK.filter(w => zoneOf[w.k] < 0).length;
     return `<h2>刷哪个区域</h2><p class="mute">AI 靠区域知道哪里是哪里。选一个再到图上刷，名字可以改，显示在解说和语音里。右边是格子数。</p>${ROLES.map(r => { const z = d.zones.find(q => q.k === r.k); return `<div class="z"><i style="background:${ZCOL[r.k]}"></i><button data-zone="${r.k}" aria-pressed="${S.zone === r.k}" title="${r.use}">${r.t}</button><input type="text" data-zn="${r.k}" maxlength="8" value="${esc(z ? z.n : r.n)}" aria-label="${r.t}的名字"><small>${cnt[r.k] || (r.opt ? '可以没有' : '没刷')}</small></div>`; }).join('')}<p>${esc(ROLE[S.zone] ? ROLE[S.zone].use : '')}</p><div class="row"><button data-zone="" aria-pressed="${!S.zone}">擦掉区域</button><button id="fillz" ${none ? '' : 'disabled'}>没名字的地面归到最近的区域（${none} 格）</button></div>${shapes()}`;
@@ -138,9 +149,21 @@ function toolHtml() {
   }
   if (S.mode === 'point') {
     const L = pointList(d), q = pick && L.find(o => o.path === pick.path);
-    return `<h2>关键点</h2>` + (d.sites ? `<p class="mute">AI 要用的位置。按住拖动；选中后有瞄准方向的，会多出一个黑点，也能拖。红圈的站不了人，要挪开。</p>` : '<p>这张图还没有入口、集合点、回防口这些位置。它们要等“自动推算”做好以后才会出现，那是下一步。现在能看到的只有出生点和缺口。</p>') + `<p>${Object.values(GRP).map(([n, c]) => `<span style="white-space:nowrap"><span class="key" style="background:${c}"></span>${n}</span> `).join('')}</p>` + (q ? `<p><b>${esc(q.n)}</b>（${xy(getAt(d, q.path)).x}, ${xy(getAt(d, q.path)).y}）${d.man[q.path] ? '，手动改过' : ''}</p>` : '');
+    return `<h2>关键点</h2>` + (d.sites ? `<p class="mute">AI 要用的位置。按住拖动；选中后有瞄准方向的，会多出一个黑点，也能拖。白圈是手动改过的，红圈的站不了人，要挪开。</p>` : `<p>${esc(why || '还没有入口、集合点、回防口这些位置。')}</p>`) + autoHtml(d, q) + `<p>${Object.values(GRP).map(([n, c]) => `<span style="white-space:nowrap"><span class="key" style="background:${c}"></span>${n}</span> `).join('')}</p>` + (q ? `<p><b>${esc(q.n)}</b>（${xy(getAt(d, q.path)).x}, ${xy(getAt(d, q.path)).y}）${isMan(d, q) ? '，手动改过' : d.auto ? '，自动推算' : ''}</p>` : '');
   }
   return `<h2>点地图上的一格</h2>${seg([['eye', '看视野'], ['smoke', '放烟'], ['fire', '放火']], S.look, 'look')}<p class="mute" style="margin-top:8px">${{ eye: '虚线圈是跑步声能听到的范围，墙挡不住声音。', smoke: '点一下放一颗，点已有的烟就收掉。大小和游戏里一样。', fire: `点一下放一颗，点已有的火就收掉。火烧 ${UTIL.molly.dur} 秒，圈里站不了人；火不挡视线。` }[S.look]}</p><div class="row"><button id="clr" ${smk.length || fire.length ? '' : 'disabled'}>收掉所有烟和火</button></div>`;
+}
+const isMan = (d, q) => !!(d.man[q.path] || (q.aim && d.man[q.aim])), fixed = p => /^(atkSpawn|defSpawn|gaps)\./.test(p); // 出生点和缺口跟着框走，不推算
+function autoHtml(d, q) {
+  const n = Object.keys(d.man).filter(p => !fixed(p)).length, one = q && !fixed(q.path) && (d.auto ? isMan(d, q) : true);
+  return `<p>${d.auto ? `画图时会自动重新推算${n ? '，手动改过的不动' : ''}。` : '这张图用的是原来标好的位置，改地形不会跟着变。'}</p><div class="row" style="margin-bottom:8px">${one ? '<button id="auto1">这个点改回自动</button>' : ''}${!d.auto || n ? `<button id="autoall">${d.auto ? '全部改回自动' : '全部重新推算'}</button>` : ''}</div>`;
+}
+function backToAuto(q) {
+  const d0 = doc(); if (!q) { edit(d => { d.auto = true; dropMan(d, ''); }); return say('关键点会全部重新推算，不满意可以撤销'); }
+  if (d0.auto) { edit(d => { delete d.man[q.path]; if (q.aim) delete d.man[q.aim]; }); return say(`${q.n} 改回自动推算`); }
+  const t = copy(d0); t.man = {}; MAPS.edit = toGame(d0); applyMapData('edit'); const o = derive(t); MAPS.edit = toGame(d0); applyMapData('edit');
+  if (o.err || !getAt(o, q.path)) return say(o.err || '这个点没有自动结果，原来的位置没动', true);
+  edit(d => { for (const p of [q.path, q.aim]) if (p && getAt(o, p)) { putAt(d, p, xy(getAt(o, p))); delete d.man[p]; } }); say(`${q.n} 换成了推算的位置`);
 }
 function panel() {
   const a = document.activeElement, foc = a && a.dataset && Object.entries(a.dataset).map(([k, v]) => `[data-${k}="${CSS.escape(v)}"]`).join(''), d = doc();
@@ -242,13 +265,13 @@ function setBox(d, r) {
   if (b.startsWith('plant')) d.plant[k] = r;
   else if (b.startsWith('front')) d.front[k].push(r);
   else if (b.startsWith('gap')) {
-    if (d.gaps[k].length >= 3) return say('一个点最多 3 个缺口，先删掉一个', true);
-    const n = [1, 2, 3].find(i => !d.gaps[k].some(o => o.k === i)); d.gaps[k].push({ k: n, name: '缺口' + n, r, at: mid, wall: true, use: '' }); d.gaps[k].sort((a, c) => a.k - c.k);
-  } else if (b === 'atk' || b === 'def') { d.spawnRects[b] = r; d[b + 'Spawn'] = spreadPts(d, r); }
+    if (d.gaps[k].length >= 4) return say('一个点最多 4 个缺口，先删掉一个', true);
+    const n = [1, 2, 3, 4].find(i => !d.gaps[k].some(o => o.k === i)); d.gaps[k].push({ k: n, name: '缺口' + n, r, at: mid, wall: true, use: '' }); d.gaps[k].sort((a, c) => a.k - c.k);
+  } else if (b === 'atk' || b === 'def') { d.spawnRects[b] = r; d[b + 'Spawn'] = spreadPts(d, r); dropMan(d, b + 'Spawn.'); }
   else {
     const c = {}; for (const w of WALK) if (inRect(w, r) && zoneOf[w.k] >= 0) { const z = ZONES[zoneOf[w.k]].k; c[z] = (c[z] || 0) + 1; }
     const z = Object.entries(c).sort((x, y) => y[1] - x[1])[0]; if (!z) return say('这里没有区域名，先刷区域', true);
-    if (/site$|spawn$/.test(z[0])) return say('包点和出生区不能当必争区', true);
+    if (!/^mid$|main$|link$|win$|gar$/.test(z[0])) return say('必争区只能放在大道、小道、横向通道或中路里', true);
     if (d.contest.some(o => o.k === z[0])) return say('这个区域已经有一块必争区了', true);
     d.contest.push({ k: z[0], n: d.zones.find(q => q.k === z[0]).n, r });
   }
@@ -297,11 +320,12 @@ document.addEventListener('click', e => {
   else if (q.t) { S.t = q.t; panel(); } else if (q.shape) { S.shape = q.shape; panel(); } else if (q.size) { S.size = +q.size; panel(); }
   else if (q.zone !== undefined) { S.zone = q.zone; panel(); } else if (q.box) { S.box = q.box; panel(); } else if (q.look) { S.look = q.look; panel(); }
   else if (q.l) { S.on[q.l] = S.on[q.l] ? 0 : 1; navNow(); layers(); draw(); }
-  else if (q.mir) { edit(d => mirror(d, q.mir === 'w')); say('已复制过去，关键点没有动'); }
-  else if (q.del) { const p = q.del.split('.'), i = +p.pop(); edit(d => getAt(d, p.join('.')).splice(i, 1)); }
+  else if (q.mir) { edit(d => mirror(d, q.mir === 'w')); say(doc().auto ? '已复制过去，关键点会重新推算' : '已复制过去，关键点没有动'); }
+  else if (q.del) { const p = q.del.split('.'), i = +p.pop(); edit(d => { getAt(d, p.join('.')).splice(i, 1); if (p[0] !== 'front') dropMan(d, p.join('.') + '.'); }); }
   else if (q.from) addDoc(fromGame(q.from, MAPS[q.from].name + '（副本）'));
   else if (q.chk) { const c = chk[q.chk]; spot = c.at; view = { s: 2, x: 0, y: 0 }; paint(); view.x = -(spot.x - MW / 2) * fs0(); view.y = -(spot.y - MH / 2) * fs0(); draw(); }
   else if (b.id === 'fillz') { let n = 0; edit(d => { n = fillZones(d); }); say(`${n} 格归到了最近的区域`); }
+  else if (b.id === 'auto1') backToAuto(pick); else if (b.id === 'autoall') backToAuto();
   else if (b.id === 'clr') { smk = []; fire = []; panel(); draw(); }
   else if (b.id === 'new') { addDoc(blankDoc('新地图')); S.mode = 'terrain'; S.t = '.'; panel(); say('先用“地面”挖出路和包点，再去刷区域'); }
   else if (b.id === 'dup') { const d = copy(doc()); d.id = newId(); d.name = (d.name + ' 2').slice(0, 20); addDoc(d); }

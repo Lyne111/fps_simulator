@@ -1244,6 +1244,7 @@ function genPeeks() {
 function fixStaging() {
   const spawn = P(ATK_SPAWN.reduce((a, q) => a + q.x, 0) / ATK_SPAWN.length, ATK_SPAWN.reduce((a, q) => a + q.y, 0) / ATK_SPAWN.length);
   for (const k of ['A', 'B']) {
+    if (MAP.nav && MAP.nav.stageFix && MAP.nav.stageFix[k]) continue; // 地图编辑器里手动标过的集合点
     const S = SITES[k], E = S.entries.main;
     const watch = [...HOLDS[k].main, ...HOLDS[k].link, S.center];
     for (let y = S.rect[1]; y < S.rect[3]; y += 1) for (let x = S.rect[0]; x < S.rect[2]; x += 1) if (walk(x, y)) watch.push(P(x + 0.5, y + 0.5));
