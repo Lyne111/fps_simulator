@@ -288,6 +288,7 @@ function kill(t, src, head, wname) {
     if (src && src.team !== t.team && src.task && src.task.hold && src.task.hk && D(src, src.task.pos) < 1.5) { V.hk[src.task.hk]++; src.hkT = G.time; src.hkK = src.task.hk; }
     if (t.task && t.task.hold && t.task.hk && D(t, t.task.pos) < 1.5) { V.hd[t.task.hk]++; if (G.time - t.hkT < 2 && t.hkK) V.tr[t.hkK]++; }
     if (src && src.up && src.team !== t.team) G.v161.k++;
+    if (t.up) { t.upDie2 = G.time; t.upAt = t.up; } // v16.6
     if (t.up && MID_UP && HOLDS.mid.some(h => h.perch === t.up)) t.upDie = G.time; // v16.3
     if (t.up) { const h = t.hoHit || '火或爆炸'; G.v161.d[h] = (G.v161.d[h] || 0) + 1; }
     if (t.burn && src && t.burn.by === src.id && t.burn.lost && D(t, t.burn.at) < 2) V.repeekD++;

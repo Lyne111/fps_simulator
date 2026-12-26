@@ -20,6 +20,8 @@ const KNOW = {
     { n: 'B点窗口南侧', r: [54, 23, 57, 24], site: 'B', side: 'front', why: '这里卡得住守方回防' },
   ],
   // 决定打哪个点以后怎么进（怎么用见 07_boom.js）。和战术板 tools/board/samples.js 里的样板一一对应
+  // plans：这张图上每种打法打哪个点划算（和让指挥自己挑比，百分点，230 个同开局局面，误差约 ±3；改了地形或打法要重新量）
+  plans: { exec: { A: 3, B: 11 }, split: { A: 2, B: 9 }, rush: { A: -7, B: 10 }, fake: { A: 3, B: 5 }, default: { A: -4, B: -4 } },
   booms: [
     { k: 'a1', n: '双路拿前点', site: 'A', goal: 'front', min: 3, say: '长廊和楼梯两路进，烟封北口和东口，火烧矮墙脚下', sm: [[16.5, 13.5], [19.5, 17.5]], mo: [[13.5, 9.5]], fl: [], slots: [
       { lane: 'long', e: 'main', g: [9.5, 26.5], at: [9.5, 20.5], to: [15.5, 16], role: 'entry' }, { lane: 'stair', e: 'link', g: [23.5, 27.5], at: [18.5, 22], to: [18.5, 20.5] }, { lane: 'stair', e: 'link', g: [22.5, 28.5], at: [18.5, 22], to: [20.5, 14.5], c: 1 },
@@ -154,6 +156,43 @@ function midCross(br, team, ps) {
   log(`指挥 ${byId(G.igl[team]).name}：过${ZK.mid ? ZONES[ZK.mid].n : '中路'}会被${pcName(HOLDS.mid[0].perch)}的矮墙看到 → ${s.name} 先扔烟挡住，再过去`, 'call', team);
 }
 
+// ---- v16.6 攻方：开打前别站在守方矮墙的枪线里等 ----
+// 攻方也懂这张图：守方的枪位上多半有人。集合、控图、带包等着的位置要是被它看到，就挪到附近看不到的地方。
+// 亲眼看到那里的人倒了（15 秒内）、或自己的烟挡着中路，就不用躲。手枪局不躲：三批对照里都更差（约 −7±3）
+let DUCK_ON = true, homeEyeC = null;
+function homeEyes() { // 每个守方枪位看得到哪些格子
+  if (homeEyeC && homeEyeC.of === PERCHES) return homeEyeC.L;
+  const L = [];
+  for (const k of knowKeys()) if (k.side === 'home' || k.side === 'mid') { const see = new Uint8Array(MW * MH); for (const pc of PERCHES) if (keyPost(pc) === k) for (let i = 0; i < see.length; i++) if (pc.see[i]) see[i] = 1; L.push({ k, see }); }
+  homeEyeC = { of: PERCHES, L }; return L;
+}
+const DUCK_FAR = 9;
+const hotPosts = (br, team) => homeEyes().filter(o => !(G.time - ((br.postClr || {})[o.k.n] || -99) < 15) && !(o.k.side === 'mid' && !midHot(team)));
+function duckTick(br, team) {
+  if (!DUCK_ON || br.econ === 'pistol' || !knowKeys().length || G.spike.state !== 'carried' || !['control', 'gather', 'fake'].includes(br.phase)) return;
+  const C = br.postClr = br.postClr || {}, hit = G.kills.find(k => k.vt !== team && byId(k.v).upDie2 === k.t && G.time - k.t < 0.6);
+  if (hit) { const k = keyPost(byId(hit.v).upAt); if (k) C[k.n] = G.time; }
+  const E = hotPosts(br, team);
+  const hot = q => E.find(o => o.see[(q.y | 0) * MW + (q.x | 0)]);
+  if (!E.length) return;
+  for (const p of alive(team)) {
+    const t = p.task;
+    if (!t || t.kind !== 'go' || t.hid || t.ct || t.cmd || t.drop || t.perch || t.old || !t.pos || !(t.rally || t.lane || t.dflt || t.carry != null) || p.chase || canSeeAnyEnemy(p)) continue;
+    const o = hot(t.pos); if (!o) { t.hid = 1; continue; }
+    const M = matesOf(p).filter(q => q.task && q.task.pos).map(q => q.task.pos);
+    let best = null;
+    for (const i of tilesNear(t.pos, DUCK_FAR)) {
+      const w = WALK[i]; if (hot(w) || M.some(u => D(u, w) < 1.3)) continue;
+      const d = travelDist(t.pos, w); if (d > DUCK_FAR) continue;
+      const sc = d + travelDist(p, w) * 0.15 - Math.min(coverScore(w.x | 0, w.y | 0), 2) * 0.4;
+      if (!best || sc < best.sc) best = { sc, q: P(w.x, w.y) };
+    }
+    t.hid = 1; if (!best) { G.v166.no++; continue; }
+    t.pos = best.q; t.hid = 2; t.peek = null; p.jig = null; p.path = null; G.v166.duck++;
+    if (br.duckR !== G.round) { br.duckR = G.round; G.v166.r++; log(`指挥 ${byId(G.igl[team]).name}：${o.k.n}多半有人，看得到 ${zoneName(t.pos.x, t.pos.y)} → 都等在它看不到的地方，开打时再出来`, 'call', team); voiceCall(team, `别在外面露着，${o.k.site || '中路'}矮墙上有人`); }
+  }
+}
+
 // ---- 回防：先占住看得到包的矮墙，其他人再进 ----
 // 返回还要按原来流程走的人
 const RK_FAR = 14; // 只派已经在后点附近的人：从远处赶过去，多半半路就倒了
@@ -186,3 +225,9 @@ function retakeUp(br, team, ps, R) {
   return k ? ps.filter(p => p !== k) : ps;
 }
 const p0Defusing = ps => ps.some(p => p.defusing);
+
+// ---- v16.6 攻方按这张图的理解挑打法 ----
+let PLAN_ON = true;
+const plansOf = () => PLAN_ON && KNOW[MAP.know] && KNOW[MAP.know].plans || null;
+const planPull = plan => { const L = plansOf(); return L && L[plan] ? Math.exp((L[plan].A + L[plan].B) / 2 / 12) : 1; };
+const planSide = plan => { const L = plansOf(); return L && L[plan] ? L[plan].A - L[plan].B : 0; }; // 打 A 比打 B 划算多少

@@ -7,6 +7,7 @@
 const boomsOf = site => ((KNOW[MAP.know || MAP_ID] || {}).booms || []).filter(b => b.site === site);
 const boomOf = br => br.boom && br.boom.r === G.round && br.boom.site === br.site ? boomsOf(br.site).find(b => b.k === br.boom.k) || null : null;
 const boomStage = (br, id) => { const b = boomOf(br), i = b ? br.boom.m[id] : undefined; return i === undefined ? null : P(...b.slots[i].g); };
+const hidPos = id => { const t = byId(id).task; return t && t.hid === 2 ? t.pos : null; }; // v16.6 躲开枪线后等的地方
 const utilSum = (ps, k) => ps.reduce((n, p) => n + (p.util[k] || 0), 0);
 
 // 谁站哪个位置：总路程最短，再照顾角色；背包的人只站标了 c 的位置

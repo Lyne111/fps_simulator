@@ -56,10 +56,11 @@ function initAttack(br, team) {
   w.rush *= 0.6 + aggr; w.default *= 1.4 - aggr * 0.6;
   // 连续失败的战术降低权重
   if (mem.lastPlan && mem.lastResult === 'loss') w[mem.lastPlan] *= 0.45;
+  for (const k in w) w[k] *= planPull(k); // v16.6
   br.plan = wpick(Object.entries(w).map(([v, x]) => ({ v, w: x })));
   // 选点：避开最近失败的点，偏向对手防守薄弱处
   const sa = 1 + (mem.siteLoss.B - mem.siteLoss.A) * 0.25 + (mem.defStack.B - mem.defStack.A) * 0.2;
-  br.site = rng() < clamp(sa / 2, 0.2, 0.8) ? 'A' : 'B';
+  br.site = rng() < clamp(sa / 2 + planSide(br.plan) * 0.02, 0.2, 0.8) ? 'A' : 'B';
   br.phase = 'setup'; br.saveChecked = false; br.phaseT = 0; br.groups = null; br.exec = null; br.decided = false; br.didReset = false; br.resetT = 0;
   // 进攻节奏（v11.2）：每个战术有一个计划的开打时间，越保守的队伍越晚；读秒时由 attackClock 兜底
   { const slow = 1.15 - aggr * 0.3;
@@ -122,7 +123,7 @@ function initAttack(br, team) {
   setupAtkDefault(br, team, ps);
   G.clearPts[team] = [...CLEAR_PTS.A, ...CLEAR_PTS.B];
   voiceCall(team, br.plan === 'default' ? '这把打默认，先拿信息' : br.plan === 'fake' ? `先在${other(br.site)}假打，转${br.site}` : br.plan === 'rush' ? `这把快攻${br.site}` : `这把打${br.site}`);
-  log(`进攻方战术：${PLAN_NAMES[br.plan]}${br.plan === 'default' ? '' : ' · ' + br.site + ' 点'}`, 'call', team);
+  log(`进攻方战术：${PLAN_NAMES[br.plan]}${br.plan === 'default' ? '' : ' · ' + br.site + ' 点'}${br.plan !== 'default' && br.site === 'B' && planSide(br.plan) <= -6 ? '（这张图这样打 B 更划算）' : ''}`, 'call', team);
 }
 // ---- 做默认：回合开始按预定战术用道具抢下几个关键区域，然后贴掩体架枪等候 ----
 // default：全图四个区域；exec/split：只抢通往目标点的路（不用烟，烟留给进点）；fake：佯攻那一侧大张旗鼓；rush：不做
@@ -300,7 +301,7 @@ function attackTick(br, team) {
     // ④ 时间到：最晚 35 秒决定，按估计加权选点
     if (!site && (G.t > br.decideBy || tl < attackNeed(br, team, ps) + 12)) {
       const sa = 1 + dirA + (sk.B - sk.A) * 0.2;
-      site = rng() < clamp(sa / 2, 0.12, 0.88) ? 'A' : 'B';
+      site = rng() < clamp(sa / 2 + planSide('split') * 0.02, 0.12, 0.88) ? 'A' : 'B';
       why = `${tl < attackNeed(br, team, ps) + 12 ? '读秒' : '时间到'}（剩 ${Math.ceil(tl)} 秒，已定位 ${loc} 人，A 约 ${hA.toFixed(1)} / B 约 ${hB.toFixed(1)}）→ 打 ${site}`;
     }
     if (site) {
@@ -352,14 +353,14 @@ function attackTick(br, team) {
         const ids = br.groups[g].filter(id => byId(id).alive);
         if (!ids.length) return true;
         const st = S.entries[g].staging;
-        return ids.filter(id => D(byId(id), boomStage(br, id) || st) < 3.2).length >= Math.ceil(ids.length * 0.7);
+        return ids.filter(id => D(byId(id), hidPos(id) || boomStage(br, id) || st) < 3.2).length >= Math.ceil(ids.length * 0.7);
       });
     } else {
       const late = lateMates(gm, p => p.task && p.task.pos ? p.task.pos : S.entries[grpOf(p.id)].staging, boomOf(br) ? 20 : 14); // v16.4 爆弹要一起露头，远的人也等
       groupsReady = late.length === 0;
       holdForMates(br, 'atk', gm, late, `进 ${br.site} 点`);
     }
-    const anyArrived = ps.some(p => D(p, boomStage(br, p.id) || S.entries.main.staging) < 3.5 || D(p, S.entries.link.staging) < 3.5);
+    const anyArrived = ps.some(p => D(p, hidPos(p.id) || boomStage(br, p.id) || S.entries.main.staging) < 3.5 || D(p, S.entries.link.staging) < 3.5);
     if (anyArrived && br.firstArrive == null) br.firstArrive = G.t;
     const waitMax = rush ? 3 : br.plan === 'default' ? 6 : 10;
     // 牵制位听到/看到防守往进点方向转：不等了，马上打
