@@ -1,9 +1,9 @@
-// 检查地图：node tools/mapcheck.js [地图…]。不写地图就检查沙盒里的全部候选；port / mist 是游戏里现在的地图
+// 检查地图：node tools/mapcheck.js [地图…]。不写地图就检查赤砂港和沙盒里的候选；port / mist 是游戏里的地图，old 是旧赤砂港
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const LIST = process.argv.slice(2).filter(a => !a.startsWith('--')), FLAG = process.argv.filter(a => a.startsWith('--'));
 if (LIST.length !== 1) { // 多张图：各开一个进程同时跑，按顺序打印
   const { spawn } = require('child_process');
-  Promise.all((LIST.length ? LIST : ['jia', 'yi', 'bing']).map(id => new Promise(ok => {
+  Promise.all((LIST.length ? LIST : ['port', 'yi', 'bing']).map(id => new Promise(ok => {
     let o = ''; const c = spawn(process.execPath, [__filename, id, ...FLAG]);
     c.stdout.on('data', d => { o += d; }); c.stderr.on('data', d => { o += d; }); c.on('close', code => ok([o, code]));
   }))).then(L => { for (const [o, code] of L) { process.stdout.write(o); if (code) process.exitCode = 1; } });
@@ -11,7 +11,7 @@ if (LIST.length !== 1) { // 多张图：各开一个进程同时跑，按顺序�
 }
 const dir = path.join(__dirname, '..', 'src'), sb = path.join(__dirname, 'sandbox');
 const code = fs.readdirSync(dir).filter(f => /^0[1-8]_.*\.js$/.test(f)).sort().map(f => fs.readFileSync(path.join(dir, f), 'utf8'))
-  .concat(['maps.js', 'core.js'].map(f => fs.readFileSync(path.join(sb, f), 'utf8'))).join('\n');
+  .concat(['old_port.js', 'maps.js', 'core.js'].map(f => fs.readFileSync(path.join(sb, f), 'utf8'))).join('\n');
 vm.runInNewContext(code + `
 const pc = v => (v * 100).toFixed(0) + '%';
 let bad = 0;
@@ -22,7 +22,7 @@ for (const id of ARGS) {
   const r = checkMap(), nm = k => ZONES[ZK[k]].n;
   console.log('\\n== ' + id + ' ' + MAP.name + '  ' + (r.err.length ? r.err.length + ' 个问题' : '通过'));
   r.err.forEach(e => console.log('  ✗ ' + e));
-  if (MAP.cand) bad += r.err.length;
+  if (MAP.gaps) bad += r.err.length;
   console.log('  区内互见率 ' + ['Amain', 'Bmain', 'mid', 'Awin', 'Bgar', 'Alobby', 'Blobby', 'Asite', 'Bsite'].map(k => nm(k) + ' ' + pc(selfSight(r.T[k])) + '(' + r.T[k].length + '格)').join('  '));
   for (const k of ['A', 'B']) {
     const tier = L => ['front', 'back', 'bare'].map(t => L.filter(h => h.tier === t).length).join('/');

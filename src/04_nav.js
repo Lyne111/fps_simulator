@@ -254,6 +254,7 @@ function frontHalf(k) {
     const q = P(x + 0.5, y + 0.5);
     pl.push({ q, d: Math.min(travelDist(q, S.entries.main.choke), travelDist(q, S.entries.link.choke)) });
   }
+  if (MAP.front) return pl.map(o => o.q).filter(q => MAP.front[k].some(r => inRect(q, r))); // v16 按隔墙分
   return pl.sort((a, b) => a.d - b.d).slice(0, pl.length >> 1).map(o => o.q);
 }
 // 人工改过的点位（nav.tierFix：[x, y, 'front' | 'back' | 'ban', 入口]）优先于自动结果；自动没选到的点会加进去

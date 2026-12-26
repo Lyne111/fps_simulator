@@ -25,7 +25,9 @@ function buildControlStatic() {
   WALK.forEach((w, i) => {
     const z = zoneOf[w.k]; if (z < 0) return;
     const k = ZONES[z].k, site = ['A', 'B'].find(s => SITES[s].zone === k);
-    TILE_CZ[i] = CZ_OF[site ? k + (sp[site][0][w.k] < sp[site][1][w.k] ? ':f' : ':b') : k];
+    // v16 地图写了前点范围（隔墙）就按它分，没写的按离大道口近还是离回防点近
+    const fr = site && MAP.front, f = fr ? fr[site].some(r => inRect(w, r)) : site && sp[site][0][w.k] < sp[site][1][w.k];
+    TILE_CZ[i] = CZ_OF[site ? k + (f ? ':f' : ':b') : k];
     CZ[TILE_CZ[i]].tiles.push(i);
   });
   // 开局对方可能在哪：防守方已经跑到靠近包点的位置，所以是"离对方出生点更近的那半边"

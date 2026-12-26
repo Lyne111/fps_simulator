@@ -15,7 +15,7 @@ function crossSight(T = zoneTiles()) {
     a.forEach((p, u) => b.forEach((q, v) => { if (losGrid(p.x, p.y, q.x, q.y)) { n++; sa.add(u); sb.add(v); const d = D(p, q); if (d > mx) { mx = d; far = [p, q]; } } }));
     if (!n) continue;
     const fa = sa.size / a.length, fb = sb.size / b.length, pr = n / a.length / b.length;
-    out.push({ a: ks[i], b: ks[j], fa, fb, pr, mx, far, bad: pr > SIGHT_OK.pair && Math.max(fa, fb) > SIGHT_OK.frac && !(/link$/.test(ks[i]) && ks[j] === 'mid' && fb <= SIGHT_OK.link) });
+    out.push({ a: ks[i], b: ks[j], fa, fb, pr, mx, far, bad: pr > SIGHT_OK.pair && Math.max(fa, fb) > SIGHT_OK.frac && !(/link$/.test(ks[i]) && ks[j] === 'mid' && fb <= SIGHT_OK.link) && !(MAP.sightOk || []).includes(ks[i] + '-' + ks[j]) });
   }
   return out.sort((x, y) => y.pr - x.pr);
 }

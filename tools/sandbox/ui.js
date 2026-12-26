@@ -1,6 +1,6 @@
 // 沙盒界面。地形、视线、路程都来自游戏源码，这里只画和改。
 const $ = i => document.getElementById(i), esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const NAMES = { port: '现状', jia: '甲', yi: '乙', bing: '丙' }, KEY = 'port-sandbox-1';
+const NAMES = { old: '旧版', jia: '甲', yi: '乙', bing: '丙' }, KEY = 'port-sandbox-1';
 const TOOLS = [['look', '看视野'], ['smoke', '放烟'], ['fire', '放火'], ['w', '画墙'], ['c', '画箱子'], ['l', '画矮墙'], ['f', '擦成地面']];
 const TT = { w: T_WALL, c: T_CRATE, l: T_LOW, f: T_FLOOR }, TN = ['地面', '墙', '箱子', '矮墙'];
 const LAYERS = [['names', '区域名'], ['gaps', '缺口'], ['contest', '必争区'], ['front', '前点暴露'], ['time', '谁先到'], ['cross', '跨区视线'], ['holds', '守方架位']];
@@ -15,7 +15,7 @@ let gapsNow = {}, seenNow = {}, tm = null, sight = null, holdsOk = false, drag =
 
 function gapList(k) {
   if (MAP.gaps) return MAP.gaps[k];
-  const s = SITES[k].smokes; // 现状：游戏里现在扔烟的两个位置
+  const s = SITES[k].smokes; // 旧版：游戏里扔烟的两个位置
   return [{ k: 1, name: '后巷口', at: s.back, use: '现在的进攻只会往这里和小道口扔烟' }, { k: 2, name: '小道口', at: s.link, use: '守方从中路回来的口' }];
 }
 function rebuild() {
@@ -109,8 +109,8 @@ const pct = v => (v * 100).toFixed(0) + '%';
 function panel() {
   const st = S0();
   pressed('maps', Object.entries(NAMES), k => k === U.id, 'm'); pressed('tools', TOOLS, k => k === U.tool, 't'); pressed('layers', LAYERS, k => U.on[k], 'l');
-  $('mname').textContent = U.id === 'port' ? '现状：游戏里正在用的赤砂港' : MAP.name;
-  $('mdesc').textContent = U.id === 'port' ? '拿来对照。打开“跨区视线”，能看到哪些区域互相看穿。' : MAP.desc;
+  $('mname').textContent = U.id === 'old' ? '旧版：v15.7 以前的赤砂港' : MAP.name;
+  $('mdesc').textContent = U.id === 'old' ? '拿来对照。打开“跨区视线”，能看到哪些区域互相看穿。' : MAP.desc;
   $('contest').innerHTML = (MAP.contest || []).map(c => { const [a, d] = tAt(c.hear), v = a - d; return `<p><b>${c.n}</b>：${c.gain}。<span class="mute">从出生点跑过去，攻方 ${sec(a)}，守方 ${sec(d)}，${Math.abs(v) <= 1.2 ? '几乎同时到' : v < 0 ? '攻方先到' : '守方先到'}。</span></p>`; }).join('');
   $('gaps').innerHTML = ['A', 'B'].map(k => `<p class="big">${k} 点前半：<b>${pct(seenNow[k].frac)}</b> 的下包格会被后点、小道那边看到</p>` + gapsNow[k].map(q => {
     const s = st.gap[k + q.k] || 'open';
@@ -120,7 +120,7 @@ function panel() {
   $('lines').innerHTML = U.on.cross ? (sight.some(c => c.bad) ? '<ul>' + sight.filter(c => c.bad).map(c => `<li>${ZONES[ZK[c.a]].n} 和 ${ZONES[ZK[c.b]].n}，最远 ${c.mx.toFixed(0)} 格</li>`).join('') + '</ul>' : '<p>没有互相看穿的区域。</p>') : '';
   $('tnote').textContent = U.tool === 'look' ? '虚线圈是跑步声能听到的范围，墙挡不住声音。' : U.tool === 'smoke' ? '点一下放一颗，点已有的烟就收掉。大小和游戏里一样。' : U.tool === 'fire' ? `点一下放一颗，点已有的火就收掉。火烧 ${UTIL.molly.dur} 秒，圈里站不了人，所以那里的枪位不再算进前点暴露；火不挡视线。` : '按住拖出一块长方形。改完各图层会马上重算。';
   $('undo').disabled = !st.ops.length; $('redo').disabled = !st.redo.length; $('wipe').disabled = !st.ops.length && !st.smk.length && !st.fire.length && !Object.keys(st.gap).length;
-  $('why').innerHTML = (MAP.why || [['现状', '这张图没有写用途，正好说明为什么要重做']]).map(([a, b]) => `<li><b>${a}</b>：${b}</li>`).join('');
+  $('why').innerHTML = (MAP.why || [['旧版', '这张图没有写用途，正好说明为什么要重做']]).map(([a, b]) => `<li><b>${a}</b>：${b}</li>`).join('');
   $('out').value = report(); cv.classList.toggle('edit', U.tool.length === 1);
 }
 function report() {
