@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>赤砂港地图沙盒</title>
+<meta name="claude:search" content="战术射击对局模拟器的地图沙盒：俯视图上比较赤砂港的现状和三个候选地形，点任意位置看视野和脚步范围，给包点缺口放烟或砌墙，查看双方到达时间、跨区视线和守方架位，也能直接改墙和箱子并复制改动。">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b2a30;--panel:#0a2227;--card:#10323a;--line:#1d4650;--ink:#eae3d6;--mute:#a3bcc0;--accent:#ff9d2e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Barlow Condensed","PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;overflow-x:clip}
+button,textarea{font:inherit;color:inherit}
+header{padding:14px 20px;background:var(--panel);border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px 24px;align-items:center}
+h1{font-size:30px;line-height:1.05;margin:0}
+h2{font-size:19px;margin:0 0 8px}
+.row{display:flex;flex-wrap:wrap;gap:6px}
+button{min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:6px;background:var(--card);cursor:pointer}
+button:hover{border-color:var(--mute)}
+button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#2a1600;font-weight:700}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:2px solid #fff;outline-offset:1px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 372px;align-items:start}
+#stage{position:sticky;top:0;padding:14px 16px}
+canvas{display:block;width:100%;max-width:calc((100vh - 150px)*64/54);margin:0 auto;aspect-ratio:64/54;border-radius:6px;cursor:crosshair;touch-action:pan-y}
+canvas.edit{touch-action:none}
+#say{margin:10px auto 0;min-height:52px;max-width:calc((100vh - 150px)*64/54)}
+aside{background:var(--panel);border-left:1px solid var(--line);min-height:100vh}
+section{padding:16px 18px;border-bottom:1px solid var(--line)}
+p{margin:0 0 8px}.mute{color:var(--mute);font-size:15px}
+.gap{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center;padding:6px 0}
+.gap small{display:block;color:var(--mute);font-size:14px;line-height:1.35}
+.seg{display:flex}.seg button{border-radius:0;padding:0 10px;margin-left:-1px}.seg button:first-child{border-radius:6px 0 0 6px}.seg button:last-child{border-radius:0 6px 6px 0}
+.big{font-size:17px;margin:4px 0 10px}.big b{font-size:26px;color:var(--accent);font-weight:800}
+ul{margin:0;padding-left:18px}li{margin:4px 0}
+textarea{width:100%;min-height:88px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin-bottom:8px}
+#out{font-size:14px;min-height:120px}
+#msg{min-height:24px;color:var(--accent)}
+@media(max-width:980px){main{grid-template-columns:minmax(0,1fr)}#stage{position:static;padding:10px 16px}aside{border-left:0;min-height:0}canvas,#say{max-width:none}}
+</style>
+</head>
+<body>
+<header><h1>赤砂港地图沙盒</h1><div class="row" id="maps"></div></header>
+<main>
+<div id="stage">
+  <canvas id="cv" aria-label="地图俯视图，北在上，守方从北边出生，攻方从南边出生"></canvas>
+  <div id="say" aria-live="polite">点地图上任意一格，看站在那里能看到哪里、能听到多远。</div>
+</div>
+<aside>
+  <section><h2 id="mname"></h2><p id="mdesc"></p><div id="contest"></div></section>
+  <section><h2>包点缺口</h2><div id="gaps"></div></section>
+  <section><h2>图层</h2><div class="row" id="layers"></div><p class="mute" id="lnote" style="margin-top:8px"></p><div id="lines"></div></section>
+  <section><h2>鼠标用来做什么</h2><div class="row" id="tools"></div>
+    <p class="mute" style="margin-top:8px" id="tnote"></p>
+    <div class="row"><button id="undo">撤销</button><button id="redo">重做</button><button id="wipe">清掉这张图的改动</button></div></section>
+  <section><h2>给我的反馈</h2><textarea id="note" aria-label="想法" placeholder="想法写这里，例如：选甲，A 点封两个口，中路大厅再窄一点"></textarea>
+    <button id="copy">复制反馈和改动</button> <span id="msg" role="status"></span>
+    <textarea id="out" readonly aria-label="将要复制的内容" style="margin-top:8px"></textarea></section>
+  <section><h2>每块东西的用途</h2><ul id="why"></ul></section>
+</aside>
+</main>
+<script>
+{
+/*CODE*/
+}
+</script>
+</body>
+</html>

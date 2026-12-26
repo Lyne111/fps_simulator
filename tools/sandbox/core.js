@@ -1,0 +1,70 @@
+// 沙盒和 mapcheck 共用的量法。全部用游戏里的真实函数。
+// 有意留的枪线：在小道里能架中路口（只看得到中路门口那几格，中路里面看不到）
+const SIGHT_OK = { frac: 0.12, pair: 0.01, link: 0.15 };
+function zoneTiles() {
+  const T = {};
+  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) if (walk(x, y)) { const z = zoneAt(x, y); if (z) (T[z.k] = T[z.k] || []).push(P(x + 0.5, y + 0.5)); }
+  return T;
+}
+function crossSight(T = zoneTiles()) {
+  const ks = Object.keys(T), out = [];
+  for (let i = 0; i < ks.length; i++) for (let j = i + 1; j < ks.length; j++) {
+    const a = T[ks[i]], b = T[ks[j]];
+    if (a.some(p => b.some(q => D(p, q) < 1.1))) continue;
+    const sa = new Set(), sb = new Set(); let n = 0, mx = 0, far = null;
+    a.forEach((p, u) => b.forEach((q, v) => { if (losGrid(p.x, p.y, q.x, q.y)) { n++; sa.add(u); sb.add(v); const d = D(p, q); if (d > mx) { mx = d; far = [p, q]; } } }));
+    if (!n) continue;
+    const fa = sa.size / a.length, fb = sb.size / b.length, pr = n / a.length / b.length;
+    out.push({ a: ks[i], b: ks[j], fa, fb, pr, mx, far, bad: pr > SIGHT_OK.pair && Math.max(fa, fb) > SIGHT_OK.frac && !(/link$/.test(ks[i]) && ks[j] === 'mid' && fb <= SIGHT_OK.link) });
+  }
+  return out.sort((x, y) => y.pr - x.pr);
+}
+const selfSight = t => { let n = 0; for (const p of t) for (const q of t) if (losGrid(p.x, p.y, q.x, q.y)) n++; return n / t.length / t.length; };
+const inFront = (k, q) => (MAP.front ? MAP.front[k].some(r => inRect(q, r)) : halfAt(q.x, q.y) === 'f');
+// 烟挡不挡：和游戏里的 smokeBlocks 同一个半径
+const smkCut = (S, p, q) => S.some(s => segDist(s.x, s.y, p.x, p.y, q.x, q.y) < UTIL.smoke.r * 0.9);
+// 前点能下包的格子里，有多少还会被前点以外、守方那一侧看到
+function frontSeen(k, smokes) {
+  const S = SITES[k], v = k === 'A' ? 1 : 2, pl = [], eyes = [], home = [S.zone, k + 'back', k + 'link', 'midtop', 'dspawn'];
+  for (const w of WALK) {
+    if (inRect(w, S.rect) && inFront(k, w)) { if (plantZ[w.k] === v) pl.push(w); continue; }
+    const z = zoneAt(w.x, w.y); if (z && home.includes(z.k)) eyes.push(w);
+  }
+  const seen = pl.filter(p => eyes.some(e => losGrid(e.x, e.y, p.x, p.y) && !smkCut(smokes, e, p)));
+  return { pl, seen, eyes, frac: pl.length ? seen.length / pl.length : 0 };
+}
+function arrive() { // 双方跑到每一格的秒数
+  const a = new Float64Array(MW * MH), d = new Float64Array(MW * MH); // 要用双精度：单精度存回去会比算出来的大，永远松弛不完
+  const run = (pts, o) => { // Dijkstra（八方向，不穿墙角）
+    o.fill(1e9); const h = [];
+    const push = (i, f) => { h.push([f, i]); let k = h.length - 1; while (k) { const p = (k - 1) >> 1; if (h[p][0] <= h[k][0]) break; [h[p], h[k]] = [h[k], h[p]]; k = p; } };
+    const pop = () => { const t = h[0], e = h.pop(); if (h.length) { h[0] = e; let k = 0; for (;;) { let c = k * 2 + 1; if (c >= h.length) break; if (c + 1 < h.length && h[c + 1][0] < h[c][0]) c++; if (h[k][0] <= h[c][0]) break; [h[c], h[k]] = [h[k], h[c]]; k = c; } } return t; };
+    for (const p of pts) { const i = (p.y | 0) * MW + (p.x | 0); o[i] = 0; push(i, 0); }
+    while (h.length) { const [f, i] = pop(); if (f > o[i]) continue; const x = i % MW, y = (i / MW) | 0; for (const [dx, dy, c] of N8) { if (!walk(x + dx, y + dy) || (dx && dy && (!walk(x + dx, y) || !walk(x, y + dy)))) continue; const j = i + dy * MW + dx; if (f + c < o[j]) { o[j] = f + c; push(j, f + c); } } }
+    for (let i = 0; i < o.length; i++) o[i] /= RULES.runSpeed;
+  };
+  run(ATK_SPAWN, a); run(DEF_SPAWN, d);
+  return { a, d };
+}
+function checkMap() {
+  const err = [], T = zoneTiles();
+  const seen = new Uint8Array(MW * MH), q = [(ATK_SPAWN[0].y | 0) * MW + (ATK_SPAWN[0].x | 0)]; seen[q[0]] = 1;
+  for (let h = 0; h < q.length; h++) for (const o of [1, -1, MW, -MW]) { const j = q[h] + o; if (grid[j] === T_FLOOR && !seen[j]) { seen[j] = 1; q.push(j); } }
+  let cut = 0, noZone = 0;
+  for (let i = 0; i < seen.length; i++) if (grid[i] === T_FLOOR) { if (!seen[i]) cut++; if (zoneOf[i] < 0) noZone++; }
+  if (cut) err.push(`${cut} 格地面走不到`);
+  if (noZone) err.push(`${noZone} 格地面没有区域名`);
+  const pts = [['中路口', MID.choke], ['中路前顶', MID.forward.pos], ...ATK_SPAWN.map((p, i) => ['攻方出生' + i, p]), ...DEF_SPAWN.map((p, i) => ['守方出生' + i, p])];
+  for (const k in CONTROL) pts.push(['控图 ' + k, CONTROL[k].pos]);
+  for (const s of ['atk', 'def']) SAVE_SPOTS[s].forEach((p, i) => pts.push(['保枪 ' + s + i, p]));
+  for (const k in MAP.nav.defSpawnFor) MAP.nav.defSpawnFor[k].forEach((p, i) => pts.push([`守方开局 ${k}${i}`, P(p[0], p[1])]));
+  for (const k of ['A', 'B']) {
+    const S = SITES[k];
+    pts.push([k + ' 中心', S.center], [k + ' 前顶', S.forward.pos], [k + ' 后口烟', S.smokes.back], [k + ' 小道烟', S.smokes.link], ...S.retake.map((p, i) => [`${k} 回防${i}`, p]), ...S.plantSpots.map((p, i) => [`${k} 下包点${i}`, p]));
+    for (const e of ['main', 'link']) for (const f of ['choke', 'staging', 'flash', 'defSmoke']) pts.push([`${k} ${e} ${f}`, S.entries[e][f]]);
+  }
+  for (const [n, p] of pts) if (!walkP(p.x, p.y)) err.push(`${n} (${p.x}, ${p.y}) 不能站人`);
+  const cs = crossSight(T);
+  for (const c of cs) if (c.bad) err.push(`${ZONES[ZK[c.a]].n} ↔ ${ZONES[ZK[c.b]].n} 能互相看到：${(c.fa * 100).toFixed(0)}% / ${(c.fb * 100).toFixed(0)}% 的格子，最远 ${c.mx.toFixed(0)}`);
+  return { err, T, cs };
+}
