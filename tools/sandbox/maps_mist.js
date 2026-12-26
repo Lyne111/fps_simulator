@@ -81,7 +81,7 @@ const mistSites = () => ({
 function mkMist(o) {
   const z = (k, n, ...r) => r.map(q => ({ k, n, r: q })), R = o.rects;
   return {
-    ...MAPS.mist, name: o.name, desc: o.desc, cand: true, linkAtk: true, contest: o.contest, why: [...MIST_WHY, ...o.why],
+    ...MAPS.mist, name: o.name, desc: o.desc, cand: true, linkAtk: true, sightOk: o.sightOk, contest: o.contest, why: [...MIST_WHY, ...o.why],
     floors: [...MIST_FLOORS, ...o.floors], covers: [...MIST_COVERS, ...o.covers],
     plant: { A: [14, 9, 26, 21], B: [47, 19, 60, 31] },
     spawnRects: { atk: [23, 44, 36, 51], def: [28, 2, 43, 7] },
@@ -125,6 +125,7 @@ const M_LONG = [[4, 36, 8, 42], [3, 26, 12, 36], [8, 21, 12, 26], [4, 13, 10, 21
 const M_LONG_C = [[3, 26, 6, 28, C], [10, 33, 12, 36, C], [6, 30, 9, 32, W], [4, 13, 6, 15, C]];
 
 MAPS.mjia = mkMist({
+  sightOk: ['Aback-midtop', 'Aback-Alink', 'Bback-Bshort', 'Aback-Amain'], // 用户看过，有意保留
   link: [17, 22, 26, 31], short: [35, 19, 44, 21], // 用户开了两条通道：庭院 ↔ A楼梯、中路窄道 → B 点（原来的 B近路砌死了，名字挪到新路上）
   sites: () => { const s = mistSites(); s.B.plantSpots[2] = P(56.5, 28.5); s.B.retake[1] = P(41, 20); return s; },
   name: '甲：中央庭院 + B侧廊', desc: '必争区是中央庭院和 B侧廊。两个点都是两颗烟就能拿前点；庭院可以直接进 A楼梯，中路窄道可以直接进 B 点',
