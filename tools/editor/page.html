@@ -6,59 +6,96 @@
 <title>战术地图编辑器</title>
 <meta name="claude:search" content="战术射击对局模拟器的地图编辑器：新建地图或复制赤砂港、雾林站来改，画墙和箱子，刷区域，框包点、前点、缺口和出生区，拖动关键点，查看视野、到达时间和跨区视线，检查清单，批量试打出胜率和阵亡热点，存成地图文件。">
 <style>
-:root{color-scheme:dark;--bg:#0b2a30;--panel:#0a2227;--card:#10323a;--line:#1d4650;--ink:#eae3d6;--mute:#a3bcc0;--accent:#ff9d2e;--bad:#ff8a70}
+:root{color-scheme:dark;--bg:#06222b;--ink:#f3f8f7;--mute:#c8dbde;--bad:#ffa893;--accent:#ffa53a;--rim:rgba(255,255,255,.2);--pane:rgba(7,31,40,.72);--lw:264px;--rw:324px}
+body[data-m=zone]{--accent:#c3a6ff}body[data-m=box]{--accent:#ffd55e}body[data-m=point]{--accent:#74c8ff}body[data-m=look]{--accent:#57e3c1}body[data-m=play]{--accent:#ff8fa8}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html,body{height:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "PingFang SC","Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;display:grid;grid-template:auto minmax(0,1fr)/280px minmax(0,1fr) 340px}
-button,input,textarea,select{font:inherit;color:inherit}
-header{grid-column:1/-1;padding:8px 16px;background:var(--panel);border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
-h1{font-size:19px;margin:0}h2{font-size:15px;margin:0 0 8px}
-.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-button{min-height:34px;padding:0 11px;border:1px solid var(--line);border-radius:5px;background:var(--card);cursor:pointer}
-button:hover{border-color:var(--mute)}
-button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#2a1600;font-weight:700}
-button:disabled{opacity:.4;cursor:default}
-:focus-visible{outline:2px solid #fff;outline-offset:1px}
-input[type=text],select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:5px;min-height:34px;padding:4px 8px;width:100%}
-#left,#right{background:var(--panel);overflow-y:auto}
-#left{border-right:1px solid var(--line)}#right{border-left:1px solid var(--line)}
-section{padding:13px 16px;border-bottom:1px solid var(--line)}
+body{margin:0;overflow:hidden;color:var(--ink);font:15px/1.5 "PingFang SC","Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;background:radial-gradient(56vw 60vh at 4% 8%,#c2571f 0,transparent 70%),radial-gradient(50vw 62vh at 100% 4%,#4a4fc4 0,transparent 68%),radial-gradient(60vw 60vh at 92% 104%,#0f8f86 0,transparent 70%),radial-gradient(48vw 50vh at 8% 104%,#8c2f63 0,transparent 68%),var(--bg)}
+button,input,textarea{font:inherit;color:inherit}
+h1,h2{font-size:15px;margin:0 0 9px;font-weight:700}
 p{margin:0 0 8px}.mute{color:var(--mute);font-size:14px}
-#stage{position:relative;overflow:hidden;display:grid;grid-template-rows:minmax(0,1fr) auto}
-#wrap{position:relative;overflow:hidden}
-canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
-#say{padding:8px 16px;min-height:62px;background:var(--panel);border-top:1px solid var(--line)}
+/* 玻璃板：半透明、模糊、边缘高光。Chrome 和 Edge 里 ui.js 会再加一层边缘折射 */
+.glass{position:absolute;z-index:2;border-radius:20px;background:linear-gradient(160deg,rgba(255,255,255,.13),rgba(255,255,255,.02) 38%,rgba(255,255,255,.05)),var(--pane);-webkit-backdrop-filter:var(--lens,) blur(var(--blur,18px)) saturate(1.7) brightness(.72);backdrop-filter:var(--lens,) blur(var(--blur,18px)) saturate(1.7) brightness(.72);border:1px solid var(--rim);box-shadow:inset 0 1px 0 rgba(255,255,255,.42),inset 0 -1px 0 rgba(255,255,255,.1),inset 0 0 22px rgba(255,255,255,.05),0 14px 38px rgba(0,10,16,.42)}
+#wrap{position:absolute;inset:0;overflow:hidden}
+canvas#cv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+header{top:10px;left:10px;right:10px;min-height:58px;padding:7px 10px;display:flex;gap:8px 14px;align-items:center;justify-content:space-between}
+#left,#right{top:78px;max-height:calc(100% - 88px);overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.3) transparent}
+#left{left:10px;width:var(--lw)}#right{right:10px;width:var(--rw)}
+#say{left:calc(var(--lw) + 20px);right:calc(var(--rw) + 20px);bottom:10px;min-height:50px;padding:12px 18px;border-radius:18px}
+section{padding:14px 16px}section+section{border-top:1px solid rgba(255,255,255,.11)}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+/* 按钮三级：主要的实心，普通的玻璃片，删除类的平时只有字 */
+button{min-height:36px;padding:0 12px;border:1px solid rgba(255,255,255,.17);border-radius:11px;background:rgba(255,255,255,.085);box-shadow:inset 0 1px 0 rgba(255,255,255,.2);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px}
+button:hover{background:rgba(255,255,255,.17)}
+button[aria-pressed=true]{background:var(--c,var(--accent));border-color:transparent;color:#1b1206;font-weight:700;box-shadow:inset 0 1px 0 rgba(255,255,255,.55)}
+button:disabled{opacity:.42;cursor:default;background:rgba(255,255,255,.05)}
+.main{background:var(--accent);border-color:transparent;color:#1b1206;font-weight:700;box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 4px 16px rgba(0,0,0,.25)}
+.main:hover{background:color-mix(in srgb,var(--accent) 84%,#fff)}
+.quiet{background:none;border-color:transparent;box-shadow:none;color:var(--mute)}.quiet:hover{color:var(--ink)}
+.quiet.del:hover{color:var(--bad)}
+svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.seg{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;padding:3px;border-radius:14px;background:rgba(0,14,20,.42);box-shadow:inset 0 1px 4px rgba(0,0,0,.4),0 1px 0 rgba(255,255,255,.12)}
+.seg button{position:relative;border:0;background:none;box-shadow:none;padding:0 8px;min-height:34px;white-space:nowrap}
+.seg button:hover{background:rgba(255,255,255,.09)}
+.seg button[aria-pressed=true]{background:none;box-shadow:none}
+.seg i.thumb{position:absolute;border-radius:11px;background:var(--accent);box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 3px 10px rgba(0,0,0,.3)}
+#modes{grid-auto-columns:auto}#modes button{padding:0 13px;min-height:38px}
+.mat{width:16px;height:16px;border-radius:4px;flex:none;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}
+.dot{width:10px;height:10px;border-radius:50%;flex:none;background:var(--d)}
+input[type=text],textarea{background:rgba(0,14,20,.42);border:1px solid rgba(255,255,255,.15);border-radius:10px;min-height:36px;padding:5px 10px;width:100%}
+textarea{resize:vertical;display:block}
 .list{list-style:none;margin:0;padding:0}
-.list button{width:100%;text-align:left;padding:6px 10px;margin-bottom:4px;height:auto}
-.list .lv2{border-color:#8f3d2b;color:var(--bad)}
+.list button{width:100%;justify-content:flex-start;text-align:left;padding:7px 11px;margin-bottom:5px;height:auto}
+.list .lv2{border-color:rgba(255,140,115,.6);color:var(--bad)}
 .item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin-bottom:6px;align-items:center}
-.z{display:grid;grid-template-columns:18px minmax(0,1fr) minmax(0,1.1fr) 46px;gap:8px;align-items:center;margin-bottom:4px}
-.z i{width:18px;height:18px;border-radius:3px}.z small{color:var(--mute);text-align:right}
-.nums{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}.nums div{background:var(--card);border-radius:5px;padding:8px 10px}.nums b{display:block;font-size:24px;line-height:1.2}
+.z{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr) 42px;gap:7px;align-items:center;margin-bottom:5px}
+.z button{justify-content:flex-start;padding:0 9px;line-height:1.25}.z small{color:var(--mute);text-align:right;line-height:1.25}
+.z button[aria-pressed=true] .dot{box-shadow:0 0 0 2px #1b1206}
+.nums{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}.nums div{background:rgba(255,255,255,.08);border-radius:13px;padding:9px 12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}.nums b{display:block;font-size:25px;line-height:1.2;color:var(--accent)}
 progress{accent-color:var(--accent)}
 .key{display:inline-block;width:11px;height:11px;border-radius:50%;margin:0 4px 0 0;vertical-align:-1px}
-#msg{color:var(--accent);min-height:22px}
-#msg.bad{color:var(--bad)}
-@media(max-width:1000px){html,body{height:auto}body{display:block}#stage{height:auto}#wrap{aspect-ratio:64/54}#left,#right{border:0}}
+/* 当前地图、我的地图 */
+#here{flex:none;max-width:290px;min-height:44px;padding:3px 12px;border-radius:14px;justify-content:flex-start;text-align:left}
+#here span{display:grid;line-height:1.3}#here b,#here small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#here b{font-size:16px}#here small{color:var(--mute);font-size:13px}#here small.bad{color:var(--bad)}
+#maps{z-index:5;top:78px;left:10px;width:430px;max-width:calc(100vw - 20px);max-height:calc(100% - 88px);overflow-y:auto;--pane:rgba(7,31,40,.84)}
+.map{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;align-items:center;margin-bottom:6px;border-radius:14px;padding:4px}
+.map.on{background:rgba(255,255,255,.12);box-shadow:inset 0 0 0 1px var(--accent)}
+.map>button{justify-content:flex-start;text-align:left;padding:4px 8px 4px 4px;border:0;background:none;box-shadow:none;gap:12px}
+.map>button:hover{background:rgba(255,255,255,.09)}
+.map canvas{width:77px;height:65px;border-radius:8px;flex:none}
+.map span{display:grid}.map small{color:var(--mute);font-size:13px}
+.map .row{gap:0;flex-wrap:nowrap}.map .row button{padding:0 9px}
+#menu{z-index:5;top:78px;right:10px;padding:12px;width:270px;--pane:rgba(7,31,40,.84)}
+#toast{z-index:6;left:50%;bottom:72px;transform:translateX(-50%);max-width:min(560px,92vw);padding:9px 10px 9px 18px;display:flex;gap:12px;align-items:center;border-radius:16px;--pane:rgba(7,31,40,.86)}
+#toast.bad{color:var(--bad)}#toast span{padding-right:8px}
+dialog{color:var(--ink);background:#103642;border:1px solid var(--rim);border-radius:22px;padding:22px;max-width:430px;box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 24px 70px rgba(0,8,12,.6)}
+dialog::backdrop{background:rgba(0,14,20,.5)}
+@media(max-width:1360px){:root{--lw:232px;--rw:292px}#modes button{padding:0 9px}#modes svg{display:none}#here{max-width:210px}}
+@media(max-width:1000px){html,body{height:auto}body{overflow:auto;display:flex;flex-direction:column;gap:10px;padding:10px;background-attachment:fixed}.glass{position:relative;inset:auto}#left,#right,#say{width:auto;max-height:none;inset:auto}header{inset:auto;flex-wrap:wrap;order:-1;z-index:3}#wrap{position:relative;inset:auto;aspect-ratio:64/54;flex:none}#maps,#menu{position:absolute;max-height:none}#toast{position:fixed;bottom:16px;left:50%}#modes{grid-auto-flow:row;grid-template-columns:repeat(3,1fr);width:100%;order:9}}
+@media(prefers-reduced-transparency:reduce){.glass,#maps,#menu,#toast{background:#0c2f3a;-webkit-backdrop-filter:none;backdrop-filter:none}}
 </style>
 </head>
 <body>
-<header><h1>战术地图编辑器</h1><div class="row" id="modes" role="group" aria-label="现在要做什么"></div>
-  <div class="row"><button id="undo" title="Ctrl+Z">撤销</button><button id="redo" title="Ctrl+Y">重做</button><button id="fit">看全图</button></div><span id="msg" role="status"></span></header>
-<div id="left">
-  <section><h2>地图</h2>
-    <select id="docs" aria-label="正在编辑的地图"></select>
-    <p style="margin-top:8px"><input type="text" id="dname" aria-label="地图名" maxlength="20"></p>
-    <p><textarea id="ddesc" aria-label="一句话介绍" rows="2" maxlength="120" placeholder="一句话介绍，显示在游戏的地图按钮上"></textarea></p>
-    <div class="row"><button id="new">新建空白图</button><button data-from="port">复制赤砂港</button><button data-from="mist">复制雾林站</button><button id="dup">再存一份</button><button id="del">删掉这张</button></div>
-  </section>
-  <section><h2>文件</h2><div class="row"><button id="save" title="Ctrl+S">保存成文件</button><button id="open">打开文件</button><button id="copy">复制内容</button></div>
-    <p class="mute" style="margin-top:8px">改动会自动留在这个浏览器里。换电脑、发给别人或者怕丢，就存成文件。</p><input type="file" id="file" accept=".json,application/json" hidden></section>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="lenses"></defs></svg>
+<div id="wrap"><canvas id="cv" tabindex="0" aria-label="地图俯视图，北在上，守方从北边出生，攻方从南边出生"></canvas></div>
+<header class="glass"><button id="here" aria-expanded="false" aria-controls="maps" title="我的地图：打开、新建、复制、删除"><span><b id="hname"></b><small id="hstate" role="status"></small></span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+  <div class="seg" id="modes" data-s="modes" role="group" aria-label="现在要做什么"></div>
+  <div class="row" style="flex-wrap:nowrap"><button id="undo" title="撤销（Ctrl+Z）" aria-label="撤销"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7H5V3M5 7c2-3 5-4 8-3 4 1 6 5 5 9s-5 6-9 5"/></svg></button><button id="redo" title="重做（Ctrl+Y）" aria-label="重做"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 7h4V3M19 7c-2-3-5-4-8-3-4 1-6 5-5 9s5 6 9 5"/></svg></button><button id="fit" title="看全图" aria-label="看全图"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button><button class="main" id="save" title="Ctrl+S"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>保存成文件</button><button id="more" aria-expanded="false" aria-controls="menu" aria-label="其他保存方式" title="其他保存方式"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></div></header>
+<div id="left" class="glass">
+  <section><h2>这张图</h2><p><input type="text" id="dname" aria-label="地图名" maxlength="20"></p>
+    <textarea id="ddesc" aria-label="一句话介绍" rows="3" maxlength="120" placeholder="一句话介绍，显示在游戏的地图按钮上"></textarea></section>
   <section><h2 id="chkT">检查</h2><ul class="list" id="chk"></ul></section>
 </div>
-<div id="stage"><div id="wrap"><canvas id="cv" tabindex="0" aria-label="地图俯视图，北在上，守方从北边出生，攻方从南边出生"></canvas></div><div id="say" aria-live="polite"></div></div>
-<div id="right"><section id="tool"></section><section><h2>图层</h2><div class="row" id="layers"></div><div class="mute" id="lnote" style="margin-top:8px"></div></section>
+<div id="right" class="glass"><section id="tool"></section><section><h2>图层</h2><div class="row" id="layers"></div><div class="mute" id="lnote" style="margin-top:9px"></div></section>
   <section class="mute"><p>地图固定 64×54 格，守方在北、攻方在南。要有 A、B 两个包点，每个点一条大道、一条小道，再加中路，形状随便画。</p><p style="margin:0">滚轮放大缩小，按住中键或空格拖动画面，Ctrl+Z 撤销，Ctrl+Y 重做，Ctrl+S 保存成文件。</p></section></div>
+<div id="say" class="glass" aria-live="polite"></div>
+<div id="maps" class="glass" hidden></div>
+<div id="menu" class="glass" hidden><button id="copy" style="width:100%">复制整张地图的内容</button><p class="mute" style="margin:9px 4px 0">可以直接贴到对话里发给 Claude。</p></div>
+<div id="toast" class="glass" role="status" hidden></div>
+<dialog id="ask" aria-labelledby="askT"><h2 id="askT"></h2><p id="askP"></p><div class="row" id="askB" style="margin-top:16px"></div></dialog>
+<input type="file" id="file" accept=".json,application/json" hidden>
 <script id="app">
 {
 /*CODE*/

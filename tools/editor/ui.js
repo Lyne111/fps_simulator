@@ -1,6 +1,6 @@
 // 编辑器界面。视线、路程、架位都用游戏源码算
 const $ = i => document.getElementById(i), esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const KEY = 'fps-map-editor-1', HALF = ['A', 'B'];
+const OLD = 'fps-map-editor-1', KEY = 'fps-map-editor-2:', HALF = ['A', 'B'];
 const MODES = [['terrain', '画地形'], ['zone', '刷区域'], ['box', '包点和出生区'], ['point', '关键点'], ['look', '看效果'], ['play', '试打']];
 const TERR = [['.', '地面'], ['#', '墙'], ['x', '箱子'], ['-', '矮墙']];
 const LAYERS = [['zones', '区域颜色'], ['names', '区域名'], ['boxes', '框'], ['points', '关键点'], ['front', '前点暴露'], ['time', '谁先到'], ['cross', '跨区视线'], ['holds', '守方架位']];
@@ -13,15 +13,55 @@ BOX_USE.plantB = BOX_USE.plantA; BOX_USE.frontB = BOX_USE.frontA; BOX_USE.gapB =
 const ZCOL = { Asite: '#ff8a3c', Aback: '#ffd166', Alink: '#f25f8b', Amain: '#c8553d', Alobby: '#a47148', Awin: '#ff5fd0', Ashort: '#f7a1c4', Bsite: '#3c9dff', Bback: '#7ce0ff', Blink: '#7a6cff', Bmain: '#2563b8', Blobby: '#4f7396', Bgar: '#b07cff', Bshort: '#a9c1ff', midtop: '#8fd14f', mid: '#2fb67c', midbot: '#1f7f6b', dspawn: '#9aa7ad', aspawn: '#d0c7b0' };
 
 let DB = { cur: null, docs: {} }, S = { mode: 'terrain', t: '#', shape: 'rect', size: 1, zone: 'Amain', box: 'plantA', look: 'eye', many: 8, on: { names: 1, boxes: 1 } };
-try { const o = JSON.parse(localStorage.getItem(KEY)); if (o) { S = { ...S, ...o.S, on: { ...(o.S || {}).on } }; for (const id in o.docs) try { DB.docs[id] = readDoc(JSON.stringify(o.docs[id])); } catch (e) { /* 坏的一张不影响别的 */ } DB.cur = DB.docs[o.cur] ? o.cur : Object.keys(DB.docs)[0] || null; } } catch (e) { /* 没有存档 */ }
-if (!DB.cur) { const d = fromGame('mist', '雾林站（副本）'); DB.docs[d.id] = d; DB.cur = d.id; }
+const META = {}; // 每张图：t 上次改动的时间，file 文件名，sum 写进文件时的内容
+const LAST = {}; // 每张图上次存进浏览器的内容
+const read = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+const sumOf = t => { let h = 5381; for (let i = 0; i < t.length; i++) h = (h * 33 ^ t.charCodeAt(i)) >>> 0; return h + ':' + t.length; };
+function takeDoc(o) { const d = readDoc(JSON.stringify(o.d)); DB.docs[d.id] = d; META[d.id] = { t: o.t || 0, file: o.file || '', sum: o.sum || '' }; LAST[d.id] = JSON.stringify(d); return d; }
+// 每张图单独一条存档，两个页面同时开着也不会互相盖掉。第一次打开时把旧版存在一起的搬过来，旧的那份留着不删
+try {
+  const ui = read(KEY + 'ui'), old = ui ? null : read(OLD), o = ui || old || {};
+  S = { ...S, ...o.S, on: { ...S.on, ...(o.S || {}).on } };
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(KEY + 'doc:')) try { takeDoc(read(k)); } catch (e) { /* 坏的一张不影响别的，也不删它 */ } }
+  if (old) for (const id in old.docs) if (!DB.docs[id]) try { takeDoc({ d: old.docs[id] }); LAST[id] = ''; } catch (e) { /* 同上 */ }
+  DB.cur = DB.docs[o.cur] ? o.cur : Object.keys(DB.docs)[0] || null;
+} catch (e) { /* 没有存档 */ }
+const uniq = n => { const b = n.replace(/ \d+$/, '').slice(0, 17), has = q => Object.values(DB.docs).some(d => d.name === q); if (!has(n)) return n; let i = 2; while (has(b + ' ' + i)) i++; return b + ' ' + i; };
+if (!DB.cur) { const d = fromGame('mist', '雾林站'); DB.docs[d.id] = d; META[d.id] = { t: Date.now(), file: '', sum: '' }; DB.cur = d.id; }
 const doc = () => DB.docs[DB.cur];
 const HIST = {}, FILES = new Map(), hist = () => HIST[DB.cur] = HIST[DB.cur] || { u: [], r: [] }; // 撤销只在这次打开期间有效
 let smk = [], fire = [], why = '', eye = null, tm = null, sight = [], holdsErr = '', chk = [], drag = null, pick = null, spot = null, view = { s: 1, x: 0, y: 0 }, saveT = 0, slowT = 0;
-const say = (t, bad) => { $('msg').textContent = t; $('msg').className = bad ? 'bad' : ''; };
+let toastT = 0, full = false;
+function say(t, bad, act) { // act = [按钮上的字, 点了做什么]
+  const o = $('toast'); clearTimeout(toastT); o.className = 'glass' + (bad ? ' bad' : ''); o.innerHTML = `<span>${esc(t)}</span>`; o.hidden = !t;
+  if (act) { const b = document.createElement('button'); b.textContent = act[0]; b.onclick = () => { o.hidden = true; act[1](); }; o.append(b); }
+  toastT = setTimeout(() => { o.hidden = true; }, act ? 12000 : bad ? 9000 : 4500);
+}
 const keep = () => { clearTimeout(saveT); saveT = setTimeout(flush, 300); };
-function flush() { clearTimeout(saveT); saveT = 0; try { localStorage.setItem(KEY, JSON.stringify({ cur: DB.cur, docs: DB.docs, S })); } catch (e) { say('浏览器存不下了，请马上保存成文件', true); } }
+function flush() {
+  clearTimeout(saveT); saveT = 0;
+  try {
+    for (const id in DB.docs) { const t = JSON.stringify(DB.docs[id]); if (t === LAST[id]) continue; if (LAST[id]) META[id].t = Date.now(); localStorage.setItem(KEY + 'doc:' + id, `{"d":${t},"t":${META[id].t},"file":${JSON.stringify(META[id].file)},"sum":"${META[id].sum}"}`); LAST[id] = t; }
+    localStorage.setItem(KEY + 'ui', JSON.stringify({ cur: DB.cur, S })); full = false;
+  } catch (e) { if (!full) say('浏览器存不下了，请马上保存成文件', true); full = true; }
+  state();
+}
+// 顶栏：这张图存好了没有，和文件差不差
+const fileState = id => { const m = META[id]; return !m.file ? '还没存成文件' : m.sum === sumOf(JSON.stringify(DB.docs[id])) ? `和 ${m.file} 一致` : `改过，还没写进 ${m.file}`; };
+function state() { $('hname').textContent = doc().name; const e = $('hstate'); e.className = full ? 'bad' : ''; e.textContent = full ? '浏览器存满了，没有存上' : `${saveT ? '正在保存' : '已自动保存'}，${fileState(DB.cur)}`; e.title = e.textContent; }
 addEventListener('pagehide', () => { if (saveT) flush(); });
+// 另一个页面改了图：换成新的；正在看的那张先记进撤销，点撤销就能要回自己的
+addEventListener('storage', e => {
+  if (!e.key || !e.key.startsWith(KEY + 'doc:')) return;
+  const id = e.key.slice(KEY.length + 4), here = id === DB.cur;
+  if (e.newValue === null) { if (here) { LAST[id] = ''; return say('另一个页面删掉了这张图。你在这里再改一笔，它就会重新存回来'); } delete DB.docs[id]; delete META[id]; delete LAST[id]; delete HIST[id]; return mapsUI(); }
+  let o; try { o = JSON.parse(e.newValue); } catch (x) { return; }
+  if (JSON.stringify(o.d) === JSON.stringify(DB.docs[id])) { META[id] = { t: o.t, file: o.file, sum: o.sum }; LAST[id] = JSON.stringify(o.d); return state(); }
+  if (here && drag) drop(false);
+  const mine = here && JSON.stringify(doc()); try { takeDoc(o); } catch (x) { return; }
+  if (here) { const h = hist(); h.u.push(mine); h.r = []; pick = null; say('另一个页面改了这张图，这里已经换成新的。想要回这边的，点撤销'); }
+  rebuild(); mapsUI();
+});
 // 每次改动：先记下改之前的样子
 function edit(fn) {
   const h = hist(), was = JSON.stringify(doc()); fn(doc());
@@ -61,6 +101,9 @@ function navNow() {
 // ---------- 画图 ----------
 const cv = $('cv'), g = cv.getContext('2d');
 let U = 10, OX = 0, OY = 0; // 一格多少像素，左上角偏移
+// 画布铺满窗口，地图放在几块玻璃板中间：[左, 上, 右, 下] 各让出多少
+const narrow = matchMedia('(max-width:1000px)'), inset = () => narrow.matches ? [0, 0, 0, 0] : [$('left').offsetWidth + 20, 78, $('right').offsetWidth + 20, 70];
+const fitU = q => Math.min((cv.clientWidth - q[0] - q[2]) / MW, (cv.clientHeight - q[1] - q[3]) / MH) * 0.985; // 看全图时一格多少 CSS 像素
 const FONT = '"PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif';
 const cell = (x, y, c) => { g.fillStyle = c; g.fillRect(x, y, 1.03, 1.03); };
 function label(t, x, y, size, col, bg) {
@@ -74,9 +117,9 @@ let raf = 0; const draw = () => { if (!raf) raf = requestAnimationFrame(() => { 
 function paint() {
   const w = cv.clientWidth, h = cv.clientHeight, dpr = window.devicePixelRatio || 1; if (!w || !h) return;
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
-  const base = Math.min(cv.width / MW, cv.height / MH) * 0.985; U = base * view.s;
-  OX = (cv.width - MW * U) / 2 + view.x * dpr; OY = (cv.height - MH * U) / 2 + view.y * dpr;
-  g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#061518'; g.fillRect(0, 0, cv.width, cv.height);
+  const q = inset(); U = fitU(q) * dpr * view.s;
+  OX = ((q[0] + w - q[2]) * dpr - MW * U) / 2 + view.x * dpr; OY = ((q[1] + h - q[3]) * dpr - MH * U) / 2 + view.y * dpr;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height);
   g.setTransform(U, 0, 0, U, OX, OY); g.fillStyle = '#0d2b32'; g.fillRect(0, 0, MW, MH);
   const d = doc(), zon = S.on.zones || S.mode === 'zone', px = 1 / fs0();
   for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
@@ -141,21 +184,36 @@ function paintPoints(px) {
 }
 
 // ---------- 左右两栏 ----------
-const seg = (list, on, a) => `<div class="row">${list.map(([k, n]) => `<button data-${a}="${k}" aria-pressed="${on === k}">${n}</button>`).join('')}</div>`;
+const seg = (list, on, a) => `<div class="seg" data-s="${a}">${list.map(([k, n, x]) => `<button data-${a}="${k}" aria-pressed="${on === k}">${x || ''}${n}</button>`).join('')}</div>`;
+const chips = (list, on, a) => `<div class="row">${list.map(([k, n, c]) => `<button data-${a}="${k}" aria-pressed="${on === k}"><span class="dot" style="--d:${c}"></span>${n}</button>`).join('')}</div>`;
+const ico = d => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+const MICO = { terrain: 'M4 20h16M6 20V9h5v11M13 20v-7h5v7', zone: 'M4 5h9v7H4zM13 9h7v10H9v-7', box: 'M5 9V5h4M15 5h4v4M19 15v4h-4M9 19H5v-4', point: 'M12 21s6-6 6-11a6 6 0 0 0-12 0c0 5 6 11 6 11zM12 10v.01', look: 'M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12zM12 12v.01', play: 'M8 5l11 7-11 7z' };
+const MAT = { '.': '#e4d3b1', '#': '#28545c', x: 'linear-gradient(135deg,#b27a49 45%,#8d5b34 46%)', '-': 'linear-gradient(#e4d3b1 30%,#9c8059 31% 69%,#e4d3b1 70%)' };
+const BCOL = { plant: '#ffb03d', front: '#ff6a4d', gap: '#3fd0e6', atk: '#c98a5e', def: '#6fa8f5', contest: '#ff5cc4' };
+// 选中的那块滑过去
+const WAS = {}, calm = matchMedia('(prefers-reduced-motion:reduce)');
+function thumbs() {
+  for (const e of document.querySelectorAll('.seg')) {
+    const b = e.querySelector('[aria-pressed=true]'), k = e.dataset.s, was = WAS[k]; if (!b) { delete WAS[k]; continue; }
+    const now = [b.offsetLeft, b.offsetTop, b.offsetWidth, b.offsetHeight], t = document.createElement('i'); t.className = 'thumb'; t.style.cssText = `left:${now[0]}px;top:${now[1]}px;width:${now[2]}px;height:${now[3]}px`; e.prepend(t);
+    if (was && !calm.matches && was.join() !== now.join()) t.animate([{ left: was[0] + 'px', top: was[1] + 'px', width: was[2] + 'px' }, { left: now[0] + 'px', top: now[1] + 'px', width: now[2] + 'px' }], { duration: 280, easing: 'cubic-bezier(.3,1.25,.5,1)' });
+    WAS[k] = now;
+  }
+}
 const sec = v => v < 1e6 ? v.toFixed(1) + ' 秒' : '到不了';
-const shapes = () => `<h2 style="margin-top:14px">怎么画</h2>${seg([['rect', '拖长方形'], ['brush', '刷子']], S.shape, 'shape')}` + (S.shape === 'brush' ? `<div class="row" style="margin-top:6px">刷子大小${seg([[1, '1 格'], [2, '2 格'], [3, '3 格'], [5, '5 格']], +S.size, 'size')}</div>` : '');
+const shapes = () => `<h2 style="margin-top:14px">怎么画</h2>${seg([['rect', '拖长方形'], ['brush', '刷子']], S.shape, 'shape')}` + (S.shape === 'brush' ? `<p style="margin:10px 0 5px">刷子大小</p><div>${seg([[1, '1 格'], [2, '2 格'], [3, '3 格'], [5, '5 格']], +S.size, 'size')}</div>` : '');
 function toolHtml() {
   const d = doc();
-  if (S.mode === 'terrain') return `<h2>画什么</h2>${seg(TERR, S.t, 't')}${shapes()}<p class="mute" style="margin-top:8px">墙和箱子挡视线、挡子弹。矮墙看得穿也打得穿；紧挨着箱子的矮墙，选手会踩上去隔着箱子架枪。最外一圈固定是墙。</p><h2 style="margin-top:14px">左右对称</h2><div class="row"><button data-mir="w">左半边复制到右边</button><button data-mir="e">右半边复制到左边</button></div><p class="mute" style="margin-top:8px">地形、区域、下包区、前点和缺口一起翻过去，A 和 B 对调。自动推算的关键点会跟着变，手动改过的不动。</p>`;
+  if (S.mode === 'terrain') return `<h2>画什么</h2>${seg(TERR.map(([k, n]) => [k, n, `<span class="mat" style="background:${MAT[k]}"></span>`]), S.t, 't')}${shapes()}<p class="mute" style="margin-top:8px">墙和箱子挡视线、挡子弹。矮墙看得穿也打得穿；紧挨着箱子的矮墙，选手会踩上去隔着箱子架枪。最外一圈固定是墙。</p><h2 style="margin-top:14px">左右对称</h2><div class="row"><button data-mir="w">左半边复制到右边</button><button data-mir="e">右半边复制到左边</button></div><p class="mute" style="margin-top:8px">地形、区域、下包区、前点和缺口一起翻过去，A 和 B 对调。自动推算的关键点会跟着变，手动改过的不动。</p>`;
   if (S.mode === 'zone') {
     const cnt = {}; WALK.forEach(w => { const z = zoneOf[w.k]; if (z >= 0) cnt[ZONES[z].k] = (cnt[ZONES[z].k] || 0) + 1; }); const none = WALK.filter(w => zoneOf[w.k] < 0).length;
-    return `<h2>刷哪个区域</h2><p class="mute">AI 靠区域知道哪里是哪里。选一个再到图上刷，名字可以改，显示在解说和语音里。右边是格子数。</p>${ROLES.map(r => { const z = d.zones.find(q => q.k === r.k); return `<div class="z"><i style="background:${ZCOL[r.k]}"></i><button data-zone="${r.k}" aria-pressed="${S.zone === r.k}" title="${r.use}">${r.t}</button><input type="text" data-zn="${r.k}" maxlength="8" value="${esc(z ? z.n : r.n)}" aria-label="${r.t}的名字"><small>${cnt[r.k] || (r.opt ? '可以没有' : '没刷')}</small></div>`; }).join('')}<p>${esc(ROLE[S.zone] ? ROLE[S.zone].use : '')}</p><div class="row"><button data-zone="" aria-pressed="${!S.zone}">擦掉区域</button><button id="fillz" ${none ? '' : 'disabled'}>没名字的地面归到最近的区域（${none} 格）</button></div>${shapes()}`;
+    return `<h2>刷哪个区域</h2><p class="mute">AI 靠区域知道哪里是哪里。选一个再到图上刷，名字可以改，显示在解说和语音里。右边是格子数。</p>${ROLES.map(r => { const z = d.zones.find(q => q.k === r.k); return `<div class="z"><button data-zone="${r.k}" aria-pressed="${S.zone === r.k}" title="${r.use}" style="--c:color-mix(in srgb,${ZCOL[r.k]} 72%,#fff)"><span class="dot" style="--d:${ZCOL[r.k]}"></span>${r.t}</button><input type="text" data-zn="${r.k}" maxlength="8" value="${esc(z ? z.n : r.n)}" aria-label="${r.t}的名字"><small>${cnt[r.k] || (r.opt ? '可以没有' : '没刷')}</small></div>`; }).join('')}<p>${esc(ROLE[S.zone] ? ROLE[S.zone].use : '')}</p><div class="row"><button data-zone="" aria-pressed="${!S.zone}">擦掉区域</button><button id="fillz" ${none ? '' : 'disabled'}>没名字的地面归到最近的区域（${none} 格）</button></div>${shapes()}`;
   }
   if (S.mode === 'box') {
-    const k = S.box.slice(-1), front = S.box.startsWith('front') ? d.front[k].map((r, i) => `<div class="item"><span>第 ${i + 1} 块，${r[2] - r[0]}×${r[3] - r[1]} 格</span><button data-del="front.${k}.${i}">删掉</button></div>`) : [];
-    const gap = S.box.startsWith('gap') ? d.gaps[k].map((o, i) => `<div class="item"><input type="text" data-gn="${k}.${i}" value="${esc(o.name)}" maxlength="8" aria-label="缺口名字"><button data-del="gaps.${k}.${i}">删掉</button></div>`) : [];
-    const ct = S.box === 'contest' ? d.contest.map((o, i) => `<div class="item"><span>${esc(o.n)}</span><button data-del="contest.${i}">删掉</button></div>`) : [];
-    return `<h2>框什么</h2>${seg(BOX, S.box, 'box')}<p class="mute" style="margin-top:8px">${BOX_USE[S.box]}</p>${[...front, ...gap, ...ct].join('')}`;
+    const k = S.box.slice(-1), front = S.box.startsWith('front') ? d.front[k].map((r, i) => `<div class="item"><span>第 ${i + 1} 块，${r[2] - r[0]}×${r[3] - r[1]} 格</span><button data-del="front.${k}.${i}" class="quiet del">删掉</button></div>`) : [];
+    const gap = S.box.startsWith('gap') ? d.gaps[k].map((o, i) => `<div class="item"><input type="text" data-gn="${k}.${i}" value="${esc(o.name)}" maxlength="8" aria-label="缺口名字"><button data-del="gaps.${k}.${i}" class="quiet del">删掉</button></div>`) : [];
+    const ct = S.box === 'contest' ? d.contest.map((o, i) => `<div class="item"><span>${esc(o.n)}</span><button data-del="contest.${i}" class="quiet del">删掉</button></div>`) : [];
+    return `<h2>框什么</h2>${chips(BOX.map(([k, n]) => [k, n, BCOL[k.replace(/[AB]$/, '')]]), S.box, 'box')}<p class="mute" style="margin-top:8px">${BOX_USE[S.box]}</p>${[...front, ...gap, ...ct].join('')}`;
   }
   if (S.mode === 'point') {
     const L = pointList(d), q = pick && L.find(o => o.path === pick.path);
@@ -170,7 +228,7 @@ function playHtml() {
   const o = Trial.sum(), old = Trial.key && Trial.key !== Trial.keyOf(doc()), done = Trial.got.length - (Trial.base || 0), live = Object.entries(Trial.live), se = o.n ? Math.sqrt(o.win / o.n * (1 - o.win / o.n) / o.n) * 100 : 0;
   const part = done + live.reduce((s, [, r]) => s + Math.min(0.95, r / 22), 0), left = Trial.on && part > 0.3 ? (Date.now() - Trial.t0) / 1000 / part * (Trial.want - part) : 0, bad = !doc().nav || chk.some(c => c.lv === 2);
   const run = Trial.on ? `<p>打完 ${done} / ${Trial.want} 场${live.length ? '，正在打：' + live.map(([s, r]) => `第 ${s} 场第 ${r || 1} 回合`).join('、') : ''}${left ? `。大约还要 ${mins(left)}` : ''}</p><progress max="${Trial.want}" value="${part.toFixed(2)}" style="width:100%"></progress><div class="row" style="margin-top:8px"><button id="halt">停下</button></div>`
-    : `${seg([[4, '4 场'], [8, '8 场'], [16, '16 场'], [30, '30 场']], +S.many, 'many')}<div class="row" style="margin-top:8px"><button id="go" ${bad ? 'disabled' : ''}>${o.m && !old ? `再打 ${S.many} 场` : '开始试打'}</button></div>${bad ? '<p style="margin-top:8px">先处理左边红色的问题，才能试打。</p>' : ''}`;
+    : `${seg([[4, '4 场'], [8, '8 场'], [16, '16 场'], [30, '30 场']], +S.many, 'many')}<div class="row" style="margin-top:8px"><button class="main" id="go" ${bad ? 'disabled' : ''}>${o.m && !old ? `再打 ${S.many} 场` : '开始试打'}</button></div>${bad ? '<p style="margin-top:8px">先处理左边红色的问题，才能试打。</p>' : ''}`;
   const res = !o.m ? '' : `<h2 style="margin-top:14px">${o.m} 场，${o.n} 回合</h2>${old ? '<p style="color:var(--bad)">地图改过了，这是改之前的结果。</p>' : ''}
 <div class="nums"><div><b>${pct(o.win, o.n)}</b>进攻胜率</div><div><b>${pct(o.plant, o.n)}</b>下包率</div><div><b>${pct(o.time, o.n)}</b>超时</div><div><b>${o.stuck.length}</b>卡住</div></div>
 <p>进攻胜率的误差约 ±${se.toFixed(0)} 个百分点${o.n < 1000 ? '。场数少，适合找卡住和走不通的地方，别拿来判断攻守平衡' : ''}。</p>${doc().auto ? '<p>这张图的关键点是自动推算的，进攻胜率可能偏低。</p>' : ''}
@@ -199,12 +257,12 @@ function backToAuto(q) {
 }
 function panel() {
   const a = document.activeElement, foc = a && a.dataset && Object.entries(a.dataset).map(([k, v]) => `[data-${k}="${CSS.escape(v)}"]`).join(''), d = doc();
-  $('modes').innerHTML = MODES.map(([k, n]) => `<button data-mode="${k}" aria-pressed="${S.mode === k}">${n}</button>`).join('');
+  document.body.dataset.m = S.mode;
+  $('modes').innerHTML = MODES.map(([k, n]) => `<button data-mode="${k}" aria-pressed="${S.mode === k}">${ico(MICO[k])}${n}</button>`).join('');
   $('tool').innerHTML = toolHtml();
-  $('docs').innerHTML = Object.values(DB.docs).map(o => `<option value="${o.id}" ${o.id === DB.cur ? 'selected' : ''}>${esc(o.name)}</option>`).join('');
   if (a !== $('dname')) $('dname').value = d.name; if (a !== $('ddesc')) $('ddesc').value = d.desc;
   const h = hist(); $('undo').disabled = !h.u.length; $('redo').disabled = !h.r.length;
-  layers(); checks(); if (S.mode !== 'play' || !Trial.got.length) sayEye();
+  layers(); checks(); thumbs(); state(); if (S.mode !== 'play' || !Trial.got.length) sayEye();
   if (foc) { const n = document.querySelector(foc); if (n) n.focus(); }
 }
 function layers() {
@@ -298,7 +356,7 @@ function drop(ok) {
 }
 cv.addEventListener('pointerup', () => drop(true)); cv.addEventListener('pointercancel', () => drop(false));
 cv.addEventListener('pointerleave', () => { over = null; if (!drag && S.mode !== 'look' && S.mode !== 'play') sayEye(); });
-cv.addEventListener('wheel', e => { e.preventDefault(); const w = world(e), k = cv.width / cv.clientWidth; view.s = clamp(view.s * Math.exp(-e.deltaY * 0.0015), 1, 6); if (view.s === 1) view.x = view.y = 0; else { const u = Math.min(cv.width / MW, cv.height / MH) * 0.985 * view.s, r = cv.getBoundingClientRect(); view.x = ((e.clientX - r.left) * k - w.x * u - (cv.width - MW * u) / 2) / k; view.y = ((e.clientY - r.top) * k - w.y * u - (cv.height - MH * u) / 2) / k; } draw(); }, { passive: false });
+cv.addEventListener('wheel', e => { e.preventDefault(); const w = world(e), q = inset(); view.s = clamp(view.s * Math.exp(-e.deltaY * 0.0015), 1, 6); if (view.s === 1) view.x = view.y = 0; else { const u = fitU(q) * view.s, r = cv.getBoundingClientRect(); view.x = e.clientX - r.left - w.x * u - (q[0] + r.width - q[2] - MW * u) / 2; view.y = e.clientY - r.top - w.y * u - (q[1] + r.height - q[3] - MH * u) / 2; } draw(); }, { passive: false });
 function setBox(d, r) {
   const b = S.box, k = b.slice(-1), mid = P(+((r[0] + r[2]) / 2).toFixed(1), +((r[1] + r[3]) / 2).toFixed(1));
   if (b.startsWith('plant')) d.plant[k] = r;
@@ -317,45 +375,74 @@ function setBox(d, r) {
 }
 
 // ---------- 按钮、键盘、文件 ----------
-const addDoc = d => { flushNames(); DB.docs[d.id] = d; DB.cur = d.id; reset(); };
+const addDoc = (d, file) => { flushNames(); DB.docs[d.id] = d; META[d.id] = { t: Date.now(), file: file || '', sum: file ? sumOf(JSON.stringify(d)) : '' }; DB.cur = d.id; reset(); };
+const show = id => { flushNames(); flush(); DB.cur = id; reset(); };
 const reset = () => { pick = null; eye = null; spot = null; smk = []; fire = []; view = { s: 1, x: 0, y: 0 }; chk = []; sight = []; rebuild(); };
 const flushNames = () => { const a = document.activeElement; if (a && a.blur && /^(INPUT|TEXTAREA)$/.test(a.tagName)) a.blur(); };
 const text = () => JSON.stringify({ ...doc(), savedAt: new Date().toISOString().slice(0, 10) }, null, 1);
 // 在 claude.ai 页面里打开时，存文件要走它给的下载接口；本地双击打开时没有这个
 let webSave = null; const onWeb = !!(window.claude && window.claude.use);
 if (onWeb) window.claude.use('downloads').then(v => { webSave = v; }, () => {});
+const inFile = (id, name) => { META[id].file = name; META[id].sum = sumOf(JSON.stringify(DB.docs[id])); LAST[id] = LAST[id] && LAST[id] + ' '; const t = META[id].t; flush(); META[id].t = t; mapsUI(); };
 async function saveFile() {
-  flushNames(); const id = DB.cur, name = (doc().name.replace(/[\\/:*?"<>|]/g, '').trim() || '地图') + '.json', body = text();
+  flushNames(); if (slowT && !drag) { clearTimeout(slowT); slow(); } const id = DB.cur, name = (doc().name.replace(/[\\/:*?"<>|]/g, '').trim() || '地图') + '.json', body = text();
   if (onWeb) {
     if (!webSave) return say('这里现在存不了文件，请用“复制内容”', true);
-    try { await webSave.save({ filename: name, data: body }); say(`已保存 ${name}`); } catch (e) { say('没有存成。可以再试一次，或者用“复制内容”', true); }
+    try { await webSave.save({ filename: name, data: body }); inFile(id, name); say(`已保存 ${name}`); } catch (e) { say('没有存成。可以再试一次，或者用“复制内容”', true); }
     return;
   }
   if (window.showSaveFilePicker) try {
     let f = FILES.get(id); if (!f) { f = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: '地图文件', accept: { 'application/json': ['.json'] } }] }); FILES.set(id, f); }
-    const w = await f.createWritable(); await w.write(body); await w.close(); return say(`已保存到 ${f.name}`);
+    const w = await f.createWritable(); await w.write(body); await w.close(); inFile(id, f.name); return say(`已保存到 ${f.name}`);
   } catch (e) { if (e.name === 'AbortError') return; FILES.delete(id); /* 不让直接写就改成下载 */ }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([body], { type: 'application/json' })); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); say(`已下载 ${name}`);
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([body], { type: 'application/json' })); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); inFile(id, name); say(`已下载 ${name}`);
 }
-function openText(t, file) {
-  let d; try { d = readDoc(t); } catch (e) { MAPS.edit = toGame(doc()); applyMapData('edit'); rebuild(); return say(e.message, true); }
-  delete d.savedAt; if (DB.docs[d.id]) { d.id = newId(); d.name = (d.name + '（文件）').slice(0, 20); } addDoc(d); if (file) FILES.set(d.id, file); say(`已打开 ${d.name}`);
+function ask(title, text, btns) { // 返回点了第几个按钮；按 Esc 是 -1
+  return new Promise(ok => {
+    const o = $('ask'); $('askT').textContent = title; $('askP').textContent = text; $('askB').innerHTML = btns.map((b, i) => `<button data-ask="${i}" class="${i ? '' : 'main'}">${b}</button>`).join('');
+    let v = -1; $('askB').onclick = e => { const b = e.target.closest('button'); if (b) { v = +b.dataset.ask; o.close(); } }; o.onclose = () => ok(v); o.showModal();
+  });
 }
-$('open').onclick = async () => {
-  if (window.showOpenFilePicker) try { const [f] = await window.showOpenFilePicker({ types: [{ description: '地图文件', accept: { 'application/json': ['.json'] } }] }); return openText(await (await f.getFile()).text(), f); } catch (e) { if (e.name === 'AbortError') return; }
+async function openText(t, name, file) {
+  flushNames(); flush(); let d; try { d = readDoc(t); } catch (e) { rebuild(); return say(e.message, true); }
+  delete d.savedAt; const old = DB.docs[d.id], id = d.id;
+  if (old && JSON.stringify(old) === JSON.stringify(d)) { if (file) FILES.set(id, file); META[id].file = name; META[id].sum = sumOf(JSON.stringify(d)); if (id === DB.cur) rebuild(); else show(id); inFile(id, name); return say(`${d.name} 已经在这里了，内容一样`); }
+  if (old) {
+    const v = await ask(`“${old.name}”已经在这里了`, `文件里的“${d.name}”是同一张图，但内容不一样。换掉以后还可以撤销。`, ['换掉这张', '另存一张', '先不打开']);
+    if (v === 0) { if (DB.cur !== id) show(id); edit(o => { for (const k in o) delete o[k]; Object.assign(o, d); }); if (file) FILES.set(id, file); inFile(id, name); return say(`${d.name} 换成了文件里的内容`, false, ['撤销', () => step('u', 'r')]); }
+    if (v !== 1) return rebuild();
+    d.id = newId(); d.name = uniq(d.name);
+  }
+  addDoc(d, name); if (file) FILES.set(d.id, file); say(`已打开 ${d.name}`);
+}
+async function openFile() {
+  if (window.showOpenFilePicker) try { const [f] = await window.showOpenFilePicker({ types: [{ description: '地图文件', accept: { 'application/json': ['.json'] } }] }); return openText(await (await f.getFile()).text(), f.name, f); } catch (e) { if (e.name === 'AbortError') return; }
   $('file').click();
-};
-$('file').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) openText(await f.text()); };
+}
+$('file').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) openText(await f.text(), f.name); };
+// ---------- 我的地图 ----------
+const when = t => { if (!t) return '以前存的'; const m = (Date.now() - t) / 6e4, d = new Date(t); return m < 1 ? '刚刚改过' : m < 60 ? `${m | 0} 分钟前改过` : `${d.toDateString() === new Date().toDateString() ? '今天' : `${d.getMonth() + 1} 月 ${d.getDate()} 日`} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')} 改过`; };
+function mapsUI() {
+  const o = $('maps'); if (o.hidden) return;
+  const L = Object.values(DB.docs).sort((a, b) => META[b.id].t - META[a.id].t);
+  o.innerHTML = `<section><h2>我的地图</h2>${L.map(d => `<div class="map${d.id === DB.cur ? ' on' : ''}"><button data-go="${d.id}"${d.id === DB.cur ? ' aria-current="true"' : ''}><canvas width="128" height="108"></canvas><span><b>${esc(d.name)}</b><small>${when(META[d.id].t)}</small><small>${esc(fileState(d.id))}</small></span></button><div class="row"><button class="quiet" data-ren="${d.id}">改名</button><button class="quiet" data-dup="${d.id}">复制</button><button class="quiet del" data-rm="${d.id}">删除</button></div></div>`).join('')}</section>
+<section><h2>新建一张</h2><div class="row"><button id="new">空白图</button>${Object.keys(MAPS).filter(k => k !== 'edit' && !MAPS[k].cand).map(k => `<button data-from="${k}">从${esc(MAPS[k].name)}改</button>`).join('')}<button id="open">打开文件</button></div><p class="mute" style="margin:10px 0 0">改动会自动留在这个浏览器里。换电脑、发给别人，或者怕丢，就保存成文件。</p></section>`;
+  o.querySelectorAll('canvas').forEach((c, i) => { const q = c.getContext('2d'), d = L[i]; for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) { const t = d.rows[y][x]; let edge = false; if (t === '#') for (const [dx, dy] of N8) { const r = d.rows[y + dy]; if (r && r[x + dx] && r[x + dx] !== '#') edge = true; } q.fillStyle = t === '#' ? (edge ? '#3b7680' : '#0d2b32') : t === 'x' ? '#a06c3f' : t === '-' ? '#9c8059' : '#e4d3b1'; q.fillRect(x * 2, y * 2, 2, 2); } });
+}
+function pop(id, on) { for (const [p, b] of [['maps', 'here'], ['menu', 'more']]) { const v = p === id && on; $(p).hidden = !v; $(b).setAttribute('aria-expanded', v); } if (on) $(id).style.top = narrow.matches ? $(id === 'maps' ? 'here' : 'more').getBoundingClientRect().bottom + scrollY + 8 + 'px' : ''; if (on && id === 'maps') mapsUI(); }
+function removeDoc(id) {
+  flushNames(); flush(); const d = DB.docs[id], m = META[id], h = HIST[id], f = FILES.get(id);
+  for (const o of [DB.docs, META, HIST, LAST]) delete o[id]; FILES.delete(id); try { localStorage.removeItem(KEY + 'doc:' + id); } catch (e) { /* 没有存档 */ }
+  if (DB.cur === id) { DB.cur = Object.keys(DB.docs).sort((a, b) => META[b].t - META[a].t)[0]; if (!DB.cur) { const n = blankDoc('新地图'); DB.docs[n.id] = n; META[n.id] = { t: Date.now(), file: '', sum: '' }; DB.cur = n.id; } reset(); }
+  mapsUI(); say(`删掉了 ${d.name}`, false, ['撤销删除', () => { flush(); DB.docs[id] = d; META[id] = m; LAST[id] = ''; if (h) HIST[id] = h; if (f) FILES.set(id, f); DB.cur = id; reset(); mapsUI(); }]);
+}
 $('save').onclick = saveFile;
 $('copy').onclick = () => { flushNames(); try { navigator.clipboard.writeText(text()).then(() => say('已复制整张地图，可以直接贴到对话里'), () => say('浏览器不让复制，请用保存成文件', true)); } catch (e) { say('浏览器不让复制，请用保存成文件', true); } };
-$('docs').onchange = e => { DB.cur = e.target.value; reset(); };
 $('dname').onchange = e => { const v = e.target.value.trim(); if (v) edit(d => { d.name = v; }); else e.target.value = doc().name; };
 $('ddesc').onchange = e => edit(d => { d.desc = e.target.value.trim(); });
 const jump = p => { spot = p; view = { s: 2, x: 0, y: 0 }; paint(); view.x = -(p.x - MW / 2) * fs0(); view.y = -(p.y - MH / 2) * fs0(); draw(); };
-let delAsk = 0;
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const q = b.dataset;
-  if (b.id !== 'del' && delAsk) { delAsk = 0; $('del').textContent = '删掉这张'; }
   if (q.mode) { S.mode = q.mode; pick = null; over = null; panel(); draw(); }
   else if (q.t) { S.t = q.t; panel(); } else if (q.shape) { S.shape = q.shape; panel(); } else if (q.size) { S.size = +q.size; panel(); }
   else if (q.zone !== undefined) { S.zone = q.zone; panel(); } else if (q.box) { S.box = q.box; panel(); } else if (q.look) { S.look = q.look; panel(); }
@@ -365,17 +452,19 @@ document.addEventListener('click', e => {
   else if (q.l) { S.on[q.l] = S.on[q.l] ? 0 : 1; navNow(); layers(); draw(); }
   else if (q.mir) { edit(d => mirror(d, q.mir === 'w')); say(doc().auto ? '已复制过去，关键点会重新推算' : '已复制过去，关键点没有动'); }
   else if (q.del) { const p = q.del.split('.'), i = +p.pop(); edit(d => { getAt(d, p.join('.')).splice(i, 1); if (p[0] !== 'front') dropMan(d, p.join('.') + '.'); }); }
-  else if (q.from) addDoc(fromGame(q.from, MAPS[q.from].name + '（副本）'));
+  else if (b.id === 'here') pop('maps', $('maps').hidden); else if (b.id === 'more') pop('menu', $('menu').hidden); else if (b.id === 'open') openFile();
+  else if (q.go) { if (q.go !== DB.cur) show(q.go); pop(); } else if (q.rm) removeDoc(q.rm); else if (q.ren) { if (q.ren !== DB.cur) show(q.ren); pop(); $('dname').focus(); $('dname').select(); }
+  else if (q.from) { addDoc(fromGame(q.from, uniq(MAPS[q.from].name))); pop(); }
   else if (q.chk) { const c = chk[q.chk]; jump(c.at); }
   else if (b.id === 'fillz') { let n = 0; edit(d => { n = fillZones(d); }); say(`${n} 格归到了最近的区域`); }
   else if (b.id === 'auto1') backToAuto(pick); else if (b.id === 'autoall') backToAuto();
   else if (b.id === 'clr') { smk = []; fire = []; panel(); draw(); }
-  else if (b.id === 'new') { addDoc(blankDoc('新地图')); S.mode = 'terrain'; S.t = '.'; panel(); say('先用“地面”挖出路和包点，再去刷区域'); }
-  else if (b.id === 'dup') { const d = copy(doc()); d.id = newId(); d.name = (d.name + ' 2').slice(0, 20); addDoc(d); }
-  else if (b.id === 'del') { if (!delAsk) { delAsk = 1; b.textContent = '再点一次，删了找不回'; } else { delAsk = 0; b.textContent = '删掉这张'; delete DB.docs[DB.cur]; delete HIST[DB.cur]; FILES.delete(DB.cur); DB.cur = Object.keys(DB.docs)[0]; if (!DB.cur) { const d = blankDoc('新地图'); DB.docs[d.id] = d; DB.cur = d.id; } reset(); } }
+  else if (b.id === 'new') { addDoc(blankDoc(uniq('新地图'))); S.mode = 'terrain'; S.t = '.'; panel(); pop(); say('先用“地面”挖出路和包点，再去刷区域'); }
+  else if (q.dup) { flushNames(); const d = copy(DB.docs[q.dup]); d.id = newId(); d.name = uniq(d.name); addDoc(d); mapsUI(); say(`复制成了 ${d.name}`); }
   else if (b.id === 'undo') step('u', 'r'); else if (b.id === 'redo') step('r', 'u'); else if (b.id === 'fit') { view = { s: 1, x: 0, y: 0 }; draw(); }
   if (!q.chk) keep();
 });
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#maps,#menu,#here,#more,#toast')) pop(); }, true);
 document.addEventListener('change', e => {
   const q = e.target.dataset, v = e.target.value.trim(); if (!q.zn && !q.gn) return;
   if (!v) return panel();
@@ -389,9 +478,27 @@ addEventListener('keydown', e => {
   else if (c && k === 'z') { e.preventDefault(); if (e.shiftKey) step('r', 'u'); else step('u', 'r'); }
   else if (c && k === 'y') { e.preventDefault(); step('r', 'u'); }
   else if (e.code === 'Space' && e.target.tagName !== 'BUTTON') { e.preventDefault(); space = true; cv.style.cursor = 'grab'; }
-  else if (e.key === 'Escape' && drag) drop(false);
+  else if (e.key === 'Escape') { if (drag) drop(false); else pop(); }
 });
 addEventListener('keyup', e => { if (e.code === 'Space') { space = false; cv.style.cursor = ''; } });
 addEventListener('blur', () => { space = false; cv.style.cursor = ''; });
-new ResizeObserver(() => draw()).observe($('wrap'));
+// 玻璃边缘的折射：按每块板的大小画一张位移图，越靠边偏得越多。只有 Chromium 会照这个滤镜画背景，别的浏览器只有模糊
+const lensOn = !!(navigator.userAgentData && navigator.userAgentData.brands.some(b => b.brand === 'Chromium'));
+function lens(el) {
+  const w = el.offsetWidth, h = el.offsetHeight, R = 20, B = 22, id = 'lens-' + (el.id || 'top'); if (!lensOn || !w || !h || el.dataset.l === w + 'x' + h) return; el.dataset.l = w + 'x' + h;
+  const c = document.createElement('canvas'), q = c.getContext('2d'); c.width = w; c.height = h; const im = q.createImageData(w, h), D4 = im.data;
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
+    const px = x + 0.5 - w / 2, py = y + 0.5 - h / 2, ax = Math.abs(px) - (w / 2 - R), ay = Math.abs(py) - (h / 2 - R), out = Math.hypot(Math.max(ax, 0), Math.max(ay, 0)), dist = R - out - Math.min(Math.max(ax, ay), 0);
+    let nx = 0, ny = 0; if (dist < B) { const m = (1 - Math.max(dist, 0) / B) ** 2; if (ax > 0 && ay > 0) { nx = ax / out * m; ny = ay / out * m; } else if (ax > ay) nx = m; else ny = m; }
+    D4[i] = 128 - 127 * nx * Math.sign(px); D4[i + 1] = 128 - 127 * ny * Math.sign(py); D4[i + 2] = 128; D4[i + 3] = 255;
+  }
+  q.putImageData(im, 0, 0); let f = $(id); if (!f) { f = document.createElementNS('http://www.w3.org/2000/svg', 'filter'); f.id = id; $('lenses').append(f); }
+  for (const [k, v] of [['x', 0], ['y', 0], ['width', w], ['height', h], ['filterUnits', 'userSpaceOnUse'], ['color-interpolation-filters', 'sRGB']]) f.setAttribute(k, v);
+  f.innerHTML = `<feImage href="${c.toDataURL()}" x="0" y="0" width="${w}" height="${h}" result="m"/><feDisplacementMap in="SourceGraphic" in2="m" scale="58" xChannelSelector="R" yChannelSelector="G"/>`;
+  el.style.setProperty('--lens', `url(#${id})`); el.style.setProperty('--blur', '9px');
+}
+const glassRO = new ResizeObserver(L => { for (const o of L) lens(o.target); draw(); });
+for (const e of document.querySelectorAll('header,#left,#right,#say')) glassRO.observe(e);
+const wrapRO = new ResizeObserver(() => { thumbs2(); draw(); }); wrapRO.observe($('wrap'));
+function thumbs2() { for (const t of document.querySelectorAll('.thumb')) t.remove(); for (const k in WAS) delete WAS[k]; thumbs(); }
 rebuild();
