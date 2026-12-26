@@ -47,25 +47,30 @@ function arrive() { // 双方跑到每一格的秒数
   run(ATK_SPAWN, a); run(DEF_SPAWN, d);
   return { a, d };
 }
-function checkMap() {
-  const err = [], T = zoneTiles();
-  const seen = new Uint8Array(MW * MH), q = [(ATK_SPAWN[0].y | 0) * MW + (ATK_SPAWN[0].x | 0)]; seen[q[0]] = 1;
+// 地形和参考点的问题，每条带一个位置（编辑器里点一下能跳过去）
+function mapProblems(cs) {
+  const out = [], add = (t, at) => out.push({ t, at }), cell = i => P(i % MW + 0.5, ((i / MW) | 0) + 0.5);
+  const seen = new Uint8Array(MW * MH), q = [];
+  if (ATK_SPAWN.length && walkP(ATK_SPAWN[0].x, ATK_SPAWN[0].y)) { q.push((ATK_SPAWN[0].y | 0) * MW + (ATK_SPAWN[0].x | 0)); seen[q[0]] = 1; }
   for (let h = 0; h < q.length; h++) for (const o of [1, -1, MW, -MW]) { const j = q[h] + o; if (grid[j] === T_FLOOR && !seen[j]) { seen[j] = 1; q.push(j); } }
-  let cut = 0, noZone = 0;
-  for (let i = 0; i < seen.length; i++) if (grid[i] === T_FLOOR) { if (!seen[i]) cut++; if (zoneOf[i] < 0) noZone++; }
-  if (cut) err.push(`${cut} 格地面走不到`);
-  if (noZone) err.push(`${noZone} 格地面没有区域名`);
+  const cut = [], noZone = [];
+  for (let i = 0; i < seen.length; i++) if (grid[i] === T_FLOOR) { if (!seen[i]) cut.push(i); if (zoneOf[i] < 0) noZone.push(i); }
+  if (cut.length) add(`${cut.length} 格地面走不到`, cell(cut[0]));
+  if (noZone.length) add(`${noZone.length} 格地面没有区域名`, cell(noZone[0]));
   const pts = [['中路口', MID.choke], ['中路前顶', MID.forward.pos], ...ATK_SPAWN.map((p, i) => ['攻方出生' + i, p]), ...DEF_SPAWN.map((p, i) => ['守方出生' + i, p])];
   for (const k in CONTROL) pts.push(['控图 ' + k, CONTROL[k].pos]);
   for (const s of ['atk', 'def']) SAVE_SPOTS[s].forEach((p, i) => pts.push(['保枪 ' + s + i, p]));
-  for (const k in MAP.nav.defSpawnFor) MAP.nav.defSpawnFor[k].forEach((p, i) => pts.push([`守方开局 ${k}${i}`, P(p[0], p[1])]));
+  if (MAP.nav) for (const k in MAP.nav.defSpawnFor) MAP.nav.defSpawnFor[k].forEach((p, i) => pts.push([`守方开局 ${k}${i}`, P(p[0], p[1])]));
   for (const k of ['A', 'B']) {
     const S = SITES[k];
     pts.push([k + ' 中心', S.center], [k + ' 前顶', S.forward.pos], [k + ' 后口烟', S.smokes.back], [k + ' 小道烟', S.smokes.link], ...S.retake.map((p, i) => [`${k} 回防${i}`, p]), ...S.plantSpots.map((p, i) => [`${k} 下包点${i}`, p]));
     for (const e of ['main', 'link']) for (const f of ['choke', 'staging', 'flash', 'defSmoke']) pts.push([`${k} ${e} ${f}`, S.entries[e][f]]);
   }
-  for (const [n, p] of pts) if (!walkP(p.x, p.y)) err.push(`${n} (${p.x}, ${p.y}) 不能站人`);
-  const cs = crossSight(T);
-  for (const c of cs) if (c.bad) err.push(`${ZONES[ZK[c.a]].n} ↔ ${ZONES[ZK[c.b]].n} 能互相看到：${(c.fa * 100).toFixed(0)}% / ${(c.fb * 100).toFixed(0)}% 的格子，最远 ${c.mx.toFixed(0)}`);
-  return { err, T, cs };
+  for (const [n, p] of pts) if (!walkP(p.x, p.y)) add(`${n} (${p.x}, ${p.y}) 不能站人`, p);
+  for (const c of cs) if (c.bad) add(`${ZONES[ZK[c.a]].n} ↔ ${ZONES[ZK[c.b]].n} 能互相看到：${(c.fa * 100).toFixed(0)}% / ${(c.fb * 100).toFixed(0)}% 的格子，最远 ${c.mx.toFixed(0)}`, c.far[0]);
+  return out;
+}
+function checkMap() {
+  const T = zoneTiles(), cs = crossSight(T);
+  return { err: mapProblems(cs).map(o => o.t), T, cs };
 }

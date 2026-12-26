@@ -323,17 +323,21 @@ const MAPS = {
 let MAP = null, MAP_ID = '', MAP_NAME = '';
 const ZONES = [], ZK = {}, SITES = {}, MID = {}, ATK_SPAWN = [], DEF_SPAWN = [], CONTROL = {}, SAVE_SPOTS = {};
 const clearObj = o => { for (const k of Object.keys(o)) delete o[k]; };
+// 地图编辑器做的图用 rows / zoneRows 逐格写（各 54 行、每行 64 个字）：地形见 ROW_CH，区域是 ZROW_CH 里的第几个字就是 zones 里的第几个
+const ROW_CH = '.#x-', ZROW_CH = '0123456789abcdefghijklmnopqrstuv';
 function applyMapData(id) {
   MAP_ID = MAPS[id] ? id : 'port'; MAP = MAPS[MAP_ID]; MAP_NAME = MAP.name;
   grid.fill(T_WALL); plantZ.fill(0); zoneOf.fill(-1); spawnZ.fill(0);
   for (const r of MAP.floors) carve(r[0], r[1], r[2], r[3]);
   for (const r of MAP.covers) carve(r[0], r[1], r[2], r[3], r[4]);
+  if (MAP.rows) MAP.rows.forEach((s, y) => { for (let x = 0; x < MW; x++) grid[y * MW + x] = ROW_CH.indexOf(s[x]); });
   markRect(plantZ, ...MAP.plant.A, 1); markRect(plantZ, ...MAP.plant.B, 2);
   markRect(spawnZ, ...MAP.spawnRects.atk, 1); markRect(spawnZ, ...MAP.spawnRects.def, 2);
   ZONES.length = 0; MAP.zones.forEach(z => ZONES.push({ ...z, r: z.r.slice() }));
   clearObj(ZK); ZONES.forEach((z, i) => { ZK[z.k] = i; });
   for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) {
     if (grid[y * MW + x] === T_WALL) continue;
+    if (MAP.zoneRows) { zoneOf[y * MW + x] = ZROW_CH.indexOf(MAP.zoneRows[y][x]); continue; }
     for (let i = 0; i < ZONES.length; i++) {
       const r = ZONES[i].r;
       if (x >= r[0] && x < r[2] && y >= r[1] && y < r[3]) { zoneOf[y * MW + x] = i; break; }

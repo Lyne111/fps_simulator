@@ -305,11 +305,12 @@ function genHolds(rects, target, minD, maxD, maxN, avoid = [], ctx = null) {
 // v13.4 过点架位：中路没人时，在包点 / 连廊里架住"从中路进连廊必经的那个点"；还能一直看到中路入口的排前面
 function genCrossHolds(k, avoid) {
   const S = SITES[k], E = S.entries.link, z = ZONES.find(q => q.k === S.approach.find(a => a.endsWith('link')));
+  const inZ = q => z.rag ? zoneAt(q.x, q.y) === z : inRect(q, z.r); // rag：编辑器里刷出来的不规则区域，r 只是外框
   // 从连廊口往中路走，走出连廊的第一步就是过点
   const pass = (findPath(E.choke, E.staging) || []).flatMap((q, i, a) => { if (!i) return [q]; const b = a[i - 1], n = Math.ceil(D(b, q)), o = []; for (let j = 1; j <= n; j++) o.push(P(lerp(b.x, q.x, j / n), lerp(b.y, q.y, j / n))); return o; })
-    .find(q => !inRect(q, z.r) && !inRect(q, S.rect) && D(q, E.choke) > 3);
+    .find(q => !inZ(q) && !inRect(q, S.rect) && D(q, E.choke) > 3);
   if (!pass) return [];
-  const list = genHolds([S.rect, z.r], pass, 4, 17, 14, avoid);
+  const list = genHolds([S.rect, z.r], pass, 4, 17, 14, avoid).filter(h => !z.rag || inRect(h, S.rect) || inZ(h));
   for (const h of list) { h.mid = losGrid(h.x, h.y, MID.choke.x, MID.choke.y); h.ent = 'link'; }
   return list.sort((a, b) => b.sc + (b.mid ? 1.5 : 0) - a.sc - (a.mid ? 1.5 : 0)).slice(0, 6);
 }

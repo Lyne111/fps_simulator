@@ -117,6 +117,7 @@ src/
 tools/
   mapcheck.js      检查地形（走得通、跨区视线、缺口、到达时间）
   sandbox/         地图沙盒：比较和修改候选地形，用的是游戏里的视线和路程算法
+  editor/          地图编辑器：改现有地图或从空白画新图，存成 .json 文件
   build.js          把 src 拼成 index.html
   test.js           无头批量测试，输出胜率等统计
   duel2.js          对枪场景表（校准架枪优势）
@@ -132,6 +133,9 @@ tools/
 ```bash
 # 改完 src 后重新生成 index.html
 node tools/build.js
+
+# 拼出地图编辑器 tools/editor/index.html，双击就能用
+node tools/editor/build.js
 
 # 批量模拟：场数 起始种子 地图(port=赤砂港 / mist=雾林站)
 node tools/test.js 30 501 port

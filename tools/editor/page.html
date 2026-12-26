@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>战术地图编辑器</title>
+<meta name="claude:search" content="战术射击对局模拟器的地图编辑器：新建地图或复制赤砂港、雾林站来改，画墙和箱子，刷区域，框包点、前点、缺口和出生区，拖动关键点，查看视野、到达时间和跨区视线，检查清单，存成地图文件。">
+<style>
+:root{color-scheme:dark;--bg:#0b2a30;--panel:#0a2227;--card:#10323a;--line:#1d4650;--ink:#eae3d6;--mute:#a3bcc0;--accent:#ff9d2e;--bad:#ff8a70}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "PingFang SC","Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;display:grid;grid-template:auto minmax(0,1fr)/280px minmax(0,1fr) 340px}
+button,input,textarea,select{font:inherit;color:inherit}
+header{grid-column:1/-1;padding:8px 16px;background:var(--panel);border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+h1{font-size:19px;margin:0}h2{font-size:15px;margin:0 0 8px}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+button{min-height:34px;padding:0 11px;border:1px solid var(--line);border-radius:5px;background:var(--card);cursor:pointer}
+button:hover{border-color:var(--mute)}
+button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#2a1600;font-weight:700}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:2px solid #fff;outline-offset:1px}
+input[type=text],select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:5px;min-height:34px;padding:4px 8px;width:100%}
+#left,#right{background:var(--panel);overflow-y:auto}
+#left{border-right:1px solid var(--line)}#right{border-left:1px solid var(--line)}
+section{padding:13px 16px;border-bottom:1px solid var(--line)}
+p{margin:0 0 8px}.mute{color:var(--mute);font-size:14px}
+#stage{position:relative;overflow:hidden;display:grid;grid-template-rows:minmax(0,1fr) auto}
+#wrap{position:relative;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+#say{padding:8px 16px;min-height:62px;background:var(--panel);border-top:1px solid var(--line)}
+.list{list-style:none;margin:0;padding:0}
+.list button{width:100%;text-align:left;padding:6px 10px;margin-bottom:4px;height:auto}
+.list .lv2{border-color:#8f3d2b;color:var(--bad)}
+.item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin-bottom:6px;align-items:center}
+.z{display:grid;grid-template-columns:18px minmax(0,1fr) minmax(0,1.1fr) 46px;gap:8px;align-items:center;margin-bottom:4px}
+.z i{width:18px;height:18px;border-radius:3px}.z small{color:var(--mute);text-align:right}
+.key{display:inline-block;width:11px;height:11px;border-radius:50%;margin:0 4px 0 0;vertical-align:-1px}
+#msg{color:var(--accent);min-height:22px}
+#msg.bad{color:var(--bad)}
+@media(max-width:1000px){html,body{height:auto}body{display:block}#stage{height:auto}#wrap{aspect-ratio:64/54}#left,#right{border:0}}
+</style>
+</head>
+<body>
+<header><h1>战术地图编辑器</h1><div class="row" id="modes" role="group" aria-label="现在要做什么"></div>
+  <div class="row"><button id="undo" title="Ctrl+Z">撤销</button><button id="redo" title="Ctrl+Y">重做</button><button id="fit">看全图</button></div><span id="msg" role="status"></span></header>
+<div id="left">
+  <section><h2>地图</h2>
+    <select id="docs" aria-label="正在编辑的地图"></select>
+    <p style="margin-top:8px"><input type="text" id="dname" aria-label="地图名" maxlength="20"></p>
+    <p><textarea id="ddesc" aria-label="一句话介绍" rows="2" maxlength="120" placeholder="一句话介绍，显示在游戏的地图按钮上"></textarea></p>
+    <div class="row"><button id="new">新建空白图</button><button data-from="port">复制赤砂港</button><button data-from="mist">复制雾林站</button><button id="dup">再存一份</button><button id="del">删掉这张</button></div>
+  </section>
+  <section><h2>文件</h2><div class="row"><button id="save" title="Ctrl+S">保存成文件</button><button id="open">打开文件</button><button id="copy">复制内容</button></div>
+    <p class="mute" style="margin-top:8px">改动会自动留在这个浏览器里。换电脑、发给别人或者怕丢，就存成文件。</p><input type="file" id="file" accept=".json,application/json" hidden></section>
+  <section><h2 id="chkT">检查</h2><ul class="list" id="chk"></ul></section>
+</div>
+<div id="stage"><div id="wrap"><canvas id="cv" tabindex="0" aria-label="地图俯视图，北在上，守方从北边出生，攻方从南边出生"></canvas></div><div id="say" aria-live="polite"></div></div>
+<div id="right"><section id="tool"></section><section><h2>图层</h2><div class="row" id="layers"></div><div class="mute" id="lnote" style="margin-top:8px"></div></section>
+  <section class="mute"><p>地图固定 64×54 格，守方在北、攻方在南。要有 A、B 两个包点，每个点一条大道、一条小道，再加中路，形状随便画。</p><p style="margin:0">滚轮放大缩小，按住中键或空格拖动画面，Ctrl+Z 撤销，Ctrl+Y 重做，Ctrl+S 保存成文件。</p></section></div>
+<script>
+{
+/*CODE*/
+}
+</script>
+</body>
+</html>
