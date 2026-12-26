@@ -1,11 +1,11 @@
 // 沙盒界面。地形、视线、路程都来自游戏源码，这里只画和改。
 const $ = i => document.getElementById(i), esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const NAMES = { port: '现状', jia: '甲', yi: '乙', bing: '丙' }, KEY = 'port-sandbox-1';
-const TOOLS = [['look', '看视野'], ['smoke', '放烟'], ['w', '画墙'], ['c', '画箱子'], ['l', '画矮墙'], ['f', '擦成地面']];
+const TOOLS = [['look', '看视野'], ['smoke', '放烟'], ['fire', '放火'], ['w', '画墙'], ['c', '画箱子'], ['l', '画矮墙'], ['f', '擦成地面']];
 const TT = { w: T_WALL, c: T_CRATE, l: T_LOW, f: T_FLOOR }, TN = ['地面', '墙', '箱子', '矮墙'];
 const LAYERS = [['names', '区域名'], ['gaps', '缺口'], ['contest', '必争区'], ['front', '前点暴露'], ['time', '谁先到'], ['cross', '跨区视线'], ['holds', '守方架位']];
 // st：每张图各自的改动（ops 是 [x0,y0,x1,y1,类型]）、缺口状态、手放的烟
-const fresh = () => ({ ops: [], redo: [], gap: {}, smk: [] });
+const fresh = () => ({ ops: [], redo: [], gap: {}, smk: [], fire: [] });
 let U = { id: 'jia', tool: 'look', on: { names: 1, gaps: 1, contest: 1, front: 1 }, note: '', st: {}, eye: null };
 try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && NAMES[s.id]) U = { ...U, ...s }; } catch (e) { /* 没有存档就用默认 */ }
 for (const k in NAMES) U.st[k] = { ...fresh(), ...(U.st[k] || {}) };
@@ -31,8 +31,9 @@ function rebuild() {
   refresh();
 }
 const smokes = () => { const st = S0(), o = st.smk.map(s => P(s[0], s[1])); for (const k of ['A', 'B']) for (const g of gapsNow[k]) if (st.gap[k + g.k] === 'smoke') o.push(g.at); return o; };
+const fires = () => S0().fire.map(s => P(s[0], s[1]));
 function refresh() {
-  const sm = smokes(); for (const k of ['A', 'B']) seenNow[k] = frontSeen(k, sm);
+  const sm = smokes(), fr = fires(); for (const k of ['A', 'B']) seenNow[k] = frontSeen(k, sm, fr);
   if (U.on.cross && !sight) sight = crossSight();
   if (U.on.holds && !holdsOk) { buildNav(); holdsOk = true; }
   panel(); draw(); keep();
@@ -69,6 +70,10 @@ function draw() {
   }
   if (U.on.front) for (const k of ['A', 'B']) { const bad = new Set(seenNow[k].seen); for (const q of seenNow[k].pl) { g.fillStyle = bad.has(q) ? '#d2371f' : '#1f7d57'; g.beginPath(); g.arc(q.x, q.y, 0.17, 0, 7); g.fill(); } }
   if (U.eye) drawEye(sm);
+  for (const m of fires()) {
+    for (let y = Math.floor(m.y - 3); y <= m.y + 3; y++) for (let x = Math.floor(m.x - 3); x <= m.x + 3; x++) if (x >= 0 && y >= 0 && x < MW && y < MH && grid[y * MW + x] !== T_WALL && D2(x + 0.5, y + 0.5, m.x, m.y) < UTIL.molly.r) { cell(x, y, 'rgba(232,74,20,.72)'); g.fillStyle = '#ffd05a'; g.beginPath(); g.moveTo(x + 0.5, y + 0.16); g.lineTo(x + 0.76, y + 0.8); g.lineTo(x + 0.24, y + 0.8); g.fill(); }
+    g.strokeStyle = '#8f2408'; g.lineWidth = 0.14; g.beginPath(); g.arc(m.x, m.y, UTIL.molly.r, 0, 7); g.stroke();
+  }
   for (const s of sm) { g.fillStyle = 'rgba(214,226,236,.9)'; g.beginPath(); g.arc(s.x, s.y, UTIL.smoke.r * 0.9, 0, 7); g.fill(); g.strokeStyle = '#7f98a6'; g.lineWidth = 0.1; g.stroke(); }
   if (U.on.contest) for (const c of MAP.contest || []) { g.strokeStyle = '#b0177a'; g.lineWidth = 0.28; g.setLineDash([0.9, 0.5]); g.strokeRect(...c.r.slice(0, 2), c.r[2] - c.r[0], c.r[3] - c.r[1]); g.setLineDash([]); }
   if (U.on.cross) for (const c of sight) { if (!c.bad && c.pr < 0.003) continue; g.strokeStyle = c.bad ? 'rgba(214,40,24,.9)' : 'rgba(30,80,90,.45)'; g.lineWidth = c.bad ? 0.22 : 0.09; g.beginPath(); g.moveTo(c.far[0].x, c.far[0].y); g.lineTo(c.far[1].x, c.far[1].y); g.stroke(); }
@@ -111,10 +116,10 @@ function panel() {
     const s = st.gap[k + q.k] || 'open';
     return `<div class="gap"><div>${q.k} ${q.name}<small>${q.use}</small></div><div class="seg">${[['open', '敞开'], ['smoke', '封烟'], ...(q.wall ? [['wall', '砌死']] : [])].map(([v, n]) => `<button data-g="${k + q.k}" data-v="${v}" aria-pressed="${s === v}" aria-label="${k} 点${q.name}${n}">${n}</button>`).join('')}</div></div>`;
   }).join('')).join('');
-  $('lnote').textContent = [U.on.front && '前点暴露：红点会被看到，绿点安全。', U.on.time && '谁先到：橙色攻方先到，蓝色守方先到，紫红色相差不到 1.2 秒。按从出生点跑过去算；实际开局守方还会提前站到靠近架点的位置。', U.on.holds && '守方架位由游戏自动算出：红色前点，蓝色后点，绿色过点，灰色裸位。', U.on.cross && '跨区视线：红线是不相邻却能互相看穿的区域，细线是只露出一条缝的。'].filter(Boolean).join('');
+  $('lnote').textContent = [U.on.front && '前点暴露：红点会被看到，绿点安全；烟挡视线，火里的枪位不算。', U.on.time && '谁先到：橙色攻方先到，蓝色守方先到，紫红色相差不到 1.2 秒。按从出生点跑过去算；实际开局守方还会提前站到靠近架点的位置。', U.on.holds && '守方架位由游戏自动算出：红色前点，蓝色后点，绿色过点，灰色裸位。', U.on.cross && '跨区视线：红线是不相邻却能互相看穿的区域，细线是只露出一条缝的。'].filter(Boolean).join('');
   $('lines').innerHTML = U.on.cross ? (sight.some(c => c.bad) ? '<ul>' + sight.filter(c => c.bad).map(c => `<li>${ZONES[ZK[c.a]].n} 和 ${ZONES[ZK[c.b]].n}，最远 ${c.mx.toFixed(0)} 格</li>`).join('') + '</ul>' : '<p>没有互相看穿的区域。</p>') : '';
-  $('tnote').textContent = U.tool === 'look' ? '虚线圈是跑步声能听到的范围，墙挡不住声音。' : U.tool === 'smoke' ? '点一下放一颗，点已有的烟就收掉。大小和游戏里一样。' : '按住拖出一块长方形。改完各图层会马上重算。';
-  $('undo').disabled = !st.ops.length; $('redo').disabled = !st.redo.length; $('wipe').disabled = !st.ops.length && !st.smk.length && !Object.keys(st.gap).length;
+  $('tnote').textContent = U.tool === 'look' ? '虚线圈是跑步声能听到的范围，墙挡不住声音。' : U.tool === 'smoke' ? '点一下放一颗，点已有的烟就收掉。大小和游戏里一样。' : U.tool === 'fire' ? `点一下放一颗，点已有的火就收掉。火烧 ${UTIL.molly.dur} 秒，圈里站不了人，所以那里的枪位不再算进前点暴露；火不挡视线。` : '按住拖出一块长方形。改完各图层会马上重算。';
+  $('undo').disabled = !st.ops.length; $('redo').disabled = !st.redo.length; $('wipe').disabled = !st.ops.length && !st.smk.length && !st.fire.length && !Object.keys(st.gap).length;
   $('why').innerHTML = (MAP.why || [['现状', '这张图没有写用途，正好说明为什么要重做']]).map(([a, b]) => `<li><b>${a}</b>：${b}</li>`).join('');
   $('out').value = report(); cv.classList.toggle('edit', U.tool.length === 1);
 }
@@ -123,9 +128,10 @@ function report() {
   if (U.note.trim()) L.push('想法：' + U.note.trim());
   for (const id in NAMES) {
     const s = U.st[id], gp = Object.entries(s.gap).filter(([, v]) => G2[v]);
-    if (!s.ops.length && !gp.length) continue;
+    if (!s.ops.length && !gp.length && !s.smk.length && !s.fire.length) continue;
     L.push(`--- ${NAMES[id]} 的改动（${id}）`);
     if (gp.length) L.push('缺口：' + gp.map(([k, v]) => k + G2[v]).join('，'));
+    for (const [n, q] of [['烟', s.smk], ['火', s.fire]]) if (q.length) L.push(`${n}：` + q.map(o => `(${o[0]}, ${o[1]})`).join(' '));
     for (const o of s.ops) L.push(`[${o.slice(0, 4).join(', ')}] ${TN[o[4]]}`);
   }
   return L.join('\n');
@@ -146,7 +152,7 @@ cv.addEventListener('pointerdown', e => {
   if (e.button) return;
   const p = at(e);
   if (U.tool === 'look') { setEye(p); drag = null; cv.dataset.look = '1'; }
-  else if (U.tool === 'smoke') { const L = S0().smk, i = L.findIndex(s => D2(s[0], s[1], p.x, p.y) < UTIL.smoke.r); if (i >= 0) L.splice(i, 1); else L.push([+p.x.toFixed(1), +p.y.toFixed(1)]); refresh(); sayEye(); }
+  else if (U.tool === 'smoke' || U.tool === 'fire') { const f = U.tool === 'fire', L = f ? S0().fire : S0().smk, i = L.findIndex(s => D2(s[0], s[1], p.x, p.y) < (f ? UTIL.molly.r : UTIL.smoke.r)); if (i >= 0) L.splice(i, 1); else L.push([+p.x.toFixed(1), +p.y.toFixed(1)]); refresh(); sayEye(); }
   else { drag = { a: p, b: p }; cv.setPointerCapture(e.pointerId); draw(); }
 });
 cv.addEventListener('pointermove', e => { if (drag) { drag.b = at(e); draw(); } else if (cv.dataset.look && e.buttons && e.pointerType === 'mouse') setEye(at(e)); });
