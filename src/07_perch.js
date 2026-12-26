@@ -165,3 +165,29 @@ function perchTick(team) {
     sayOnce(team, p, `我踩上矮墙看${z}`, 'self', 'perch' + p.id, 12);
   }
 }
+
+// ---- v16.2 对付踩在矮墙上的人：烧他脚下、闪他；没有道具就像原来一样退回掩体 ----
+// 只凭亲眼看到的：谁看见有人隔着箱子只露头，就报给队友（UP_TELL 秒后队友才知道）
+const UP_TELL = 0.7, UP_AGE = 7;
+function seeUp(p, e) {
+  if (!e.up || !headOnly(p, e)) return;
+  const L = G.upSeen = G.upSeen || [null, null], k = L[p.team];
+  if (!k || k.pc !== e.up || k.r !== G.round || G.time - k.t > UP_AGE) { L[p.team] = { pc: e.up, id: e.id, by: p.id, r: G.round, t: G.time, t0: G.time }; sayOnce(p.team, p, `${pcName(e.up)}矮墙上有人，只露个头`, 'info', 'up' + e.id, 8); G.v162.upSee = (G.v162.upSee || 0) + 1; }
+  else { k.t = G.time; k.id = e.id; }
+}
+// 进点时要看一眼的矮墙位：正对着大道口或小道口的
+const perchPts = site => PERCHES.filter(pc => ['main', 'link'].some(k => { const c = SITES[site].entries[k].choke; return D(pc, c) < 26 && perchCovers(pc, c) >= 0.5; })).map(pc => P(pc.x, pc.y));
+function upTick(team) {
+  const k = G.upSeen && G.upSeen[team], now = G.time;
+  if (!k || k.r !== G.round || k.did || now - k.t0 < UP_TELL) return;
+  const c = contactsOf(team, UP_AGE).find(q => q.id === k.id);
+  if (!byId(k.id).alive || now - k.t > UP_AGE || (c && D(c, k.pc) > 1.5)) { G.upSeen[team] = null; return; } // 死了、走了、太久没消息
+  const ps = alive(team).filter(p => !canSeeAnyEnemy(p) && now >= p.blindUntil && !p.utilReq.length && !p.saving && !p.planting && !p.defusing && !p.lurk && !stalled(p)), n = pcName(k.pc), V = G.v162, t0 = P(k.pc.x, k.pc.y);
+  const done = (p, how, why, say1) => { k.did = true; V[how] = (V[how] || 0) + 1; sayOnce(team, p, say1, 'self', 'upgo' + p.id, 6); log(`${p.name}：${n} 矮墙上有人，隔着箱子只露头，正面不好打 → ${why}`, 'call', team); };
+  const by = byId(k.by), near = ps.filter(p => D(p, t0) < 28);
+  // 烧他脚下：站不住只能下来
+  const mo = near.find(p => p.util.molly > 0 && !(p.team === G.atk && G.spike.state !== 'planted' && G.brains[team].phase !== 'exec') && !utilClash(p, { type: 'molly', at: k.pc.foot }));
+  if (mo) { reqUtil(mo, 'molly', P(k.pc.foot.x, k.pc.foot.y), now); return done(mo, 'upMo', '烧他脚下，逼他下来', `我烧${n}矮墙`); }
+  const fl = near.find(p => p.util.flash > 0 && matesOf(p).concat(p).some(m => D(m, t0) < 18)), at = fl && flashSpot(fl, [t0], by.alive ? by : fl);
+  if (at) { reqUtil(fl, 'flash', at, now); return done(fl, 'upFl', '先闪他，再拉出去打', `我闪${n}矮墙`); }
+}

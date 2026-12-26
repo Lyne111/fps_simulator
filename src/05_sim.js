@@ -561,6 +561,7 @@ function utilStep() {
     for (const e of G.players) {
       if (!e.alive || e.team === w.team) continue;
       if (segDist(e.x, e.y, w.a.x, w.a.y, w.b.x, w.b.y) < 0.45) {
+        G.v162[w.team === G.atk ? 'wHit' : 'wHitD'] = (G.v162[w.team === G.atk ? 'wHit' : 'wHitD'] || 0) + 1;
         w.on = false; e.slowUntil = G.time + 1.6; e.revealedUntil = G.time + 2;
         reportContact(w.team, e, 'wire');
         for (const m of alive(e.team)) if (D(m, e) < 6) reportContact(w.team, m, 'wire');

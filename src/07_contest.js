@@ -205,8 +205,9 @@ function gapHolds(site) {
   return (GAP_HOLDS[site] = out);
 }
 const gapSmoked = (team, h) => G.smokes.some(s => s.team !== team && (s.on || G.time - s.t0 < 1.5) && segDist(s.x, s.y, h.x, h.y, h.aim.x, h.aim.y) < s.r * 0.9);
-function gapSpot(p, site, foes) {
-  return gapHolds(site).filter(h => freeSpot(p, h) && !gapSmoked(p.team, h) && !smokeCovers(h, p.team) && travelDist(p, h) < 18 && pathHidden(p, h, foes))
+// smoked：口都被烟封住时也算，站在烟后面守着，烟散了正好架住
+function gapSpot(p, site, foes, smoked = false) {
+  return gapHolds(site).filter(h => freeSpot(p, h) && gapSmoked(p.team, h) === smoked && !smokeCovers(h, p.team) && travelDist(p, h) < 18 && pathHidden(p, h, foes))
     .sort((a, b) => travelDist(p, a) - a.v * 4 - travelDist(p, b) + b.v * 4)[0] || null;
 }
 const inFrontOf = (p, site) => inRect(p, SITES[site].rect) && halfAt(p.x, p.y) === 'f';
@@ -225,13 +226,14 @@ function fallTick(br, team, ps) {
     const why = near >= M.length + 2 ? `至少来了 ${near} 人，前点守不住` : died && near >= M.length + 1 ? '前点的队友倒了，补不回来' : '';
     if (!why || (p.burn && G.time - p.burn.t < 1.5)) continue; // 刚被看到时转身就是背身送
     p.fbT = G.time;
-    const h = gapSpot(p, site, foes);
+    const h0 = gapSpot(p, site, foes), h = h0 || gapSpot(p, site, foes, true);
     if (!h) { G.v16.fbNo++; continue; }
+    if (!h0) G.v162.fbSm = (G.v162.fbSm || 0) + 1; // v16.2
     G.v16.fb++; G.rinfo.fb = true;
     p.order = null;
-    setTask(p, goTask(h, h.aim, `退到隔墙后 · 架${h.g.name}`, 'run', { fb: { site, g: h.g.k, t: G.time, quiet: G.time }, ent: 'main', hold: true, noCover: true }));
+    setTask(p, goTask(h, h.aim, `退到隔墙后 · ${h0 ? '架' : '守烟后的'}${h.g.name}`, 'run', { fb: { site, g: h.g.k, t: G.time, quiet: G.time }, ent: 'main', hold: true, noCover: true }));
     sayOnce(team, p, `${site}前点守不住，我退后点`, 'self', 'fall' + site, 6);
-    log(`${p.name} 在 ${site} 前点：${why} → 趁没被看到退到隔墙后面，架${h.g.name}`, 'call', team);
+    log(`${p.name} 在 ${site} 前点：${why} → 趁没被看到退到隔墙后面，${h0 ? `架${h.g.name}` : `${h.g.name}被烟封着，守在烟后面，等烟散`}`, 'call', team);
   }
 }
 // 已经退到后面的人：换口、回前点、和队友一起打回去

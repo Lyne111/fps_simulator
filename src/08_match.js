@@ -153,7 +153,7 @@ function step() {
     defenseTick(G.brains[1 - G.atk], 1 - G.atk);
     selfReadTick(G.brains[1 - G.atk], 1 - G.atk);
     supportTick(0); supportTick(1);
-    for (const t of [0, 1]) { saveTick(t); inferSavers(t); huntTick(t); blastTick(t); holdTick(t); numbersTick(t); giveTick(t); contestTick(t); perchTick(t); }
+    for (const t of [0, 1]) { saveTick(t); inferSavers(t); huntTick(t); blastTick(t); holdTick(t); numbersTick(t); giveTick(t); contestTick(t); upTick(t); wireTick(t); perchTick(t); }
     voiceStep();
   }
   visionStep();

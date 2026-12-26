@@ -137,6 +137,7 @@ console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回�
 { const v = res.v16, n = res.rounds.length, w = r => `${r[0]} 回合胜 ${(100 * r[1] / Math.max(1, r[0])).toFixed(0)}%`, q = Object.entries(v.ctQ).sort((a, b) => b[1] - a[1]).map(([k, c]) => `${k} ${c}`).join('、') || '无';
   console.log(`v16.0 争必争区 攻方去 ${v.ct.atk}（拿下 ${v.ctW.atk}） 守方去 ${v.ct.def}（拿下 ${v.ctW.def}）/${n} 回合  打赢来争的人 ${v.ctMet} 用道具 ${v.ctU} 看死角 ${v.ctLook} 拿下后听到消息 ${v.ctInfo}  攻方拿下 ${w(v.ctR.atkW)} 没拿下 ${w(v.ctR.atkL)}  守方拿下 ${w(v.ctR.defW)} 没拿下 ${w(v.ctR.defL)}  放弃：${q}`);
   console.log(`v16.0 退到隔墙后 ${v.fb} 人次（守方 ${w(v.fbR)}） 退不掉 ${v.fbNo} 换口 ${v.fbSw} 回前点 ${v.fbRet} 一起夺回 ${v.fbJoin}`); }
+{ const v = res.v162, n = k => v[k] || 0, pc = (a, b) => (100 * a / Math.max(1, b)).toFixed(0) + '%'; console.log(`v16.2 开打封口 ${n('seal')} 次（会被看到的地方 ${pc(n('f0'), n('seal'))} → 烟 ${pc(n('f1'), n('seal'))} → 加火 ${pc(n('f2'), n('seal'))}），补烟 ${n('re')}；火 烧缺口 ${n('fGap')} 烧近处的人 ${n('fNear')} 留着 ${n('fKeep')}；下包前阵亡 ${n('xd')}，倒在缺口枪线上 ${pc(n('xg'), n('xd'))}  退到隔墙后 ${res.v16.fb}（守烟后 ${n('fbSm')}）没退成 ${res.v16.fbNo}  看见矮墙上有人 ${n('upSee')}：闪 ${n('upFl')} 火 ${n('upMo')}  进攻方绊线 下包后 ${n('wPost')} 离开中路时 ${n('wGo')}，响 ${n('wHit')}`); }
 { const v = res.v161, l = o => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([k, c]) => `${k} ${c}`).join('、') || '无';
   console.log(`v16.1 踩上矮墙 ${v.up} 次，共站 ${Math.round(v.t)} 秒  用过的回合：${l(v.rd)}  在上面击杀 ${v.k} 阵亡 ${l(v.d)}  被打中头 ${v.hs} 穿箱子 ${v.box}  主动下来：${l(v.down)}`); }
 { const v = res.v13, M = res.matches.length, f = x => (x / M).toFixed(1);

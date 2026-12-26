@@ -571,7 +571,7 @@ function startExecute(br, team) {
   };
   syncG();
   br.exec = { order, goAt, nA: alive(team).length, nD: alive(1 - team).length };
-  G.clearPts[team] = CLEAR_PTS[br.site].slice();
+  G.clearPts[team] = CLEAR_PTS[br.site].concat(perchPts(br.site)); // v16.2 对着入口的矮墙也看一眼
   const gw = setGoal(br, team, ps);
   log(`进攻方开始进攻 ${br.site} 点（${mainGroup.length} 人走${S.entries.main.name}${linkGroup.length ? `，${linkGroup.length} 人走${S.entries.link.name}` : ''}），${gw ? `${gw}，只要前半，清完前半就下包` : '清完整个点再下包'}`, 'call', team);
   if (!br.goNow) voiceCall(team, br.lateCall === G.time ? `没时间了，直接进${br.site}` : `走，进${br.site}${gw ? '，只要前面' : ''}`);

@@ -247,6 +247,7 @@ function duelCall(p, e) {
   d.last = now;
   if (now < sp.ready || now - d.chk < 0.15) return d; // 还没反应过来
   d.chk = now;
+  if (e.up) seeUp(p, e);
   const ws = watchersOf(p), onMe = ws.includes(e), hurt = isHurt(p), must = mustFight(p, e);
   const edge = !onMe ? '他没看我' : now < e.blindUntil ? '他被闪了' : e.reloadUntil > now ? '他在换弹' : looksWeak(e) && !hurt ? '他残了' : '';
   // 已经决定收的，只有对方突然吃亏或必须打才改主意
