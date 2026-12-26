@@ -259,8 +259,16 @@ const addDoc = d => { flushNames(); DB.docs[d.id] = d; DB.cur = d.id; reset(); }
 const reset = () => { pick = null; eye = null; spot = null; smk = []; fire = []; view = { s: 1, x: 0, y: 0 }; chk = []; sight = []; rebuild(); };
 const flushNames = () => { const a = document.activeElement; if (a && a.blur && /^(INPUT|TEXTAREA)$/.test(a.tagName)) a.blur(); };
 const text = () => JSON.stringify({ ...doc(), savedAt: new Date().toISOString().slice(0, 10) }, null, 1);
+// 在 claude.ai 页面里打开时，存文件要走它给的下载接口；本地双击打开时没有这个
+let webSave = null; const onWeb = !!(window.claude && window.claude.use);
+if (onWeb) window.claude.use('downloads').then(v => { webSave = v; }, () => {});
 async function saveFile() {
   flushNames(); const id = DB.cur, name = (doc().name.replace(/[\\/:*?"<>|]/g, '').trim() || '地图') + '.json', body = text();
+  if (onWeb) {
+    if (!webSave) return say('这里现在存不了文件，请用“复制内容”', true);
+    try { await webSave.save({ filename: name, data: body }); say(`已保存 ${name}`); } catch (e) { say('没有存成。可以再试一次，或者用“复制内容”', true); }
+    return;
+  }
   if (window.showSaveFilePicker) try {
     let f = FILES.get(id); if (!f) { f = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: '地图文件', accept: { 'application/json': ['.json'] } }] }); FILES.set(id, f); }
     const w = await f.createWritable(); await w.write(body); await w.close(); return say(`已保存到 ${f.name}`);
