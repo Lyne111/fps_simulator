@@ -32,14 +32,51 @@ function postStat(br, ps) {
   br.ppStatR = G.round;
   G.v15.atN += ps.length; G.v15.atY += ps.filter(p => p.task && p.task.hold && D(p, p.task.pos) < 1.2).length;
 }
+// v15.7 听到烟里在拆、中间没有墙：对着包的位置打。只瞄包，不知道拆包的人蹲在哪一侧
+const SPAM_D = 16, SPAM_HIT = 0.35;
+function spamLine(p) {
+  const sp = G.spike, d = D(p, sp), w = WEAPONS[p.weapon];
+  return d < SPAM_D && d > 1.5 && !p.dry && p.mag + p.ammo >= w.mag * 0.3 && G.time >= p.blindUntil && losGrid(p.x, p.y, sp.x, sp.y) && smokeBlocks(p.x, p.y, sp.x, sp.y)
+    && !alive(p.team).some(q => q !== p && segDist(q.x, q.y, p.x, p.y, sp.x, sp.y) < 0.8);
+}
+// 返回这一拍负责打烟的人（最多两个）；一个人时拆过半就不打了，直接过去
+function spamTick(br, ps, list) {
+  const sp = G.spike, left = RULES.defuseTime - sp.defProg, k = sp.defuser + ':' + G.round;
+  if (ps.length === 1 && sp.defProg >= RULES.defuseHalf && runT(ps[0], sp) < left - 0.3) return [];
+  const L = list.filter(spamLine).sort((a, b) => (b.task && b.task.stop === 'spam') - (a.task && a.task.stop === 'spam') || D(a, sp) - D(b, sp)).slice(0, 2);
+  for (const p of L) {
+    if (!(p.task && p.task.stop === 'spam')) setTask(p, goTask(P(p.x, p.y), sp, '对着烟里的包打', 'walk', { stop: 'spam', hold: true, noCover: true }));
+    if (G.time < (p.bfNext || 0) || p.reloadUntil || p.mag <= 0) continue;
+    p.bf = { c: P(sp.x, sp.y), id: sp.defuser, until: G.time + 0.8, bomb: true };
+    p.bfNext = G.time + 1.2; G.v15.spB++;
+    if (p.spamK === k) continue;
+    p.spamK = k; G.v15.spN++;
+    sayOnce(p.team, p, '烟里在拆，我对着包打', 'spike', 'spam', 8);
+    log(`${p.name} 听到烟里在拆包，中间没有墙 → 对着包的位置打`, 'call', p.team);
+  }
+  return L;
+}
+// 拆包的人在烟里挨了打（src = 枪声的方向）：血不多、时间够重来就先挪开；不然硬拆
+function defuseHurt(p, src) {
+  const g = G.spike.defProg, half = RULES.defuseHalf, left = spikeLeft(), again = RULES.defuseTime - (g >= half ? half : 0) + 4.5;
+  const why = defuseCommit(p) ? '马上就拆好了' : left <= again ? '停了就没时间重来' : g > half - 1 && g < half && p.hp > 35 ? '再一下就过半了' : p.hp >= 70 ? '血还够' : '';
+  if (why) { if (p.dfHurtK !== G.round) { p.dfHurtK = G.round; log(`${p.name} 拆包时烟里挨打，${why} → 接着拆`, 'call', p.team); } return; }
+  const q = dropHide(p, [src], p, [], 5);
+  stopDefuse(p); G.v15.spStop++;
+  p.dfDodge = { q: q || P(p.x, p.y), until: G.time + 1.8 };
+  sayOnce(p.team, p, '他们在打烟，我先挪一下', 'spike', 'dfhurt', 8);
+  log(`${p.name} 拆包时烟里挨打，只剩 ${Math.round(p.hp)} 血、时间还够 → 先挪开，等枪声停了再拆`, 'call', p.team);
+}
 // 刚碰一下包就停手的（骗人）不追出去；拆到一半以前最多两个人动，其他人继续看着路口
 function stopDefuseTick(br, ps) {
   const sp = G.spike, half = sp.defProg >= RULES.defuseHalf;
   const on = ps.filter(p => p.task && p.task.stop), used = on.map(p => p.task.pos);
   const list = ps.filter(p => !p.blastEsc && !canSeeAnyEnemy(p) && G.time - (p.defuseHeard || -99) > 0.6).sort((a, b) => D(a, sp) - D(b, sp));
+  const sm = spamTick(br, ps, list);
   let n = on.length;
   for (const p of list) {
-    if (p.task && p.task.stop) {
+    if (sm.includes(p)) continue;
+    if (p.task && p.task.stop && p.task.stop !== 'spam') {
       // 到了位置还是没看到人：直接过去
       if (p.task.stop === 'spot' && D(p, p.task.pos) < 0.6) { if (!p.stopT) p.stopT = G.time; if (G.time - p.stopT > 0.5) setTask(p, goTask(sp, sp, '打断拆包', 'run', { stop: 'bomb', noCover: true })); }
       continue;

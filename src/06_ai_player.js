@@ -536,10 +536,14 @@ function playerUpdate(p) {
         }
         // 准星对着闪光来的方向，复明时就是架枪状态
         if (p.blindFrom) wantAim = ang(p, p.blindFrom);
-      } else if (p.bf && now < p.bf.until) {
+      } else if (p.dfDodge && now < p.dfDodge.until && G.spike.state === 'planted') {
+        // v15.7 拆包时烟里挨打：先躲开那条枪线
+        if (D(p, p.dfDodge.q) > 0.3) { moveTo = p.dfDodge.q; mode = 'run'; }
+        p.intent = '拆包挨打，先挪开';
+      } else if (p.bf && now < p.bf.until && !(p.bf.bomb && G.spike.defuser == null)) {
         // 听声打烟：对着烟里脚步的位置扫一小串
-        wantAim = ang(p, p.bf.c); p.intent = '对烟里的脚步开枪';
-        if (now >= (p.nextShot || 0) && p.mag > 0 && !p.reloadUntil) fireBlind(p, p.bf.c);
+        wantAim = ang(p, p.bf.c); p.intent = p.bf.bomb ? '对着烟里的包打' : '对烟里的脚步开枪';
+        if (now >= (p.nextShot || 0) && (!p.bf.bomb || Math.abs(adiff(p.aim, wantAim)) < 0.16) && p.mag > 0 && !p.reloadUntil) fireBlind(p, p.bf.c);
       } else {
         // 听到烟里有跑步声：架着的人可能直接打提前枪
         if (p.speed < 0.5 && p.mag > 3 && !p.reloadUntil && p.ammo >= w.mag) {

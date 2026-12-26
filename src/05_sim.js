@@ -246,12 +246,13 @@ function fireBlind(p, c) {
   p.lastShotT = G.time; p.nextShot = G.time + 1 / w.rate; p.mag--;
   if (p.mag <= 0) startReload(p);
   noise(p, 45, 'shot', p.spray === 0);
-  const e = byId(p.bf.id);
+  const e = byId(p.bf.id), bomb = !!p.bf.bomb;
   let hit = false;
   if (e && e.alive && D(e, c) < 1.5) {
     const d = D(p, e);
-    hit = rng() < hitChance(p, e, d, w) * 0.2;
+    hit = rng() < hitChance(p, e, d, w) * (bomb ? SPAM_HIT : 0.2); // 包的位置是确定的，比听脚步猜的准
     if (hit) { e.smokeShotT = G.time; p.stats.hits++; damage(e, d > w.eff * 1.2 ? Math.round(w.body * w.falloff) : w.body, p, false, w.name); }
+    if (hit && bomb) { G.v15.spHit++; if (!e.alive) G.v15.spKill++; else if (e.defusing) defuseHurt(e, P(p.x, p.y)); }
   }
   const off = rr(-1.2, 1.2), a = ang(p, c) + Math.PI / 2;
   G.fx.push({ k: 'tracer', x1: p.x, y1: p.y, x2: c.x + (hit ? 0 : Math.cos(a) * off), y2: c.y + (hit ? 0 : Math.sin(a) * off), t: G.time, hit, head: false, team: p.team, sn: w.type === 'sniper' });

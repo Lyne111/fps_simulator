@@ -133,7 +133,8 @@ console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回�
     console.log(`v15.3 假埋 ${v.fk}（只剩自己 ${v.fkSolo}） 有人出来 ${v.fkOut}（打掉 ${v.fkKill} 被他打死 ${v.fkDie}） 没人理 ${v.fkNone}（之后真埋成 ${v.fkPl}） 回防先到 ${v.fkRush} 埋到一半断了 ${v.fkCut}  直接真埋：${o(v.fkNo)}`);
     console.log(`v15.3 听到埋包 拉出去 ${v.tapOut}（人多一起拉 ${v.tapNum} 碰到人 ${v.tapMet} 声音停了缩回 ${v.tapBack}） 不露头 ${v.tapStay}  藏点 ${v.hide} 次（藏着的人击杀 ${v.hdK} 阵亡 ${v.hdD}） 结束：${o(v.hdEnd)}`);
     console.log(`v15.5 交包 ${v.pass}（成 ${v.passOK}）  下包点 没控制的地方看不到 ${v.spClean} 还看得到 ${v.spOpen} 不要后点时：后点看不到 ${v.bkHid} 看得到 ${v.bkSee} 路上换位置 ${v.spMove} 改成先拿后点 ${v.goalUp}  开始下时 会来人的方向 ${v.cvD} 架好 ${v.cvY}（${v.cvN} 次）  下包时看见人 继续：${o(v.kpGo)} 停手 ${v.kpCut}（这回合又下成 ${v.kpRe}）`);
-    console.log(`v15.6 强攻时哨卫看中路 ${v.midN}（后来跟进 ${v.midF}）  空着的方向补上人 ${v.cvFill}  停手后先架住 ${v.cutH}`); }
+    console.log(`v15.6 强攻时哨卫看中路 ${v.midN}（后来跟进 ${v.midF}）  空着的方向补上人 ${v.cvFill}  停手后先架住 ${v.cutH}`);
+    console.log(`v15.7 下包看见人硬扛：下完 ${v.kpOK} 被打死 ${v.kpDie}  不在进点名单的人捡到包 ${v.pkIn}（下成 ${v.pkPl}）  对着烟里的包打 ${v.spN} 人次 ${v.spB} 串（打中 ${v.spHit} 打死 ${v.spKill} 逼停 ${v.spStop}）`); }
   console.log(`v15 清点/场 目标整点 ${f(v.gFull)} 只要前半 ${f(v.gFront)}  清完整点才下 ${f(v.okFull)} 清完前半才下 ${f(v.okFront)} 改下前点 ${v.swFront} 例外直接下 ${f(v.skip)}  要下时又有人 ${v.gate + v.halt}  下在前半（攻方）${w('plantf')} 后半 ${w('plantb')}`);
   console.log(`v15 下包后/场 先站好 ${f(v.pre)}（下完半秒已到位 ${(100 * v.atY / Math.max(1, v.atN)).toFixed(0)}%） 去打断拆包 ${f(v.stop)} 人次  被拆 ${v.defLive + v.defDead}（攻方还有人活着 ${v.defLive}）  守点内（攻方）${w('in')} 退到点外 ${w('out')}  守方先清再拆 ${w('rtc')}（看完 ${v.rtOK}，到时限或人不在 ${v.rtLate}） 直接拆 ${w('rtd')}`); }
 { const v = res.v13, M = res.matches.length, f = x => (x / M).toFixed(1);
