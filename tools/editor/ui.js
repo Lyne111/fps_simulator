@@ -1,7 +1,7 @@
 // 编辑器界面。视线、路程、架位都用游戏源码算
 const $ = i => document.getElementById(i), esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const KEY = 'fps-map-editor-1', HALF = ['A', 'B'];
-const MODES = [['terrain', '画地形'], ['zone', '刷区域'], ['box', '包点和出生区'], ['point', '关键点'], ['look', '看效果']];
+const MODES = [['terrain', '画地形'], ['zone', '刷区域'], ['box', '包点和出生区'], ['point', '关键点'], ['look', '看效果'], ['play', '试打']];
 const TERR = [['.', '地面'], ['#', '墙'], ['x', '箱子'], ['-', '矮墙']];
 const LAYERS = [['zones', '区域颜色'], ['names', '区域名'], ['boxes', '框'], ['points', '关键点'], ['front', '前点暴露'], ['time', '谁先到'], ['cross', '跨区视线'], ['holds', '守方架位']];
 const BOX = [['plantA', 'A 下包区'], ['plantB', 'B 下包区'], ['frontA', 'A 前点'], ['frontB', 'B 前点'], ['gapA', 'A 缺口'], ['gapB', 'B 缺口'], ['atk', '攻方出生区'], ['def', '守方出生区'], ['contest', '必争区']];
@@ -12,7 +12,7 @@ const BOX_USE = {
 BOX_USE.plantB = BOX_USE.plantA; BOX_USE.frontB = BOX_USE.frontA; BOX_USE.gapB = BOX_USE.gapA;
 const ZCOL = { Asite: '#ff8a3c', Aback: '#ffd166', Alink: '#f25f8b', Amain: '#c8553d', Alobby: '#a47148', Awin: '#ff5fd0', Ashort: '#f7a1c4', Bsite: '#3c9dff', Bback: '#7ce0ff', Blink: '#7a6cff', Bmain: '#2563b8', Blobby: '#4f7396', Bgar: '#b07cff', Bshort: '#a9c1ff', midtop: '#8fd14f', mid: '#2fb67c', midbot: '#1f7f6b', dspawn: '#9aa7ad', aspawn: '#d0c7b0' };
 
-let DB = { cur: null, docs: {} }, S = { mode: 'terrain', t: '#', shape: 'rect', size: 1, zone: 'Amain', box: 'plantA', look: 'eye', on: { names: 1, boxes: 1 } };
+let DB = { cur: null, docs: {} }, S = { mode: 'terrain', t: '#', shape: 'rect', size: 1, zone: 'Amain', box: 'plantA', look: 'eye', many: 8, on: { names: 1, boxes: 1 } };
 try { const o = JSON.parse(localStorage.getItem(KEY)); if (o) { S = { ...S, ...o.S, on: { ...(o.S || {}).on } }; for (const id in o.docs) try { DB.docs[id] = readDoc(JSON.stringify(o.docs[id])); } catch (e) { /* 坏的一张不影响别的 */ } DB.cur = DB.docs[o.cur] ? o.cur : Object.keys(DB.docs)[0] || null; } } catch (e) { /* 没有存档 */ }
 if (!DB.cur) { const d = fromGame('mist', '雾林站（副本）'); DB.docs[d.id] = d; DB.cur = d.id; }
 const doc = () => DB.docs[DB.cur];
@@ -40,7 +40,7 @@ function rebuild() {
 }
 function slow() {
   if (drag) { slowT = setTimeout(slow, 200); return; }
-  autoPoints(); sight = crossSight(); chk = checklist(doc(), sight, why); navNow(); checks(); layers(); draw();
+  autoPoints(); sight = crossSight(); slowT = 0; chk = checklist(doc(), sight, why); navNow(); if (S.mode === 'play') panel(); checks(); layers(); draw();
 }
 // 关键点跟着地形重新推算；复制来的图不动，只给新加的必争区补上落脚位
 function autoPoints() {
@@ -90,7 +90,7 @@ function paint() {
   }
   if (S.mode !== 'look' || view.s > 1.6) { g.strokeStyle = S.mode === 'terrain' ? 'rgba(160,190,195,.16)' : 'rgba(60,60,40,.10)'; g.lineWidth = px * 0.8; g.beginPath(); for (let x = 0; x <= MW; x++) { g.moveTo(x, 0); g.lineTo(x, MH); } for (let y = 0; y <= MH; y++) { g.moveTo(0, y); g.lineTo(MW, y); } g.stroke(); }
   if (S.on.front) for (const k of HALF) { const o = frontSeen(k, smk, fire), bad = new Set(o.seen); for (const q of o.pl) { g.fillStyle = bad.has(q) ? '#d2371f' : '#1f7d57'; g.beginPath(); g.arc(q.x, q.y, 0.17, 0, 7); g.fill(); } }
-  if (S.mode === 'look') paintLook();
+  if (S.mode === 'look') paintLook(); if (S.mode === 'play') paintPlay();
   if (S.on.boxes || S.mode === 'box') {
     for (const k of HALF) { box(d.plant[k], '#b8730c', k + ' 下包区'); d.front[k].forEach(r => box(r, '#c23b22', k + ' 前点', true)); d.gaps[k].forEach(o => box(o.r, '#0c7d8f', o.name)); }
     box(d.spawnRects.atk, '#7c4a2a', '攻方出生'); box(d.spawnRects.def, '#2b5c9e', '守方出生'); d.contest.forEach(c => box(c.r, '#b0177a', '必争 ' + c.n, true));
@@ -101,6 +101,15 @@ function paint() {
   if (S.on.points || S.mode === 'point') paintPoints(px);
   if (drag && drag.r) { const r = drag.r; g.fillStyle = 'rgba(255,157,46,.4)'; g.fillRect(r[0], r[1], r[2] - r[0], r[3] - r[1]); g.strokeStyle = '#ff9d2e'; g.lineWidth = 2 * px; g.strokeRect(r[0], r[1], r[2] - r[0], r[3] - r[1]); label(`${r[2] - r[0]}×${r[3] - r[1]}`, r[2], r[1] - 10 * px, 13 * px, '#fff', '#2a1600'); }
   if (spot) { g.strokeStyle = '#ff2f12'; g.lineWidth = 4 * px; g.beginPath(); g.arc(spot.x, spot.y, 1.6, 0, 7); g.stroke(); }
+}
+// 阵亡热点：按格子累加；卡住的位置画红叉
+function paintPlay() {
+  const o = Trial.sum(), H = [{}, {}]; let top = 1;
+  for (const [x, y, s] of o.death) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const i = ((y | 0) + dy) * MW + (x | 0) + dx, v = H[s][i] = (H[s][i] || 0) + (dx || dy ? 0.5 : 1); top = Math.max(top, v); }
+  for (const s of [0, 1]) if (S.dead !== (s ? 'def' : 'atk')) for (const i in H[s]) if (walk(i % MW, (i / MW) | 0)) cell(i % MW, (i / MW) | 0, `rgba(${s ? '214,72,20' : '30,92,200'},${(0.08 + 0.72 * Math.sqrt(H[s][i] / top)).toFixed(2)})`);
+  g.lineWidth = 0.28; g.lineCap = 'round';
+  for (const q of o.stuck) { g.strokeStyle = '#c80f3c'; g.beginPath(); g.moveTo(q.x - 0.6, q.y - 0.6); g.lineTo(q.x + 0.6, q.y + 0.6); g.moveTo(q.x + 0.6, q.y - 0.6); g.lineTo(q.x - 0.6, q.y + 0.6); g.stroke(); }
+  g.lineCap = 'butt';
 }
 const eyeTiles = () => [...tilesFrom(eye.x, eye.y)].map(i => WALK[i]).filter(w => !smkCut(smk, eye, w));
 function paintLook() {
@@ -151,8 +160,30 @@ function toolHtml() {
     const L = pointList(d), q = pick && L.find(o => o.path === pick.path);
     return `<h2>关键点</h2>` + (d.sites ? `<p class="mute">AI 要用的位置。按住拖动；选中后有瞄准方向的，会多出一个黑点，也能拖。白圈是手动改过的，红圈的站不了人，要挪开。</p>` : `<p>${esc(why || '还没有入口、集合点、回防口这些位置。')}</p>`) + autoHtml(d, q) + `<p>${Object.values(GRP).map(([n, c]) => `<span style="white-space:nowrap"><span class="key" style="background:${c}"></span>${n}</span> `).join('')}</p>` + (q ? `<p><b>${esc(q.n)}</b>（${xy(getAt(d, q.path)).x}, ${xy(getAt(d, q.path)).y}）${isMan(d, q) ? '，手动改过' : d.auto ? '，自动推算' : ''}</p>` : '');
   }
+  if (S.mode === 'play') return playHtml();
   return `<h2>点地图上的一格</h2>${seg([['eye', '看视野'], ['smoke', '放烟'], ['fire', '放火']], S.look, 'look')}<p class="mute" style="margin-top:8px">${{ eye: '虚线圈是跑步声能听到的范围，墙挡不住声音。', smoke: '点一下放一颗，点已有的烟就收掉。大小和游戏里一样。', fire: `点一下放一颗，点已有的火就收掉。火烧 ${UTIL.molly.dur} 秒，圈里站不了人；火不挡视线。` }[S.look]}</p><div class="row"><button id="clr" ${smk.length || fire.length ? '' : 'disabled'}>收掉所有烟和火</button></div>`;
 }
+const pct = (a, n) => n ? (a / n * 100).toFixed(0) + '%' : '—', mins = s => s < 90 ? Math.max(1, Math.round(s)) + ' 秒' : (s / 60).toFixed(1) + ' 分钟';
+const stuckTxt = q => `${zoneName(q.x, q.y)} (${q.x | 0}, ${q.y | 0})：${q.atk ? '攻方' : '守方'}${q.who}，${q.what || '没有任务'}${q.to ? `，要去 (${q.to[0] | 0}, ${q.to[1] | 0})` : ''}。第 ${q.seed} 场第 ${q.round} 回合 ${q.sec} 秒`;
+function playHtml() {
+  const o = Trial.sum(), old = Trial.key && Trial.key !== Trial.keyOf(doc()), done = Trial.got.length - (Trial.base || 0), live = Object.entries(Trial.live), se = o.n ? Math.sqrt(o.win / o.n * (1 - o.win / o.n) / o.n) * 100 : 0;
+  const part = done + live.reduce((s, [, r]) => s + Math.min(0.95, r / 22), 0), left = Trial.on && part > 0.3 ? (Date.now() - Trial.t0) / 1000 / part * (Trial.want - part) : 0, bad = !doc().nav || chk.some(c => c.lv === 2);
+  const run = Trial.on ? `<p>打完 ${done} / ${Trial.want} 场${live.length ? '，正在打：' + live.map(([s, r]) => `第 ${s} 场第 ${r || 1} 回合`).join('、') : ''}${left ? `。大约还要 ${mins(left)}` : ''}</p><progress max="${Trial.want}" value="${part.toFixed(2)}" style="width:100%"></progress><div class="row" style="margin-top:8px"><button id="halt">停下</button></div>`
+    : `${seg([[4, '4 场'], [8, '8 场'], [16, '16 场'], [30, '30 场']], +S.many, 'many')}<div class="row" style="margin-top:8px"><button id="go" ${bad ? 'disabled' : ''}>${o.m && !old ? `再打 ${S.many} 场` : '开始试打'}</button></div>${bad ? '<p style="margin-top:8px">先处理左边红色的问题，才能试打。</p>' : ''}`;
+  const res = !o.m ? '' : `<h2 style="margin-top:14px">${o.m} 场，${o.n} 回合</h2>${old ? '<p style="color:var(--bad)">地图改过了，这是改之前的结果。</p>' : ''}
+<div class="nums"><div><b>${pct(o.win, o.n)}</b>进攻胜率</div><div><b>${pct(o.plant, o.n)}</b>下包率</div><div><b>${pct(o.time, o.n)}</b>超时</div><div><b>${o.stuck.length}</b>卡住</div></div>
+<p>进攻胜率的误差约 ±${se.toFixed(0)} 个百分点${o.n < 1000 ? '。场数少，适合找卡住和走不通的地方，别拿来判断攻守平衡' : ''}。</p>${doc().auto ? '<p>这张图的关键点是自动推算的，进攻胜率可能偏低。</p>' : ''}
+<h2>谁倒在哪里</h2>${seg([['', '两边都看'], ['atk', '只看攻方'], ['def', '只看守方']], S.dead || '', 'dead')}<p class="mute" style="margin-top:8px">橙色是攻方阵亡，蓝色是守方阵亡，越深越多。点地图看那附近的人数。</p>
+${o.stuck.length ? `<h2>卡住的地方</h2><ul class="list">${o.stuck.slice(0, 30).map((q, i) => `<li><button data-stk="${i}">${esc(stuckTxt(q))}</button></li>`).join('')}</ul>${o.stuck.length > 30 ? `<p>还有 ${o.stuck.length - 30} 处，在图上看红叉。</p>` : ''}` : ''}`;
+  return `<h2>批量试打</h2><p class="mute">在后台打整场比赛，不影响画图。同一张图从第 1 场打起，结果每次都一样。</p>${Trial.err ? `<p style="color:var(--bad)">${esc(Trial.err)}</p>` : ''}${run}${res}`;
+}
+function startTrial() {
+  if (slowT) { clearTimeout(slowT); slow(); } if (!doc().nav || chk.some(c => c.lv === 2)) return panel();
+  const t = $('app').textContent, part = k => t.slice(t.indexOf('/*[' + k + '*/'), t.indexOf('/*' + k + ']*/'));
+  Trial.start(copy(doc()), +S.many, [part('core'), '{', part('doc'), part('play'), 'playWorker(); }'].join('\n'), trialTick); trialTick();
+}
+let tickT = 0; // 每秒最多重画一次右栏，免得按钮点不中
+function trialTick() { if (S.mode === 'play' && !tickT) tickT = setTimeout(() => { tickT = 0; if (S.mode === 'play') { panel(); draw(); } }, Trial.on ? 900 : 0); }
 const isMan = (d, q) => !!(d.man[q.path] || (q.aim && d.man[q.aim])), fixed = p => /^(atkSpawn|defSpawn|gaps)\./.test(p); // 出生点和缺口跟着框走，不推算
 function autoHtml(d, q) {
   const n = Object.keys(d.man).filter(p => !fixed(p)).length, one = q && !fixed(q.path) && (d.auto ? isMan(d, q) : true);
@@ -172,7 +203,7 @@ function panel() {
   $('docs').innerHTML = Object.values(DB.docs).map(o => `<option value="${o.id}" ${o.id === DB.cur ? 'selected' : ''}>${esc(o.name)}</option>`).join('');
   if (a !== $('dname')) $('dname').value = d.name; if (a !== $('ddesc')) $('ddesc').value = d.desc;
   const h = hist(); $('undo').disabled = !h.u.length; $('redo').disabled = !h.r.length;
-  layers(); checks(); sayEye();
+  layers(); checks(); if (S.mode !== 'play' || !Trial.got.length) sayEye();
   if (foc) { const n = document.querySelector(foc); if (n) n.focus(); }
 }
 function layers() {
@@ -197,6 +228,7 @@ function sayEye() {
     const i = (eye.y | 0) * MW + (eye.x | 0);
     $('say').textContent = `${me}（${eye.x | 0}, ${eye.y | 0}）：攻方 ${sec(tm.a[i])} 到，守方 ${sec(tm.d[i])} 到。看得到 ${Object.entries(Zs).filter(([, c]) => c >= 3).sort((a, b) => b[1] - a[1]).map(q => q[0]).join('、')}。听得到 ${Object.keys(near).filter(k => k !== me).join('、') || '只有这里'} 的脚步。`; return;
   }
+  if (S.mode === 'play') { $('say').textContent = '试打完以后，点地图看那附近倒下了多少人。'; return; }
   if (S.mode === 'look') { $('say').textContent = '点地图上任意一格，看站在那里能看到哪里、能听到多远。'; return; }
   if (!over) { $('say').textContent = '鼠标移到地图上，这里会显示坐标和区域。'; return; }
   const i = over.y * MW + over.x, c = doc().rows[over.y][over.x];
@@ -229,6 +261,11 @@ cv.addEventListener('pointerdown', e => {
     else { const L = S.look === 'fire' ? fire : smk, i = L.findIndex(s => D(s, p) < UTIL[S.look === 'fire' ? 'molly' : 'smoke'].r); if (i >= 0) L.splice(i, 1); else L.push(P(+p.x.toFixed(1), +p.y.toFixed(1))); panel(); draw(); }
     return;
   }
+  if (S.mode === 'play') {
+    const o = Trial.sum(), q = o.stuck.find(q => D(q, p) < 1.2), n = [0, 0]; if (q) { $('say').textContent = '卡住：' + stuckTxt(q); return; }
+    for (const [x, y, s] of o.death) if (Math.hypot(x - p.x, y - p.y) < 2) n[s]++;
+    if (o.m) $('say').textContent = `${zoneName(p.x, p.y)} (${p.x | 0}, ${p.y | 0}) 两格以内：攻方倒下 ${n[1]} 人，守方倒下 ${n[0]} 人。`; return;
+  }
   if (S.mode === 'point') { const h = near(p); pick = h ? h.q : null; panel(); draw(); if (h) { drag = { path: h.path, was: JSON.stringify(doc()) }; cv.setPointerCapture(e.pointerId); } return; }
   cv.setPointerCapture(e.pointerId);
   if (S.mode === 'box' || S.shape === 'rect') drag = { a: p, r: rectOf(p, p) };
@@ -236,7 +273,7 @@ cv.addEventListener('pointerdown', e => {
 });
 cv.addEventListener('pointermove', e => {
   const p = inn(world(e)), c = P(p.x | 0, p.y | 0);
-  if (!drag) { if (!over || over.x !== c.x || over.y !== c.y) { over = c; if (S.mode !== 'look') sayEye(); } return; }
+  if (!drag) { if (!over || over.x !== c.x || over.y !== c.y) { over = c; if (S.mode !== 'look' && S.mode !== 'play') sayEye(); } return; }
   if (drag.pan) { view.x = drag.vx + e.clientX - drag.x; view.y = drag.vy + e.clientY - drag.y; }
   else if (drag.eye) { if (walkP(p.x, p.y)) { eye = P(c.x + 0.5, c.y + 0.5); sayEye(); } }
   else if (drag.path) { putAt(doc(), drag.path, P(c.x + 0.5, c.y + 0.5)); drag.moved = true; }
@@ -258,7 +295,7 @@ function drop(ok) {
   draw();
 }
 cv.addEventListener('pointerup', () => drop(true)); cv.addEventListener('pointercancel', () => drop(false));
-cv.addEventListener('pointerleave', () => { over = null; if (!drag && S.mode !== 'look') sayEye(); });
+cv.addEventListener('pointerleave', () => { over = null; if (!drag && S.mode !== 'look' && S.mode !== 'play') sayEye(); });
 cv.addEventListener('wheel', e => { e.preventDefault(); const w = world(e), k = cv.width / cv.clientWidth; view.s = clamp(view.s * Math.exp(-e.deltaY * 0.0015), 1, 6); if (view.s === 1) view.x = view.y = 0; else { const u = Math.min(cv.width / MW, cv.height / MH) * 0.985 * view.s, r = cv.getBoundingClientRect(); view.x = ((e.clientX - r.left) * k - w.x * u - (cv.width - MW * u) / 2) / k; view.y = ((e.clientY - r.top) * k - w.y * u - (cv.height - MH * u) / 2) / k; } draw(); }, { passive: false });
 function setBox(d, r) {
   const b = S.box, k = b.slice(-1), mid = P(+((r[0] + r[2]) / 2).toFixed(1), +((r[1] + r[3]) / 2).toFixed(1));
@@ -312,6 +349,7 @@ $('copy').onclick = () => { flushNames(); try { navigator.clipboard.writeText(te
 $('docs').onchange = e => { DB.cur = e.target.value; reset(); };
 $('dname').onchange = e => { const v = e.target.value.trim(); if (v) edit(d => { d.name = v; }); else e.target.value = doc().name; };
 $('ddesc').onchange = e => edit(d => { d.desc = e.target.value.trim(); });
+const jump = p => { spot = p; view = { s: 2, x: 0, y: 0 }; paint(); view.x = -(p.x - MW / 2) * fs0(); view.y = -(p.y - MH / 2) * fs0(); draw(); };
 let delAsk = 0;
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const q = b.dataset;
@@ -319,11 +357,14 @@ document.addEventListener('click', e => {
   if (q.mode) { S.mode = q.mode; pick = null; over = null; panel(); draw(); }
   else if (q.t) { S.t = q.t; panel(); } else if (q.shape) { S.shape = q.shape; panel(); } else if (q.size) { S.size = +q.size; panel(); }
   else if (q.zone !== undefined) { S.zone = q.zone; panel(); } else if (q.box) { S.box = q.box; panel(); } else if (q.look) { S.look = q.look; panel(); }
+  else if (q.many) { S.many = +q.many; panel(); } else if (q.dead !== undefined) { S.dead = q.dead; panel(); draw(); }
+  else if (b.id === 'go') startTrial(); else if (b.id === 'halt') { Trial.stop(); panel(); draw(); }
+  else if (q.stk) { const c = Trial.sum().stuck[q.stk]; $('say').textContent = '卡住：' + stuckTxt(c); jump(c); }
   else if (q.l) { S.on[q.l] = S.on[q.l] ? 0 : 1; navNow(); layers(); draw(); }
   else if (q.mir) { edit(d => mirror(d, q.mir === 'w')); say(doc().auto ? '已复制过去，关键点会重新推算' : '已复制过去，关键点没有动'); }
   else if (q.del) { const p = q.del.split('.'), i = +p.pop(); edit(d => { getAt(d, p.join('.')).splice(i, 1); if (p[0] !== 'front') dropMan(d, p.join('.') + '.'); }); }
   else if (q.from) addDoc(fromGame(q.from, MAPS[q.from].name + '（副本）'));
-  else if (q.chk) { const c = chk[q.chk]; spot = c.at; view = { s: 2, x: 0, y: 0 }; paint(); view.x = -(spot.x - MW / 2) * fs0(); view.y = -(spot.y - MH / 2) * fs0(); draw(); }
+  else if (q.chk) { const c = chk[q.chk]; jump(c.at); }
   else if (b.id === 'fillz') { let n = 0; edit(d => { n = fillZones(d); }); say(`${n} 格归到了最近的区域`); }
   else if (b.id === 'auto1') backToAuto(pick); else if (b.id === 'autoall') backToAuto();
   else if (b.id === 'clr') { smk = []; fire = []; panel(); draw(); }

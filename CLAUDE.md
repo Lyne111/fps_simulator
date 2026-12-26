@@ -27,6 +27,7 @@ node tools/test.js 30 501 port    # 无头批量测试：场数 起始种子 地
 node tools/duel2.js 300           # 对枪场景表（校准架枪优势）
 node tools/mapcheck.js            # 检查地形：走得通、跨区视线、缺口、架位、到达时间（不写地图 = 两张图和沙盒里的候选）
 node tools/editor/build.js        # 拼出地图编辑器 tools/editor/index.html（单个文件，双击就能用）
+node tools/editor/land.js 图.json harbor   # 把编辑器存的地图转成 src/03_map_harbor.js，再构建就多出一张图
 node tools/sandbox/build.js       # 拼出地图沙盒（v16，只用来选地形，不进游戏）：index.html 赤砂港、mist.html 雾林站
 ```
 
@@ -90,7 +91,7 @@ node tools/sandbox/build.js       # 拼出地图沙盒（v16，只用来选地�
   - `gaps`（前点的缺口）AI 只用来决定守方退到哪架枪（`gapHolds`），攻方还不会专门去封；`sightOk` 是用户同意保留的跨区视线，不要去堵。
   - 雾林站（v16.0）：A 点 L 形墙两个口、B 点横墙三个口；两条小道（A楼梯、B侧廊）在攻方那一侧（`linkAtk`）；多了两条近路：中央庭院 ↔ A楼梯、中路窄道 → B 点后点（区域名 `B近路`）。
   - 两张图的地形都是用户在沙盒里亲自改过的，要动先问用户。沙盒里的“甲”直接用 `MAPS.port` / `MAPS.mist`，旧版留在 `tools/sandbox/old_port.js`、`old_mist.js` 只作对照。
-  - 地图编辑器（`tools/editor/`，和版本号无关，提交信息以“编辑器：”开头）：`doc.js` 是地图文档（纯数据，存成 `.json`），`ui.js` 是界面，量法共用 `tools/sandbox/core.js`。它做的图用 `rows` / `zoneRows` 逐格写，`applyMapData` 认这种写法；刷出来的不规则区域带 `rag: true`，`r` 只是外框，判断“在不在区域里”要用 `zoneAt`。编辑器页面是单独的 artifact（slug `1ba52acd-23db-48d4-9797-1beccc5adc5d`），在那里存文件走 `downloads`。`derive.js` 从地形、区域、下包区、前点、缺口、出生区和必争区的框推出其余所有关键点和 `nav`，`auto: true` 的图每次改动后重算；手动改过的坐标记在 `man`（路径 → 坐标），重算后放回去。复制来的游戏地图 `auto: false`，不动用户标好的点。大道集合点游戏会自己重算（`fixStaging`），手动标的由 `nav.stageFix` 保住。新加一种关键点，要同时写进 `derive`、`pointList`。批量试打、把 `.json` 转成游戏地图还没做。改了 `applyMapData` 或地图数据的字段，要同步 `doc.js` 的 `fromGame` / `toGame`。
+  - 地图编辑器（`tools/editor/`，和版本号无关，提交信息以“编辑器：”开头）：`doc.js` 是地图文档（纯数据，存成 `.json`），`ui.js` 是界面，量法共用 `tools/sandbox/core.js`。它做的图用 `rows` / `zoneRows` 逐格写，`applyMapData` 认这种写法；刷出来的不规则区域带 `rag: true`，`r` 只是外框，判断“在不在区域里”要用 `zoneAt`。编辑器页面是单独的 artifact（slug `1ba52acd-23db-48d4-9797-1beccc5adc5d`），在那里存文件走 `downloads`。`derive.js` 从地形、区域、下包区、前点、缺口、出生区和必争区的框推出其余所有关键点和 `nav`，`auto: true` 的图每次改动后重算；手动改过的坐标记在 `man`（路径 → 坐标），重算后放回去。复制来的游戏地图 `auto: false`，不动用户标好的点。大道集合点游戏会自己重算（`fixStaging`），手动标的由 `nav.stageFix` 保住。新加一种关键点，要同时写进 `derive`、`pointList`。批量试打在 `play.js`（后台线程，核心代码按 `/*[core*/` 这类记号从页面脚本里切出来，不要删记号），同一个种子和 `simMatch` 逐场一致。用户发来 `.json` 时这样落地：`node tools/mapcheck.js 图.json` 看问题 → `land.js` 转成 `src/03_map_<编号>.js`（有必须改的问题就不写）→ `build.js` → 跑回归 → 用户看过再提交；要改图就改 `.json` 重新转（`--force`），不要手改生成的文件。跨区视线在编辑器里只是提醒，`mapcheck` 会算成问题，留不留问用户。自动推算的关键点在赤砂港让进攻胜率低约 10 个百分点（各 60 场），原因没找全，新图偏守先查守方位置。改了 `applyMapData` 或地图数据的字段，要同步 `doc.js` 的 `fromGame` / `toGame`。
   - 改地图后跑 `node tools/mapcheck.js`，检查参考点都能站人、所有地面都能走到、没有新的跨区视线。
 - **语音**（`05_voice.js`，v13.5）：两队各一个频道 `G.voice[team]`，写队员说的话（口语、简短）。报点由 `boardPush` 自动说出；新加的团队决策除了 `log` 写原因，还要用 `voiceCall(team, 话)` 让指挥说出来，个人自己的决定用 `say(team, p, 话, 'self')`。语音只反映已经发生的事：不能用 `rng()`，AI 不能读它。地名一律用 `ZONES[].n` / `entries.*.name`，不要写死。
   - 每句话的 `kind` 决定级别（`VOICE_PR`）：频道忙的时候低级别的说不出口，`say` 返回 `false`；新加一种话先给它定级别，同一类话用 `sayOnce` 限频。

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>战术地图编辑器</title>
-<meta name="claude:search" content="战术射击对局模拟器的地图编辑器：新建地图或复制赤砂港、雾林站来改，画墙和箱子，刷区域，框包点、前点、缺口和出生区，拖动关键点，查看视野、到达时间和跨区视线，检查清单，存成地图文件。">
+<meta name="claude:search" content="战术射击对局模拟器的地图编辑器：新建地图或复制赤砂港、雾林站来改，画墙和箱子，刷区域，框包点、前点、缺口和出生区，拖动关键点，查看视野、到达时间和跨区视线，检查清单，批量试打出胜率和阵亡热点，存成地图文件。">
 <style>
 :root{color-scheme:dark;--bg:#0b2a30;--panel:#0a2227;--card:#10323a;--line:#1d4650;--ink:#eae3d6;--mute:#a3bcc0;--accent:#ff9d2e;--bad:#ff8a70}
 *{box-sizing:border-box;min-width:0}
@@ -34,6 +34,8 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor
 .item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin-bottom:6px;align-items:center}
 .z{display:grid;grid-template-columns:18px minmax(0,1fr) minmax(0,1.1fr) 46px;gap:8px;align-items:center;margin-bottom:4px}
 .z i{width:18px;height:18px;border-radius:3px}.z small{color:var(--mute);text-align:right}
+.nums{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}.nums div{background:var(--card);border-radius:5px;padding:8px 10px}.nums b{display:block;font-size:24px;line-height:1.2}
+progress{accent-color:var(--accent)}
 .key{display:inline-block;width:11px;height:11px;border-radius:50%;margin:0 4px 0 0;vertical-align:-1px}
 #msg{color:var(--accent);min-height:22px}
 #msg.bad{color:var(--bad)}
@@ -57,7 +59,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor
 <div id="stage"><div id="wrap"><canvas id="cv" tabindex="0" aria-label="地图俯视图，北在上，守方从北边出生，攻方从南边出生"></canvas></div><div id="say" aria-live="polite"></div></div>
 <div id="right"><section id="tool"></section><section><h2>图层</h2><div class="row" id="layers"></div><div class="mute" id="lnote" style="margin-top:8px"></div></section>
   <section class="mute"><p>地图固定 64×54 格，守方在北、攻方在南。要有 A、B 两个包点，每个点一条大道、一条小道，再加中路，形状随便画。</p><p style="margin:0">滚轮放大缩小，按住中键或空格拖动画面，Ctrl+Z 撤销，Ctrl+Y 重做，Ctrl+S 保存成文件。</p></section></div>
-<script>
+<script id="app">
 {
 /*CODE*/
 }
