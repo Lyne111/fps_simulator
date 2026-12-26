@@ -141,7 +141,7 @@ console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回�
   console.log(`v16.0 争必争区 攻方去 ${v.ct.atk}（拿下 ${v.ctW.atk}） 守方去 ${v.ct.def}（拿下 ${v.ctW.def}）/${n} 回合  打赢来争的人 ${v.ctMet} 用道具 ${v.ctU} 看死角 ${v.ctLook} 拿下后听到消息 ${v.ctInfo}  攻方拿下 ${w(v.ctR.atkW)} 没拿下 ${w(v.ctR.atkL)}  守方拿下 ${w(v.ctR.defW)} 没拿下 ${w(v.ctR.defL)}  放弃：${q}`);
   console.log(`v16.0 退到隔墙后 ${v.fb} 人次（守方 ${w(v.fbR)}） 退不掉 ${v.fbNo} 换口 ${v.fbSw} 回前点 ${v.fbRet} 一起夺回 ${v.fbJoin}`); }
 { const v = res.v161, l = o => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([k, c]) => `${k} ${c}`).join('、') || '无';
-  console.log(`v16.1 踩上矮墙 ${v.up} 次，共站 ${Math.round(v.t)} 秒  去踩：${l(v.use)}  在上面击杀 ${v.k} 阵亡 ${l(v.d)}  被打中头 ${v.hs} 穿箱子 ${v.box}  主动下来：${l(v.down)}`); }
+  console.log(`v16.1 踩上矮墙 ${v.up} 次，共站 ${Math.round(v.t)} 秒  用过的回合：${l(v.rd)}  在上面击杀 ${v.k} 阵亡 ${l(v.d)}  被打中头 ${v.hs} 穿箱子 ${v.box}  主动下来：${l(v.down)}`); }
 { const v = res.v13, M = res.matches.length, f = x => (x / M).toFixed(1);
   console.log(`v13 报点/场 至少 ${f(v.rep.least)} 确切 ${f(v.rep.exact)} 没人 ${f(v.rep.empty)}  指挥整理 ${f(v.igl)}  指挥人数核对→全员转点 ${v.acc}  个人自己对上→直接回防 ${v.self}  看的位置没人→去支援 ${v.selfSup}  自己判断大举进攻→先回防 ${v.selfRot}  换防区被承诺拦下 ${v.held} 发现被骗掉头 ${v.turn}`);
   console.log(`v13.4 动态防守/场 加一人 ${f(v.add)} 调回 ${f(v.back)} 确认进攻→集合回防 ${f(v.sure)} 重新分工 ${f(v.post)} 人次 架过点 ${f(v.cross)}`);

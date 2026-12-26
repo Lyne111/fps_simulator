@@ -46,7 +46,11 @@ function startClimb(p, pc, up) {
   p.climb = { pc, up, t0: G.time, dur, x: p.x, y: p.y }; if (!up) p.up = null;
   p.nextShot = Math.max(p.nextShot, G.time + dur); // 手脚并用，开不了枪
   p.path = null; noise(p, RULES.stepRadius, 'heard');
-  if (up) G.v161.up++;
+  if (up) {
+    const m = pcMem(p.team, pc), k = (p.team === G.atk ? '攻 ' : '守 ') + pcName(pc);
+    G.v161.up++;
+    if (m.u !== G.round) { m.pu = m.u; m.u = G.round; G.v161.rd[k] = (G.v161.rd[k] || 0) + 1; } // 几个回合里用过
+  }
 }
 const PC_FAR = 9, PC_WAIT = 8; // 多远以内值得过去踩；下来以后隔多久才再考虑
 // 从 src 来的人会先在哪里被站在 pc 上的人看到（只露头的那一侧，至少 4 格外）；不会经过就返回 null
@@ -67,14 +71,16 @@ function perchMeet(pc, src) {
   }
   pc.mt.set(k, out); return out;
 }
+// v16.2 攻方默认控图：要长时间架着等消息，附近有矮墙就优先站上去
+const perchCtl = (p, t) => p.team === G.atk && !!t.lane && G.brains[p.team].plan === 'default' && G.brains[p.team].phase === 'control';
 // 他现在该防哪些方向过来的人
 function perchSrc(p, t) {
   const L = t.aim ? [t.aim] : [];
   if (p.team === G.atk && G.spike.state === 'planted') L.push(...SITES[G.spike.site].retake);
   // 攻方在包点里：守方要从隔墙的缺口打回来
   if (p.team === G.atk) for (const k of ['A', 'B']) if (MAP.gaps && inRect(p, SITES[k].rect)) L.push(...MAP.gaps[k].map(g => ({ ...g.at, nm: g.name })));
-  // 控图的人：这一片原来看的方向已经安全或有队友看着，就换去看旁边的小道
-  if (t.lane && t.aim && (owns(p.team, t.lane) || matesOf(p).some(m => m.task && m.task.pos && D(m, m.task.pos) < 1.5 && losGrid(m.x, m.y, t.aim.x, t.aim.y)))) for (const k of ['A', 'B']) L.push(SITES[k].entries.link.choke);
+  // 控图的人：默认控图时旁边的小道也归他看；别的时候要等原来看的方向安全了或有队友看着
+  if (t.lane && t.aim && (perchCtl(p, t) || owns(p.team, t.lane) || matesOf(p).some(m => m.task && m.task.pos && D(m, m.task.pos) < 1.5 && losGrid(m.x, m.y, t.aim.x, t.aim.y)))) for (const k of ['A', 'B']) L.push(SITES[k].entries.link.choke);
   return L;
 }
 const perchFull = (pc, e) => losGrid(e.x, e.y, pc.x, pc.y) && !headOnly(e, pc);
@@ -85,6 +91,22 @@ function perchOK(p, pc) {
   if (pcMem(p.team, pc).r === G.round - 1) return false;
   return !isBurnedSpot(p.team, pc) && !G.mollies.some(m => D(m, pc) < m.r + 1) && !contactsFor(p, 5).some(e => perchFull(pc, e) || D(e, pc) < 5)
     && matesOf(p).every(m => !(m.task && (m.task.perch && D(m.task.perch, pc) < 3 || m.task.pos && D(m.task.pos, pc.foot) < 0.8)) && !(m.up && D(m.up, pc) < 3)); // 一堆箱子后面只站一个人
+}
+// v16.2 矮墙只是架枪点里的一个选项：和他现在的位置比，更好才去。返回 { s 分数, why 理由 }，分数大于 0 才值得
+function perchWorth(p, t, pc, at, same, d) {
+  const type = WEAPONS[p.weapon].type, far = D(at, pc), m = pcMem(p.team, pc), why = [];
+  let s = -0.12 * d;
+  const add = (v, w) => { s += v; if (v > 0 && w) why.push(w); };
+  if (perchCtl(p, t)) add(2, '控图要架着等消息');
+  add(type === 'sniper' ? 1.2 : type === 'rifle' ? 0.8 : -0.8, type === 'sniper' ? '手里是狙' : '');
+  add(far >= 9 ? 0.5 : far < 7 ? -0.8 : 0, '距离够远');
+  if (!losGrid(t.pos.x, t.pos.y, at.x, at.y)) add(same ? 1 : 0.5, '原来的位置看不到那边');
+  const h = [...HOLDS.mid, ...allOf('A'), ...allOf('B')].find(q => D(q, t.pos) < 0.6);
+  if (h ? h.tier === 'front' || h.tier === 'bare' : coverScore(t.pos.x | 0, t.pos.y | 0) < 1) add(1, h && h.tier === 'front' ? '原来的位置打起来走不掉' : '原来的位置没掩体');
+  else add(-1); // 现在的位置本来就撤得掉
+  if (isHurt(p)) add(-1);
+  if ((m.u === G.round ? m.pu : m.u) === G.round - 1) add(-1.5); // 上回合刚站过，老站同一处会被摸清
+  return { s, why: why.slice(0, 2).join('，') };
 }
 const perchKind = (p, t) => t.kind === 'go' && t.aim && !t.entry && !t.ct && !t.drop && !t.pre && !t.pass && !t.stop && !t.fk && !t.fireBk && !t.num && !t.cross && !t.save && !t.hunt && !t.blast && !(t.startAt > G.time)
   && (t.hold || t.lane || t.cv || t.fb || t.rally || t.clr === 'cover' || p.team !== G.atk && HOLD_TILES.has((t.pos.y | 0) * MW + (t.pos.x | 0))) && t.clr !== 'lead';
@@ -102,8 +124,8 @@ function perchPick(p) {
     if (planted && p.team === G.atk && !seesBomb(pc) && !matesOf(p).some(m => m.task && m.task.hold && seesBomb(m))) continue;
     for (const s of perchSrc(p, t)) {
       const at = perchMeet(pc, s); if (!at) continue;
-      const v = 10 - d + (s === t.aim ? 2 : 0) + pc.T.length * 0.02;
-      if (v > bs) { bs = v; best = { pc, at, src: s }; }
+      const w = perchWorth(p, t, pc, at, s === t.aim, d);
+      if (w.s > bs) { bs = w.s; best = { pc, at, src: s, why: w.why }; }
     }
   }
   return best;
@@ -134,13 +156,12 @@ function perchTick(team) {
     if (t && t.perch) { if (p.up) G.v161.t += 0.25; if (!(p.up && canSeeAnyEnemy(p)) || inEnemyMolly(p)) { const why = perchDown(p); if (why) perchLeave(p, why); } continue; }
     const r = perchPick(p);
     if (!r) continue;
-    const { pc, at, src } = r, k = (team === G.atk ? '攻 ' : '守 ') + pcName(pc);
+    const { pc, at, src, why } = r;
     Object.assign(t, { perch: pc, pos: P(pc.foot.x, pc.foot.y), aim0: t.aim, aim: at, noCover: true, peek: null, covered: true }); p.jig = null; p.path = null;
-    G.v161.use[k] = (G.v161.use[k] || 0) + 1;
     const from = src.nm || zoneName(src.x, src.y), z = src.nm || zoneName(at.x, at.y), what = from === z ? `架 ${z}` : `架 ${z}，等 ${from} 过来的人`;
     if (p.pcLog === G.round + pcName(pc)) continue;
     p.pcLog = G.round + pcName(pc);
-    log(`${p.name} 去踩 ${pcName(pc)} 的矮墙，隔着箱子${what}：只露头，不容易被打中，也不容易被补枪`, 'call', team);
+    log(`${p.name} 去踩 ${pcName(pc)} 的矮墙，隔着箱子${what}：${why ? why + '，' : ''}踩上去只露头，更难被补枪`, 'call', team);
     sayOnce(team, p, `我踩上矮墙看${z}`, 'self', 'perch' + p.id, 12);
   }
 }
