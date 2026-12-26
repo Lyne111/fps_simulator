@@ -282,6 +282,7 @@ function kill(t, src, head, wname) {
   if (t.planting && t.keepW && t.keepW.r === G.round) G.v15.kpDie++;
   t.alive = false; t.hp = 0; t.planting = false; t.defusing = false;
   fakeKill(t, src);
+  if (G.phase === 'live') sealKill(t, src);
   if (G.phase === 'live') { // v12：架枪位的击杀/阵亡、击杀后 2 秒内被补、暴露后原地再拉被打死
     const V = G.v12;
     if (src && src.team !== t.team && src.task && src.task.hold && src.task.hk && D(src, src.task.pos) < 1.5) { V.hk[src.task.hk]++; src.hkT = G.time; src.hkK = src.task.hk; }

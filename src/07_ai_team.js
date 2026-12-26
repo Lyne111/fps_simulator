@@ -318,7 +318,7 @@ function attackTick(br, team) {
     if (br.fakeT === null && ((arrived.length >= Math.max(1, fakers.length) && G.t > br.fakeAt) || G.t > br.fakeAt + 8 || tl < attackNeed(br, team, ps) + 10)) {
       br.fakeT = G.t;
       const c = fakers.find(p => p.util.smoke) || roleP(ps, 'ctrl');
-      if (c) { reqUtil(c, 'smoke', F.smokes.back, G.time); reqUtil(c, 'smoke', F.smokes.link, G.time + 0.4); }
+      if (c && !sealThrow(br, team, [c], F.key, false, 2, false)) { reqUtil(c, 'smoke', F.smokes.back, G.time); reqUtil(c, 'smoke', F.smokes.link, G.time + 0.4); }
       const f = fakers.find(p => p.util.flash);
       if (f) reqUtil(f, 'flash', F.entries.main.flash, G.time + 1);
       voiceCall(team, `${vNames(team, fakers)}在${F.key}这边弄点动静`);
@@ -430,6 +430,7 @@ function attackTick(br, team) {
       if (!soon) log(`${car.name} 前面没有队友了，带着包先退回来，不单独进点`, 'call', team);
     }
     midFollow(br, team);
+    sealTick(br, team, ps); // v16.2 补烟
     followTick(br, team, ps); // v15.1 有人冲进去了，同一路的马上跟上
     // 依次放人进点
     for (const e of ex.order) {
@@ -521,7 +522,8 @@ function startExecute(br, team) {
   const mainGroup = br.groups.main.map(byId).filter(p => p.alive);
   // 道具：烟封回防路线，闪光开路
   const smoker = roleP(ps, 'ctrl') || ps.find(p => p.util.smoke);
-  if (smoker) {
+  const seal = sealExec(br, team, ps, linkGroup.length > 0, rush); // v16.2 有隔墙缺口的图：烟封缺口、火烧剩下的枪位
+  if (smoker && !seal) {
     reqUtil(smoker, 'smoke', S.smokes.back, now);
     if (!linkGroup.length) reqUtil(smoker, 'smoke', S.smokes.link, now + 0.35);
     else if (smoker.util.smoke > 1) reqUtil(smoker, 'smoke', MID.choke, now + 0.35);
@@ -561,7 +563,8 @@ function startExecute(br, team) {
     if (!L.length) return;
     const near = Math.min(...L.map(q => q.eta));
     // 离得太远的人不等（最多等 4 秒）
-    const T = Math.max(...L.map(q => goAt + Math.min(q.eta, near + 4) - q.off));
+    const T = Math.max(seal ? seal.land + 0.3 : 0, ...L.map(q => goAt + Math.min(q.eta, near + 4) - q.off)); // v16.2 烟落了地再露头
+    sealTime(br, seal, T);
     for (const q of L) order.push({ id: q.p.id, at: Math.max(goAt, T + q.off - q.eta), spot: spots[order.length % spots.length], pair: q.i === 1, first: q.i === 0 });
     // 第一颗闪在露头前爆开
     for (const p of ps) for (const u of p.utilReq) if (u.type === 'flash' && u.time >= now) u.time += Math.max(0, T - goAt - 2.5);
