@@ -373,7 +373,7 @@ function dropDef(br, team, ps) {
   // 放包：挑一条没人的路推出去，要有人能补枪；人数不能吃亏
   if (ps.length >= nA && ps.length >= 3) {
     const L = [['mid', MID.forward, '中路'], ['A', SITES.A.forward, SITES.A.entries.main.name], ['B', SITES.B.forward, SITES.B.entries.main.name]]
-      .filter(([k, F]) => D(F.pos, b) > 9 && !contactsOf(team, 6).some(c => D(c, F.pos) < 14)).map(([k, F, nm]) => {
+      .filter(([k, F]) => !(k === 'mid' && MID_UP) && D(F.pos, b) > 9 && !contactsOf(team, 6).some(c => D(c, F.pos) < 14)).map(([k, F, nm]) => {
         const p = free.filter(p => !isHurt(p) && (br.area[p.id] === k || !SITES[br.area[p.id]] || cnt[br.area[p.id]] > 1) && pathHidden(p, F.pos, foes)).sort((x, y) => travelDist(x, F.pos) - travelDist(y, F.pos))[0];
         const bd = p && travelDist(p, F.pos) < 22 && (fwdBuddySpot(free, p, F.pos) || followSpot(free, p, F.pos, foes));
         return bd ? { p, F, nm, bd, sc: travelDist(p, F.pos) - D(F.pos, b) * 0.3 } : null;

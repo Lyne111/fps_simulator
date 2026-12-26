@@ -128,7 +128,7 @@ function midGuards(site) {
   const S = SITES[site], cosF = Math.cos(FOV_HALF); let ok = 0;
   for (const h of HOLDS.mid) {
     const blk = new Uint8Array(WALK.length), a = ang(h, MID.choke), ca = Math.cos(a), sa = Math.sin(a);
-    for (const i of tilesFrom(h.x, h.y)) { const dx = WALK[i].x - h.x, dy = WALK[i].y - h.y; if (dx * ca + dy * sa >= cosF * Math.hypot(dx, dy)) blk[i] = 1; }
+    for (const i of h.perch ? WALK.map((w, j) => h.perch.see[w.k] ? j : -1).filter(j => j >= 0) : tilesFrom(h.x, h.y)) { const dx = WALK[i].x - h.x, dy = WALK[i].y - h.y; if (dx * ca + dy * sa >= cosF * Math.hypot(dx, dy)) blk[i] = 1; }
     WALK.forEach((w, i) => { if (D(w, SITES.A.entries.main.choke) < 3 || D(w, SITES.B.entries.main.choke) < 3) blk[i] = 1; });
     const d = new Uint8Array(WALK.length), q = [];
     CTL_INIT.atk.forEach((v, i) => { if (v && !blk[i]) { d[i] = 1; q.push(i); } });

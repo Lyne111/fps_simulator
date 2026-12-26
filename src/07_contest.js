@@ -40,6 +40,7 @@ function ctPair(br, team, Z) {
     return L.length === 2 ? L : null;
   }
   const at = k => ps.filter(p => br.area[p.id] === k), free = L => L.filter(p => p.role !== 'awp' && p.role !== 'sent');
+  if (Z.k === 'mid' && MID_UP) return null; // v16.3 中路过不去，只在矮墙上看
   if (Z.k === 'mid') { // 中路的人加一个包点里的人，包点至少还留一个
     const m = at('mid')[0], L = ['A', 'B'].flatMap(k => at(k).length >= 2 ? free(at(k)) : []);
     const b = m && near(L, 1)[0];

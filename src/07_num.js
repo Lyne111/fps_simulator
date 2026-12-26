@@ -68,7 +68,7 @@ function numMap(br, team, ps) {
   let best = null;
   for (const p of ps) {
     const a = br.area[p.id];
-    if (!a || siteBusy(br, a) || !numFree(p) || isHurt(p) || D(p, p.task.pos) > 2) continue;
+    if (!a || (a === 'mid' && MID_UP) || siteBusy(br, a) || !numFree(p) || isHurt(p) || D(p, p.task.pos) > 2) continue;
     const F = a === 'mid' ? MID.forward : SITES[a].forward, h = heatSum(team, [a === 'mid' ? 'mid' : a + 'main']);
     if (h > 0.6 || contactsOf(team, 8).some(c => D(c, F.pos) < 14)) continue;
     if (!ps.some(q => q !== p && D(q, F.pos) < 18 && tradeAngle(q, F.pos) <= 2.5) && !fwdBuddySpot(ps, p, F.pos)) continue;

@@ -15,6 +15,7 @@ function sealBase(k, byLink) {
     else if (!inFrontOf(w, k)) { const z = zoneAt(w.x, w.y); if (z && home.has(z.k)) eyes.push(w); }
     if (MAP.gaps[k].some(g => D(g.at, w) < 3.5) && !(byLink && D(L.choke, w) < 3)) cand.push(P(w.x, w.y));
   }
+  for (const pc of PERCHES) { if (keyHome(k, pc)) eyes.push({ x: pc.x, y: pc.y, k: (pc.y | 0) * MW + (pc.x | 0) }); } // v16.3 踩在矮墙上的人也看得到前点
   pl.forEach((p, i) => eyes.forEach((e, j) => { if (losGrid(e.x, e.y, p.x, p.y)) pairs.push([i, j, p, e]); }));
   // 每条枪线占一位：烟挡掉哪些、火赶走哪些。半径按小一点算，扔歪一点也够
   const W = (pairs.length + 31) >> 5, bits = f => { const m = new Uint32Array(W); pairs.forEach((q, i) => { if (f(q)) m[i >> 5] |= 1 << (i & 31); }); return m; };

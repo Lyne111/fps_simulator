@@ -47,8 +47,9 @@ function plantPick(br, team, c, any) {
   const minB = front ? Math.min(...plantList(site).filter(q => q.half === 'f').map(q => q.back)) : 0;
   const L = plantList(site).filter(q => (!front || q.half === 'f') && (any || safe(q))).map(q => {
     const exp = spotExp(team, q), back = front ? Math.max(0, q.back - BACK_OK) : 0;
+    const up = front && keySees(site, q); // v16.3 后点矮墙看得到
     const thr = near6.reduce((m, e) => Math.min(m, D(e, q)), 99);
-    return { q, exp, clean: exp <= EXP_OK && !back && safe(q), go: travelDist(c, q) - Math.min(thr, 10) * 0.6 + burn(q) + (safe(q) ? 0 : 8), bad: exp * 0.25 + (back ? 6 + (q.back - minB) * 0.2 : 0) };
+    return { q, exp, clean: exp <= EXP_OK && !back && safe(q), go: travelDist(c, q) - Math.min(thr, 10) * 0.6 + burn(q) + (safe(q) ? 0 : 8), bad: exp * 0.25 + (back ? 6 + (q.back - minB) * 0.2 : 0) + (up ? 2.5 : 0) };
   });
   if (!L.length) return null;
   const sc = o => o.go + (any ? o.bad * 0.5 : o.bad) + (!any && o.clean ? -6 : 0);

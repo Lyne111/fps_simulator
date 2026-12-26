@@ -7,6 +7,7 @@ function setTask(p, t) {
   if (p.hunting && !(t && t.hunt)) return; // 去搜保枪人员的人同理
   if (p.lurk && !(t && (t.save || t.hunt || t.blast))) return; // v15.3 藏着、听到埋包在处理的人，别的调度改不了他
   if (t && t.pos) t.pos = offLow(t.pos); // v16.1
+  if (t && MID_UP) midUp(p, t); // v16.3
   if (t && t.kind === 'go' && t.pos && !t.noCover && !p.saving) {
     const watch = [t.aim, ...(t.watch || [])].filter(Boolean);
     const q = coverSpot(t.pos, watch, p.team);
@@ -67,8 +68,9 @@ function ensurePath(p, pos) {
     const same = p.path && p.path.length && p.pathGoal && D(p.pathGoal, pos) <= 0.6 ? p.path : null; // 目标没变，只是定时重算
     NAV_TEAM = smokeOK(p) ? -1 : p.team;
     NAV_FIRE = !fireGoing(p);
+    NAV_EYE = midHot(p.team) ? midEyes() : null; // v16.3 攻方绕开中路矮墙看得到的地方
     p.path = findPath(p, pos, expW);
-    NAV_FIRE = true;
+    NAV_FIRE = true; NAV_EYE = null;
     // 路被敌方的烟或火封住：绕路要多跑很远、或者绕过去比等它散掉还久，就走原路，到边上等（stepMove 会停），不绕半张图再折回来
     // v14.1 烟和火一起判断：两样同时封路时，只看其中一样会以为没有原路可走
     const bySmoke = NAV_TEAM >= 0 && G.smokes.some(sm => sm.on && sm.team !== p.team), byFire = G.mollies.some(m => m.team !== p.team) && !inEnemyMolly(p) && !mollyUrgent(p) && !(p.task && p.task.dry); // v15.2 换了下包点的：照绕开火的路走

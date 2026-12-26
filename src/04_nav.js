@@ -74,7 +74,7 @@ function astar(sx, sy, gx, gy, expW = 0) {
       if (dx && dy && (!walk(cx + dx, cy) || !walk(cx, cy + dy))) continue;
       const ni = ny * MW + nx;
       if (closedS[ni] === navGen) continue;
-      const g = gS[cur] + c + (NAV_FIRE ? penalty[ni] : 0) + (NAV_TEAM >= 0 ? smokePen[NAV_TEAM][ni] : 0) + wallCost[ni] + (expW ? exposure[ni] * expW : 0);
+      const g = gS[cur] + c + (NAV_FIRE ? penalty[ni] : 0) + (NAV_TEAM >= 0 ? smokePen[NAV_TEAM][ni] : 0) + wallCost[ni] + (NAV_EYE && NAV_EYE[ni] ? 1.5 : 0) + (expW ? exposure[ni] * expW : 0);
       if (stampS[ni] !== navGen || g < gS[ni]) {
         stampS[ni] = navGen; gS[ni] = g; parS[ni] = cur;
         push(ni, g + h(ni));
@@ -473,6 +473,8 @@ function entOf(task, site) {
 }
 
 // ---- 进攻方保守控图位：能看到咽喉点，但对面纵深能看到的格子尽量少，靠墙/箱子，不站路中间 ----
+let NAV_EYE = null; // v16.3 走这些格子要多算一点路
+let MID_UP = false; // v16.3 守方只能踩矮墙看中路
 function genCtrlSpots(rect, target, region, minD, maxD, maxN = 4) {
   const regionTiles = [];
   for (const r of region) for (let y = r[1]; y < r[3]; y++) for (let x = r[0]; x < r[2]; x++) if (walk(x, y)) regionTiles.push(P(x + 0.5, y + 0.5));
@@ -693,6 +695,17 @@ function buildNav() {
     B: { main: genHolds(H.B.main.rects, SITES.B.entries.main.choke, 3, 15, 10, H.B.main.avoid, tierCtx('B', 'main')), link: genHolds(H.B.link.rects, SITES.B.entries.link.choke, 3, 14, 10, H.B.link.avoid, tierCtx('B', 'link')) },
     mid: genHolds(H.mid.rects, MID.choke, 3, 11, 8, H.mid.avoid, tierCtx('mid')),
   };
+  // v16.3 中路的口堵死、地面上没有架位：守方只能踩着矮墙看
+  MID_UP = false;
+  if (!HOLDS.mid.length) {
+    const mt = w => (zoneAt(w.x, w.y) || {}).k === 'mid';
+    HOLDS.mid = genPerches().filter(pc => (zoneAt(pc.foot.x, pc.foot.y) || {}).k === 'midtop').map(pc => {
+      const T = pc.T.filter(mt); if (T.length < 8) return null;
+      const c = P(T.reduce((s, q) => s + q.x, 0) / T.length, T.reduce((s, q) => s + q.y, 0) / T.length), a = T.slice().sort((p, q) => D(p, c) - D(q, c))[0];
+      return { x: pc.foot.x, y: pc.foot.y, aim: P(a.x, a.y), sc: pc.T.length, tier: 'back', cs: 2, pk: P(pc.x, pc.y) };
+    }).filter(Boolean).sort((a, b) => b.sc - a.sc);
+    MID_UP = HOLDS.mid.length > 0;
+  }
   for (const k of ['A', 'B']) for (const e of ['main', 'link']) applyTierFix(k, e, HOLDS[k][e], SITES[k].entries[e].choke);
   applyTierFix('mid', 'mid', HOLDS.mid, MID.choke);
   for (const k of ['A', 'B']) { HOLDS[k].main.forEach(h => { h.ent = 'main'; }); HOLDS[k].link.forEach(h => { h.ent = 'link'; }); }
@@ -705,6 +718,8 @@ function buildNav() {
     const c = N.ctrl[k];
     CTRL_SPOTS[k] = { hold: genCtrlSpots(c.hold[0], pt(c.hold[1]), c.hold[2], c.hold[3], c.hold[4]), deep: c.deep ? genCtrlSpots(c.deep[0], pt(c.deep[1]), c.deep[2], c.deep[3], c.deep[4]) : [], name: c.name };
   }
+  for (const k in CTRL_SPOTS) if (!CTRL_SPOTS[k].hold.length && CONTROL[k]) CTRL_SPOTS[k].hold.push({ x: CONTROL[k].pos.x, y: CONTROL[k].pos.y, aim: CONTROL[k].aim, expo: 0, sc: 0 }); // 算不出贴掩体的位置：用图上标的
+  if (MID_UP) { const hid = CTRL_SPOTS.mid.hold.filter(q => !HOLDS.mid.some(h => losGrid(h.pk.x, h.pk.y, q.x, q.y))); if (hid.length) CTRL_SPOTS.mid.hold = hid; } // v16.3 控图别站在矮墙看得到的地方
   PEEKS = genPeeks();
   fixStaging();
   CLEAR_PTS = {};
@@ -724,6 +739,7 @@ function buildNav() {
     for (const h of [...H2.main, ...H2.link, ...H2.both.deep]) h.front = F.filter(q => losGrid(h.x, h.y, q.x, q.y)).length / F.length;
   }
   PERCHES = genPerches();
+  if (MID_UP) for (const h of HOLDS.mid) h.perch = PERCHES.find(pc => D(pc, h.pk) < 0.1);
   buildExposure();
   HOLD_TILES.clear();
   for (const k of ['A', 'B']) for (const h of [...HOLDS[k].main, ...HOLDS[k].link, ...HOLDS[k].cross, ...HOLDS[k].pass.main, ...HOLDS[k].pass.link, ...HOLDS[k].both.deep, ...HOLDS[k].both.wide]) HOLD_TILES.add((h.y | 0) * MW + (h.x | 0));

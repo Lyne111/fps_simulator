@@ -212,7 +212,7 @@ function assignGroups(br, ps, nLink, team = G.atk) {
   br.groups = { main: main.map(p => p.id), link: link.map(p => p.id) };
   carrierLast(main).forEach((p, i) => setTask(p, rallyFor(p, S.entries.main.staging, i, S.entries.main.choke, `集合 ${S.entries.main.name}`, 'auto')));
   carrierLast(link).forEach((p, i) => setTask(p, rallyFor(p, S.entries.link.staging, i, MID.choke, `集合 中路→${S.entries.link.name}`, 'auto')));
-  G.clearPts[team] = CLEAR_PTS[br.site].concat(link.length ? HOLDS.mid.slice(0, 4).map(h => P(h.x, h.y)) : []);
+  G.clearPts[team] = CLEAR_PTS[br.site].concat(link.length ? HOLDS.mid.slice(0, 4).map(h => h.perch ? P(h.perch.x, h.perch.y) : P(h.x, h.y)) : []);
 }
 
 // 默认转进点：就近分组，不跨图集合；另一侧留一人牵制/摸后；静步集合
@@ -239,7 +239,7 @@ function collapse(br, team, ps) {
     const st = O.entries.main.staging;
     setTask(lurker, goTask(D(lurker, st) < 12 ? P(lurker.x, lurker.y) : st, O.entries.main.choke, `牵制 ${O.entries.main.name}`, 'walk', { lurk: true }));
   }
-  G.clearPts[team] = CLEAR_PTS[br.site].concat(link.length ? HOLDS.mid.slice(0, 4).map(h => P(h.x, h.y)) : []);
+  G.clearPts[team] = CLEAR_PTS[br.site].concat(link.length ? HOLDS.mid.slice(0, 4).map(h => h.perch ? P(h.perch.x, h.perch.y) : P(h.x, h.y)) : []);
 }
 
 function attackTick(br, team) {
@@ -248,6 +248,7 @@ function attackTick(br, team) {
   const S = SITES[br.site];
   const tl = timeLeft();
   const defAlive = alive(1 - team).length;
+  midCross(br, team, ps); // v16.3
 
   if (G.spike.state === 'planted') { if (br.phase !== 'post') { br.phase = 'post'; setupPostPlant(br, team); } postPlantTick(br, team); return; }
   atkDefaultTick(br, team);
@@ -664,7 +665,7 @@ function initDefense(br, team) {
     { w: 1 + Math.max(0, -bias) * 4, v: [1, 1, 3] },
     { w: 0.7, v: [2, 0, 3] }, { w: 0.7, v: [3, 0, 2] },
   ];
-  let f = wpick(forms).slice();
+  let f = wpick(knowMid() ? forms.filter(o => o.v[1]) : forms).slice(); // v16.3 中路矮墙是白送的枪位，总要有人站
   while (f[0] + f[1] + f[2] > ps.length) { if (f[1] > 0) f[1]--; else if (f[0] >= f[2]) f[0]--; else f[2]--; }
   br.form = f; br.adj = null; br.postT = null; br.rush = null; br.rot = {}; br.rotLevel = {}; br.push = null; br.antiPlant = false; br.retake = null; br.saving = false; br.defUtil = {};
   // 分配：狙击优先中路，哨卫守人多的点
@@ -749,7 +750,7 @@ function initDefense(br, team) {
   br.fwd = null;
   const pF = clamp(0.2 + 0.5 * mem.slow - 0.12 * mem.fwdLoss, 0.05, 0.7);
   if (!mem.fwdLast && rng() < pF) { // 上回合前顶阵亡，这回合不顶
-    const cand = ps.filter(p => (br.area[p.id] === 'mid' || ps.filter(q => br.area[q.id] === br.area[p.id]).length >= 2) && p.role !== 'sent')
+    const cand = ps.filter(p => (br.area[p.id] === 'mid' ? !MID_UP : ps.filter(q => br.area[q.id] === br.area[p.id]).length >= 2) && p.role !== 'sent')
       .sort((a, b) => b.st.aggr + (b.role === 'entry' ? 20 : 0) - a.st.aggr - (a.role === 'entry' ? 20 : 0));
     if (cand.length) br.fwd = { id: cand[0].id, lane: br.area[cand[0].id], at: rr(5, 13), state: 'wait' };
   }
@@ -1023,6 +1024,7 @@ function defenseTick(br, team) {
 
   readRush(br, team, ps);
   dropDef(br, team, ps); // v15 包掉了：架包，或者放包拿图权
+  midUpTick(br, team, ps); // v16.3
   postureTick(br, team, ps);
   fallTick(br, team, ps); // v16.0 前点守不住：退到隔墙后面
   tierTick(br, team, ps);
@@ -1270,6 +1272,7 @@ function retakeTick(br, team, site) {
   }
   const R = br.retake;
   if (R.phase === 'save') return;
+  ps = retakeUp(br, team, ps, R); // v16.3
   // v14.4 对面全倒了（击杀提示看得到）：离包最近的人直接跑去拆，不集合也不清点
   if (!atkAlive && !ps.some(p => p.defusing)) {
     const p = [...ps].sort((a, b) => travelDist(a, G.spike) - travelDist(b, G.spike))[0];
@@ -1296,7 +1299,7 @@ function retakeTick(br, team, site) {
     // 等最慢的人：只要时间还够（等他到了再拆也拆得完），就等
     const late = lateMates(ps, p => p.task && p.task.pos, Math.max(0, spikeLeft - RULES.defuseTime - 4));
     if (late.length && !critical && atkAlive) holdForMates(br, 'retake', ps, late, '回防进点');
-    if (late.length === 0 || critical || atkAlive === 0) {
+    if ((late.length === 0 && !R.upW) || critical || atkAlive === 0) { // v16.3 有人去占矮墙：等他站上去
       R.phase = 'go'; R.goT = G.time;
       const rc = ps.find(p => p.util.recon);
       if (rc && atkAlive) reqUtil(rc, 'recon', G.spike, G.time);
