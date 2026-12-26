@@ -140,9 +140,12 @@ function travelDist(a, b) { // 粗略路径距离（带缓存，按格子）
 
 // ---- 视线 ----
 const blocksLOS = t => t === T_WALL || t === T_CRATE;
+// v16.1 端点在矮墙那一格 = 人踩在矮墙上：沿视线逐格比高度，箱子低于视线就看得过去，墙永远挡住
+const EYE = 0.5, onLow = (x, y) => grid[y * MW + x] === T_LOW, eyeH = (x, y) => EYE + (onLow(x, y) ? THEIGHT[T_LOW] : 0);
 function losGrid(x0, y0, x1, y1) {
   let x = Math.floor(x0), y = Math.floor(y0);
   const ex = Math.floor(x1), ey = Math.floor(y1);
+  if (onLow(x, y) || onLow(ex, ey)) return losHigh(x0, y0, x1, y1);
   const dx = x1 - x0, dy = y1 - y0;
   const sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
   const tdx = dx !== 0 ? Math.abs(1 / dx) : Infinity, tdy = dy !== 0 ? Math.abs(1 / dy) : Infinity;
@@ -161,6 +164,31 @@ function losGrid(x0, y0, x1, y1) {
   return true;
 }
 // 沿方向投射到墙的距离（渲染视野锥用）
+function losHigh(x0, y0, x1, y1) {
+  let x = Math.floor(x0), y = Math.floor(y0), t = 0;
+  const ex = Math.floor(x1), ey = Math.floor(y1), dx = x1 - x0, dy = y1 - y0, sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
+  const h0 = eyeH(x, y), dh = eyeH(ex, ey) - h0;
+  const tdx = dx !== 0 ? Math.abs(1 / dx) : Infinity, tdy = dy !== 0 ? Math.abs(1 / dy) : Infinity;
+  let tmx = dx !== 0 ? (dx > 0 ? x + 1 - x0 : x0 - x) * tdx : Infinity, tmy = dy !== 0 ? (dy > 0 ? y + 1 - y0 : y0 - y) * tdy : Infinity;
+  const stop = (cx, cy, a, b) => { const g = grid[cy * MW + cx]; return g === T_WALL || g === T_CRATE && h0 + dh * (dh < 0 ? b : a) < THEIGHT[T_CRATE]; };
+  for (let i = Math.abs(ex - x) + Math.abs(ey - y) + 2; i > 0; i--) {
+    if (x < 0 || y < 0 || x >= MW || y >= MH) return false;
+    const n = Math.min(1, tmx, tmy);
+    if (stop(x, y, t, n)) return false;
+    if (x === ex && y === ey) return true;
+    if (Math.abs(tmx - tmy) < 1e-9 && stop(x + sx, y, n, n) && stop(x, y + sy, n, n)) return false;
+    t = n;
+    if (tmx < tmy) { tmx += tdx; x += sx; } else { tmy += tdy; y += sy; }
+  }
+  return true;
+}
+// 从 s 看踩在矮墙上的 t：身子是不是被他身前的箱子挡着，只露出头
+function headOnly(s, t) {
+  if (!onLow(t.x | 0, t.y | 0)) return false;
+  const d = D(s, t), ux = (s.x - t.x) / d, uy = (s.y - t.y) / d;
+  for (let k = 0.3; k <= Math.min(1.6, d - 0.3); k += 0.1) if (grid[((t.y + uy * k) | 0) * MW + ((t.x + ux * k) | 0)] === T_CRATE) return true;
+  return false;
+}
 function rayDist(x0, y0, a, max) {
   const c = Math.cos(a), s = Math.sin(a);
   for (let d = 0.3; d < max; d += 0.3) {
@@ -189,6 +217,7 @@ function smokeBlocks(ax, ay, bx, by) {
 const los = (a, b) => losGrid(a.x, a.y, b.x, b.y) && !smokeBlocks(a.x, a.y, b.x, b.y);
 // 目标是否躲在矮墙（软掩体）后（相对射手）
 function coverBetween(s, t) {
+  if (onLow(t.x | 0, t.y | 0)) return false; // 踩在上面的人，矮墙挡不住他
   const d = D(s, t); if (d < 1.5) return false;
   const ux = (s.x - t.x) / d, uy = (s.y - t.y) / d;
   for (let k = 0.4; k <= 1.5; k += 0.25) {
@@ -641,6 +670,20 @@ function coverSpot(pos, watch, team) {
 }
 
 // 换图后重新生成所有由地形推出来的点位
+// v16.1 矮墙位：旁边有地面能上，隔着箱子能看到至少 8 格地面，而且对面只看得到头。foot 选最藏得住的那一侧
+let PERCHES = [];
+function genPerches() {
+  const out = [];
+  for (let y = 1; y < MH - 1; y++) for (let x = 1; x < MW - 1; x++) {
+    if (!onLow(x, y)) continue;
+    const q = P(x + 0.5, y + 0.5), see = new Uint8Array(MW * MH), T = [];
+    for (let i = 0; i < MW * MH; i++) if (grid[i] === T_FLOOR) { const w = P(i % MW + 0.5, ((i / MW) | 0) + 0.5); if (D(w, q) < 40 && losGrid(q.x, q.y, w.x, w.y)) { see[i] = headOnly(w, q) ? 2 : 1; if (see[i] === 2) T.push(w); } }
+    const feet = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([a, b]) => walk(x + a, y + b)).map(([a, b]) => { const f = P(x + a + 0.5, y + b + 0.5); return { f, n: T.filter(w => !losGrid(f.x, f.y, w.x, w.y)).length }; }).sort((a, b) => b.n - a.n);
+    if (T.length < 8 || !feet.length || feet[0].n < 5) continue;
+    out.push({ x: q.x, y: q.y, foot: feet[0].f, see, T, gain: feet[0].n });
+  }
+  return out;
+}
 function buildNav() {
   coverCache.clear();
   const N = MAP.nav, H = N.holds, pt = a => P(a[0], a[1]);
@@ -680,6 +723,7 @@ function buildNav() {
     for (const h of H2.cross) h.tier = 'cross';
     for (const h of [...H2.main, ...H2.link, ...H2.both.deep]) h.front = F.filter(q => losGrid(h.x, h.y, q.x, q.y)).length / F.length;
   }
+  PERCHES = genPerches();
   buildExposure();
   HOLD_TILES.clear();
   for (const k of ['A', 'B']) for (const h of [...HOLDS[k].main, ...HOLDS[k].link, ...HOLDS[k].cross, ...HOLDS[k].pass.main, ...HOLDS[k].pass.link, ...HOLDS[k].both.deep, ...HOLDS[k].both.wide]) HOLD_TILES.add((h.y | 0) * MW + (h.x | 0));

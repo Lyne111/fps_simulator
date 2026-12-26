@@ -26,7 +26,7 @@ function resetPlayer(p, pos, facing) {
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, putW: null, putT: -99, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
     stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, pkBurn: null, nextJig: 0, impatientUntil: 0, quiet: false,
-    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false, waitGrp: 0, dealt: 0, duel: null, tuck: null, shotN: 0, cutT: 0, chaseK: null, burn: null, zxN: 0, zxT: -9, pairUntil: 0, hkT: -9, hkK: null,
+    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false, waitGrp: 0, dealt: 0, duel: null, up: null, climb: null, z: 0, upT: -9, pcT: -9, tuck: null, shotN: 0, cutT: 0, chaseK: null, burn: null, zxN: 0, zxT: -9, pairUntil: 0, hkT: -9, hkK: null,
   });
 }
 
@@ -194,6 +194,8 @@ function finishReload(p) {
   const w = WEAPONS[p.weapon], take = Math.min(w.mag - p.mag, p.ammo);
   p.mag += take; p.ammo -= take; p.reloadUntil = 0;
 }
+// v16.1 打隔着箱子只露头的人：命中里有多少打中头、多少打在箱子上，以及穿过箱子剩几成伤害
+const HO_HEAD = 0.3, HO_BOX = 0.35, PIERCE = { pistol: 0.3, smg: 0.3, rifle: 0.5, sniper: 0.6 };
 function fire(p, t) {
   const w = WEAPONS[p.weapon];
   if (G.time - p.lastShotT > (w.type === 'sniper' ? 2 : 0.38)) p.spray = 0; else p.spray++;
@@ -203,16 +205,17 @@ function fire(p, t) {
   if (p.mag <= 0) startReload(p);
   noise(p, 45, 'shot', p.spray === 0);
   const d = D(p, t);
-  const hc = hitChance(p, t, d, w);
-  const hit = rng() < hc;
+  const hc = hitChance(p, t, d, w), ho = headOnly(p, t); // v16.1 只露头：要么打中头，要么打在箱子上穿过去
+  const roll = rng(), hit = roll < (ho ? hc * (HO_HEAD + HO_BOX) : hc);
   let tx = t.x, ty = t.y, head = false;
   if (hit) {
     const a = aimSkill(p, t);
     let hs = 0.1 + 0.32 * a;
     if (p.spray === 0) hs *= 1.25;
     if (p.spray > 3) hs *= 0.6;
-    head = rng() < clamp(hs, 0, 0.8);
-    let dmg = head ? w.head : w.body;
+    head = ho ? roll < hc * HO_HEAD : rng() < clamp(hs, 0, 0.8);
+    let dmg = head ? w.head : ho ? Math.round(w.body * PIERCE[w.type]) : w.body;
+    if (ho) { G.v161[head ? 'hs' : 'box']++; t.hoHit = head ? '爆头' : '穿箱子'; } else if (t.up) t.hoHit = '全身';
     if (d > w.eff * 1.2) dmg = Math.round(dmg * w.falloff);
     p.stats.hits++; if (head) p.stats.hs++;
     damage(t, dmg, p, head, w.name);
@@ -228,6 +231,7 @@ function fire(p, t) {
 // 盲射烟里：只有人真的在声音位置附近才可能打中，命中率很低、不爆头
 // 被闪后找最近的掩体：对闪光位置、投掷者和已知敌人都没有视线
 function flashCover(p, from, thrower) {
+  if (p.up) return p.up.foot; // v16.1 跳下来躲到箱子后面
   const th = [P(from.x, from.y)].concat(contactsFor(p, 3).filter(c => D(c, p) < 30).map(c => P(c.x, c.y)));
   if (thrower) th.push(P(thrower.x, thrower.y));
   let best = null, bd = 99;
@@ -251,7 +255,8 @@ function fireBlind(p, c) {
   if (e && e.alive && D(e, c) < 1.5) {
     const d = D(p, e);
     hit = rng() < hitChance(p, e, d, w) * (bomb ? SPAM_HIT : 0.2); // 包的位置是确定的，比听脚步猜的准
-    if (hit) { e.smokeShotT = G.time; p.stats.hits++; damage(e, d > w.eff * 1.2 ? Math.round(w.body * w.falloff) : w.body, p, false, w.name); }
+    const body = headOnly(p, e) ? Math.round(w.body * PIERCE[w.type]) : w.body;
+    if (hit) { e.smokeShotT = G.time; p.stats.hits++; damage(e, d > w.eff * 1.2 ? Math.round(body * w.falloff) : body, p, false, w.name); }
     if (hit && bomb) { G.v15.spHit++; if (!e.alive) G.v15.spKill++; else if (e.defusing) defuseHurt(e, P(p.x, p.y)); }
   }
   const off = rr(-1.2, 1.2), a = ang(p, c) + Math.PI / 2;
@@ -281,6 +286,8 @@ function kill(t, src, head, wname) {
     const V = G.v12;
     if (src && src.team !== t.team && src.task && src.task.hold && src.task.hk && D(src, src.task.pos) < 1.5) { V.hk[src.task.hk]++; src.hkT = G.time; src.hkK = src.task.hk; }
     if (t.task && t.task.hold && t.task.hk && D(t, t.task.pos) < 1.5) { V.hd[t.task.hk]++; if (G.time - t.hkT < 2 && t.hkK) V.tr[t.hkK]++; }
+    if (src && src.up && src.team !== t.team) G.v161.k++;
+    if (t.up) { const h = t.hoHit || '火或爆炸'; G.v161.d[h] = (G.v161.d[h] || 0) + 1; }
     if (t.burn && src && t.burn.by === src.id && t.burn.lost && D(t, t.burn.at) < 2) V.repeekD++;
   }
   t.stats.d++;
@@ -342,6 +349,7 @@ function kill(t, src, head, wname) {
   G.feed.unshift({ k: src ? src.name : wname === '爆炸' ? '炸弹' : '燃烧', kt: src ? src.team : -1, v: t.name, vt: t.team, w: wname || '', head, t: G.time, how: t.killedHow || '' });
   t.killedHow = '';
   if (G.feed.length > 6) G.feed.pop();
+  if (t.up || t.climb) { const f = (t.up || t.climb.pc).foot; t.x = f.x; t.y = f.y; t.up = t.climb = null; t.z = 0; } // v16.1 从矮墙上掉下来，枪和包落在地上
   G.fx.push({ k: 'death', x: t.x, y: t.y, t: G.time, team: t.team });
   G.corpses.push({ x: t.x, y: t.y, team: t.team, aim: t.aim });
   // 掉枪：带着剩下的子弹留在原地（换弹到一半的算换完）

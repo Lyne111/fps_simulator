@@ -33,6 +33,7 @@ for (const id of ARGS) {
       console.log('  ' + k + ' 前点下包格还会被守方那边看到：不封 ' + see([]) + '  封① ' + see([1]) + '  ①② ' + see([1, 2]) + '  ①③ ' + see([1, 3]) + '  全封 ' + see([1, 2, 3]));
     }
   }
+  if (PERCHES.length) console.log('  矮墙位 ' + PERCHES.map(q => zoneName(q.foot.x, q.foot.y) + '(' + (q.x | 0) + ',' + (q.y | 0) + ') 只露头看到 ' + q.T.length + ' 格').join('  '));
   console.log('  中路架位 ' + HOLDS.mid.length + '  控图位 ' + Object.entries(CTRL_SPOTS).map(([k, v]) => k + ' ' + v.hold.length + '+' + v.deep.length).join('  '));
   const t = arrive(), at = p => { const i = (p.y | 0) * MW + (p.x | 0); return '攻 ' + t.a[i].toFixed(1) + ' 守 ' + t.d[i].toFixed(1); };
   const near = (T, L) => Math.min(...L.map(p => T[(p.y | 0) * MW + (p.x | 0)])).toFixed(1);

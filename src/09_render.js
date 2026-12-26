@@ -215,7 +215,7 @@ function pickAt(e) {
 }
 
 // v14 站位图：防守架点按前点 / 后点 / 过点 / 裸位画出来，给人核对用。鼠标指着看坐标，放大后全部显示坐标
-const TIER_UI = { front: ['前点', '#ff8a2b'], back: ['后点', '#3fa2ff'], cross: ['过点', '#ffffff'], bare: ['裸位', '#8d8d8d'], peek: ['peek', '#c77dff'] };
+const TIER_UI = { front: ['前点', '#ff8a2b'], back: ['后点', '#3fa2ff'], cross: ['过点', '#ffffff'], bare: ['裸位', '#8d8d8d'], peek: ['peek', '#c77dff'], perch: ['矮墙', '#3ddc97'] };
 function drawSpots(g) {
   const all = new Map(); // 同一格有多种用途时，前点 / 后点优先于过点
   const add = (h, use) => { const k = h.x + ',' + h.y, o = all.get(k); if (o) o.use.push(use); else all.set(k, { h, use: [use] }); };
@@ -227,6 +227,7 @@ function drawSpots(g) {
     for (const e of ['main', 'link']) for (const h of H.pass[e]) add(h, '残血架' + E[e].name + '过点');
   }
   for (const h of HOLDS.mid) add(h, '架中路');
+  for (const q of PERCHES) add({ x: q.x, y: q.y, tier: 'perch' }, `踩上去能越过箱子多看到 ${q.gain} 格`); // v16.1
   // peek 位：藏身点单独画，短线指向探头点
   const pk = {}; for (const k in PEEKS) for (const h of PEEKS[k]) { const id = 'p' + h.x + ',' + h.y, nm = CTRL_SPOTS[k] ? '攻方控图 ' + CTRL_SPOTS[k].name : k === 'mid/mid' ? '守方看中路' : '守方看' + SITES[k[0]].entries[k.slice(2)].name; if (pk[id]) pk[id].use.push(nm); else all.set(id, pk[id] = { h, use: [nm] }); }
   let hov = null, bd = 14;
@@ -245,14 +246,22 @@ function drawSpots(g) {
   if (hov) tag(clamp(hov.x, 130, R.w - 130), hov.y - 14, `${TIER_UI[hov.h.tier][0]} (${hov.h.x}, ${hov.h.y}) · ${hov.use.join('、')}${hov.h.front === undefined ? '' : ` · 看得到前半点 ${Math.round(hov.h.front * 100)}%`}`);
   g.textAlign = 'left'; g.font = '600 12px system-ui, sans-serif';
   let lx = 14; const ly = R.h - 42;
-  g.fillStyle = 'rgba(20,14,10,0.7)'; g.fillRect(6, ly - 14, 5 * 58 + 8, 22);
+  g.fillStyle = 'rgba(20,14,10,0.7)'; g.fillRect(6, ly - 14, Object.keys(TIER_UI).length * 58 + 8, 22);
   for (const k in TIER_UI) { g.fillStyle = TIER_UI[k][1]; g.fillRect(lx, ly - 8, 10, 10); g.fillStyle = '#fff'; g.fillText(TIER_UI[k][0], lx + 15, ly + 2); lx += 58; }
 }
 
 function teamCol(t) { return TEAMS[t].color; }
 
+// v16.1 踩在矮墙上的人画高一截，上下时跟着动
+const upZ = p => (p.z || 0) * THEIGHT[T_LOW];
+// 站在矮墙上的视线能越过箱子：这个方向上最远看得到哪里
+function upRay(p, a, max) {
+  let far = 0.6;
+  for (let d = 0.6; d < max; d += 0.3) { const x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d; if (grid[(y | 0) * MW + (x | 0)] === T_WALL || smokeAt(x, y)) break; if (losGrid(p.x, p.y, x, y)) far = d; }
+  return far;
+}
 function drawPlayer(g, p, now) {
-  const [x, y] = iso(p.x, p.y);
+  const [x, y] = iso(p.x, p.y, upZ(p));
   const col = TEAMS[p.team].color, dk = TEAMS[p.team].dark;
   // 阴影
   g.fillStyle = 'rgba(40,20,10,0.28)';
@@ -482,7 +491,7 @@ function renderFrame() {
       let [sx, sy] = iso(p.x, p.y); g.moveTo(sx, sy);
       for (let i = 0; i <= N; i++) {
         const a = p.aim - half + (2 * half * i) / N;
-        const r = now < p.blindUntil ? 1.2 : rayDist(p.x, p.y, a, rng2);
+        const r = now < p.blindUntil ? 1.2 : p.up ? upRay(p, a, rng2) : rayDist(p.x, p.y, a, rng2);
         const [qx, qy] = iso(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r);
         g.lineTo(qx, qy);
       }
@@ -557,7 +566,7 @@ function renderFrame() {
   g.globalAlpha = 0.28;
   for (const p of G.players) {
     if (!shown[p.id]) continue;
-    const [x, y] = iso(p.x, p.y);
+    const [x, y] = iso(p.x, p.y, upZ(p));
     g.strokeStyle = TEAMS[p.team].color; g.lineWidth = 1.2;
     g.beginPath(); g.roundRect(x - 4.5, y - 15, 9, 14, 4); g.stroke();
     g.beginPath(); g.arc(x, y - 18.5, 3.8, 0, Math.PI * 2); g.stroke();
@@ -719,7 +728,7 @@ function renderFrame() {
   }
   for (const p of G.players) {
     if (!shown[p.id]) continue;
-    const [sx, sy] = toScreen(p.x, p.y);
+    const [sx, sy] = toScreen(p.x, p.y, upZ(p));
     const top = sy - 25 * R.cam.z - 14;
     g.fillStyle = 'rgba(20,14,10,0.55)';
     const tw = g.measureText(p.name).width + 8;

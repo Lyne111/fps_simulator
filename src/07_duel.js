@@ -212,6 +212,7 @@ const looksWeak = e => (e.dealt || 0) >= 60; // 残不残只看本队打了他�
 const watchersOf = p => G.players.filter(e => e.alive && e.team !== p.team && p.spot[e.id] && p.spot[e.id].vis && e.spot[p.id] && e.spot[p.id].vis);
 // 最近的、这些眼睛都看不到的位置
 function tuckSpot(p, eyes) {
+  if (p.up) return eyes.some(e => losGrid(p.up.foot.x, p.up.foot.y, e.x, e.y)) ? null : p.up.foot; // v16.1 往下一蹲就在箱子后面
   for (const r of [0.6, 0.9, 1.3, 1.7, 2.1]) {
     if (r > OUT_T * RULES.runSpeed + 0.1) break;
     let best = null, bs = -9;
@@ -260,7 +261,7 @@ function duelCall(p, e) {
   const cov = far > 4 ? tuckSpot(p, [e, ...lineEnemies(p)]) : null;
   if (!cov) return set('fight', '缩不回去');
   const small = mine === 'pistol' && (his === 'rifle' || his === 'sniper') && far > 18;
-  const out = ws.length >= 2 && !trade ? '被两个人看着' : small ? '手枪打不过远处的长枪' : hurt && onMe && !looksWeak(e) ? '残血被盯住' : '';
+  const out = ws.length >= 2 && !trade ? '被两个人看着' : !edge && headOnly(p, e) ? '他踩在矮墙上只露头' : small ? '手枪打不过远处的长枪' : hurt && onMe && !looksWeak(e) ? '残血被盯住' : '';
   let call = 'fight', why = edge || (trade ? '队友能补' : '');
   if (out) { call = 'out'; why = out; }
   else if (!edge && (!trade || long)) { call = 'tap'; why = trade ? '对了一阵没打死' : '没人能补'; }

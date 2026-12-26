@@ -14,6 +14,7 @@ function scen(opt) {
   const ch0 = EE.choke;
   const open = HOLDS[SK].main.filter(h => !coverBetween(ch0, h));
   const holds = opt.off ? HOLDS[SK].off.main : opt.pre ? HOLDS[SK].main.slice(0, 4) : (open.length ? open : HOLDS[SK].main).slice(0, 4);
+  if (!holds.length) return '这张图没有这种架位，跳过';
   let k1 = 0;
   for (let i = 0; i < N; i++) {
     newMatch(700 + i); G.phase = 'live'; G.time = 10; // 不从 0 开始：避免"刚被闪完"之类按 0 时刻判断的条件误触发
@@ -74,4 +75,36 @@ console.log('v12 预瞄位 vs 单人拉 ', scen({ pre: true, site: 'B' }));
 console.log('v12 非预瞄位 vs 单人拉', scen({ off: true, site: 'B' }));
 console.log('v12 预瞄位 vs 双人拉 ', scen({ pre: true, double: true, site: 'B' }));
 console.log('v12 非预瞄位 vs 双人拉', scen({ off: true, double: true, site: 'B' }));
+// v16.1 站在矮墙上：正面隔着箱子只露头 / 同一个人站在平地上 / 侧面打全身
+console.log('v16.1（雾林站的矮墙位）');
+loadMap('mist');
+function perchDuel(side, ground) {
+  let dw = 0, aw = 0, none = 0;
+  const pcs = PERCHES.filter(q => q.T.length > 20);
+  for (let i = 0; i < N; i++) {
+    newMatch(700 + i); G.phase = 'live'; G.time = 10; for (const p of G.players) p.alive = false;
+    const pc = pcs[i % pcs.length], d = G.players[5], a = G.players[0];
+    // 拉枪的人从看不到的格子走进看得到的格子；两边只差他从哪个方向来
+    const L = WALK.filter(w => pc.see[(w.y | 0) * MW + (w.x | 0)] === (side ? 1 : 2) && D(w, pc) > 5 && D(w, pc) < 14);
+    const pairs = [];
+    for (const w of L) for (const [dx, dy] of [[3, 0], [-3, 0], [0, 3], [0, -3]]) { const s = P(w.x + dx, w.y + dy); if (walkP(s.x, s.y) && clearLine(s.x, s.y, w.x, w.y) && !losGrid(s.x, s.y, pc.x, pc.y)) pairs.push([s, w]); }
+    if (!pairs.length) { none++; continue; }
+    const [s, w] = pairs[(i * 7) % pairs.length];
+    let w0 = w; for (let k = 0.1; k < 1; k += 0.1) { const q = P(lerp(s.x, w.x, k), lerp(s.y, w.y, k)); if (losGrid(q.x, q.y, pc.x, pc.y)) { w0 = q; break; } } // 枪口架在他先露头的地方
+    for (const p of [a, d]) { p.st = { ...BASE }; p.weapon = 'falcon'; }
+    resetPlayer(a, s, ang(s, w)); resetPlayer(d, P(pc.x, pc.y), ang(pc, w0)); for (const p of [a, d]) p.armor = 50;
+    a.task = goTask(w, pc, 'go', 'run', { noCover: true });
+    d.task = goTask(pc.foot, w0, 'hold', 'run', { hold: true, hk: 'pre', noCover: true, perch: pc }); d.up = pc; d.z = 1; d.stillT = 2;
+    if (ground) { GROUND = true; } // 对照：同样的位置，按打全身算
+    let t = 0;
+    while (a.alive && d.alive && t < 12) { G.time += DT; t += DT; visionStep(); playerUpdate(a); if (d.alive) playerUpdate(d); }
+    GROUND = false;
+    if (!d.alive) aw++; else if (!a.alive) dw++; else none++;
+  }
+  const n = dw + aw; return '架枪方 ' + (100 * dw / Math.max(1, n)).toFixed(0) + '%  拉枪方 ' + (100 * aw / Math.max(1, n)).toFixed(0) + '%  (无结果 ' + none + ')';
+}
+let GROUND = false; { const h0 = headOnly; headOnly = (s, t) => !GROUND && h0(s, t); }
+console.log('隔着箱子只露头      ', perchDuel(false));
+console.log('同样位置当全身打    ', perchDuel(false, true));
+console.log('从露全身的一侧拉    ', perchDuel(true));
 `, ctx);

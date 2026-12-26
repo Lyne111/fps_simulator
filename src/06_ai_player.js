@@ -6,6 +6,7 @@ function setTask(p, t) {
   if (p.saving && !(t && t.save)) return; // 决定保枪的人不再接别的任务
   if (p.hunting && !(t && t.hunt)) return; // 去搜保枪人员的人同理
   if (p.lurk && !(t && (t.save || t.hunt || t.blast))) return; // v15.3 藏着、听到埋包在处理的人，别的调度改不了他
+  if (t && t.pos) t.pos = offLow(t.pos); // v16.1
   if (t && t.kind === 'go' && t.pos && !t.noCover && !p.saving) {
     const watch = [t.aim, ...(t.watch || [])].filter(Boolean);
     const q = coverSpot(t.pos, watch, p.team);
@@ -162,6 +163,7 @@ function countTurn(p, fight) {
   }
 }
 function pushOutWalls(p) {
+  if (p.up || p.climb) return; // v16.1 踩在矮墙上
   const r = 0.28;
   const cx = Math.floor(p.x), cy = Math.floor(p.y);
   for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) {
@@ -301,6 +303,7 @@ function idleAim(p, moveDir, arrived) {
 
 // v14.4 站着时准星不对着墙：正前方 1.6 格内是墙、左右 20° 又没有口子，就压到最近的墙边（最多转 75°）
 function offWall(p, a) {
+  if (p.up) return a; // v16.1 站在矮墙上是越过箱子看，不算对着墙
   const c = p.owC;
   if (c && Math.abs(c.x - p.x) < 0.05 && Math.abs(c.y - p.y) < 0.05 && Math.abs(adiff(c.a, a)) < 0.01) return c.r;
   let r = a;
@@ -616,7 +619,7 @@ function playerUpdate(p) {
             if (why) p.chase = { x: p.lastEnemy.x, y: p.lastEnemy.y, until: now + 2.5 };
           }
           const t = curTask(p);
-          if (!p.jig && t && (t.peek || p.team !== G.atk)) peekStart(p, t);
+          if (!p.jig && t && !t.perch && (t.peek || p.team !== G.atk)) peekStart(p, t);
           if (p.jig) { const m = peekStep(p); if (m) { moveTo = m.pos; mode = m.mode; } }
           if (curTask(p) && !p.jig) {
             const t = curTask(p);
@@ -631,6 +634,8 @@ function playerUpdate(p) {
               if (!G.spike.defuser || !byId(G.spike.defuser).alive) startDefuse(p);
             } else if (t.num && p.waitGrp > now) {
               p.intent = '等队友跟上，一起抓落单';
+            } else if (t.perch && (p.up === t.perch || p.climb)) {
+              p.intent = p.up ? `踩着矮墙 · 隔着箱子架 ${zoneName(t.aim.x, t.aim.y)}` : '上矮墙'; // v16.1
             } else if (d > 0.35 && !holdStill && readyStop(p)) {
               p.intent = `备战 · 等 ${zoneName(p.ready.x, p.ready.y)} 的人出来`;
             } else if (d > 0.35 && !holdStill) {
@@ -679,10 +684,12 @@ function playerUpdate(p) {
   }
   // ---- 移动 ----
   let moved = false;
+  if (perchStep(p, moveTo, !!tgt || blind)) moveTo = null; // v16.1 上下矮墙
   // 闪光刚结束：先在掩体边稳住 0.8 秒，再按原任务走
   if (moveTo && !tgt && !blind && now < (p.postBlindUntil || 0) && !inEnemyMolly(p) && p.blindCover) { moveTo = null; if (p.task && p.task.aim) wantAim = wantAim === null ? ang(p, p.task.aim) : wantAim; }
   if (moveTo && !p.planting && !p.defusing) {
     if (p.path && p.path.length) moveDir = ang(p, p.path[0]);
+    moveTo = offLow(moveTo);
     moved = stepMove(p, moveTo, moveSpeed(p, mode));
     if (p.path && p.path.length) moveDir = ang(p, p.path[0]);
   }
