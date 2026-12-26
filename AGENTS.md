@@ -21,5 +21,7 @@ node tools/duel2.js 300           # 对枪场景表
 node tools/mapcheck.js            # 检查地形：走得通、跨区视线、缺口、架位、到达时间（不写地图 = 两张图和沙盒里的候选）
 node tools/editor/build.js        # 拼出地图编辑器 tools/editor/index.html（单个文件，双击就能用）
 node tools/editor/land.js 图.json harbor   # 把编辑器存的地图转成 src/03_map_harbor.js，再构建就多出一张图
+node tools/board/build.js         # 拼出战术板 tools/board/index.html（在地图上摆战术、分步播放）
+node tools/board/read.js 战术.json # 读用户在战术板上摆的战术
 node tools/sandbox/build.js       # 拼出地图沙盒（v16，只用来选地形，不进游戏）：index.html 赤砂港、mist.html 雾林站
 ```

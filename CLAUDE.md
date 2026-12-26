@@ -28,6 +28,8 @@ node tools/duel2.js 300           # 对枪场景表（校准架枪优势）
 node tools/mapcheck.js            # 检查地形：走得通、跨区视线、缺口、架位、到达时间（不写地图 = 两张图和沙盒里的候选）
 node tools/editor/build.js        # 拼出地图编辑器 tools/editor/index.html（单个文件，双击就能用）
 node tools/editor/land.js 图.json harbor   # 把编辑器存的地图转成 src/03_map_harbor.js，再构建就多出一张图
+node tools/board/build.js         # 拼出战术板 tools/board/index.html（单个文件，双击就能用）
+node tools/board/read.js 战术.json # 读用户摆的战术；不给文件就检查所有样例
 node tools/sandbox/build.js       # 拼出地图沙盒（v16，只用来选地形，不进游戏）：index.html 赤砂港、mist.html 雾林站
 ```
 
@@ -99,6 +101,9 @@ node tools/sandbox/build.js       # 拼出地图沙盒（v16，只用来选地�
   - 两张图的地形都是用户在沙盒里亲自改过的，要动先问用户。沙盒里的“甲”直接用 `MAPS.port` / `MAPS.mist`，旧版留在 `tools/sandbox/old_port.js`、`old_mist.js`、`old_mist161.js`（v16.0–v16.3 之前的，沙盒候选以它为底）只作对照。
   - 地图编辑器（`tools/editor/`，和版本号无关，提交信息以“编辑器：”开头）：`doc.js` 是地图文档（纯数据，存成 `.json`），`ui.js` 是界面，量法共用 `tools/sandbox/core.js`。它做的图用 `rows` / `zoneRows` 逐格写，`applyMapData` 认这种写法；刷出来的不规则区域带 `rag: true`，`r` 只是外框，判断“在不在区域里”要用 `zoneAt`。编辑器页面是单独的 artifact（slug `1ba52acd-23db-48d4-9797-1beccc5adc5d`），在那里存文件走 `downloads`。每张图在浏览器里单独一条存档（`fps-map-editor-2:doc:<id>`），另一个页面改了会同步过来；旧版的 `fps-map-editor-1` 只读不删。“看视野”由 `core.js` 的 `eyeView` 算，规则要和 `05_sim.js` 的 `see` 一致（视线、烟、面前约 110 度、2 格内不管朝向），改了其中一个要同步另一个。界面是浮在画布上的玻璃板，地图位置按 `inset()` 让出的空间算。`derive.js` 从地形、区域、下包区、前点、缺口、出生区和必争区的框推出其余所有关键点和 `nav`，`auto: true` 的图每次改动后重算；手动改过的坐标记在 `man`（路径 → 坐标），重算后放回去。复制来的游戏地图 `auto: false`，不动用户标好的点。大道集合点游戏会自己重算（`fixStaging`），手动标的由 `nav.stageFix` 保住。新加一种关键点，要同时写进 `derive`、`pointList`。批量试打在 `play.js`（后台线程，核心代码按 `/*[core*/` 这类记号从页面脚本里切出来，不要删记号），同一个种子和 `simMatch` 逐场一致。用户发来 `.json` 时这样落地：`node tools/mapcheck.js 图.json` 看问题 → `land.js` 转成 `src/03_map_<编号>.js`（有必须改的问题就不写）→ `build.js` → 跑回归 → 用户看过再提交；要改图就改 `.json` 重新转（`--force`），不要手改生成的文件。跨区视线在编辑器里只是提醒，`mapcheck` 会算成问题，留不留问用户。自动推算的关键点在赤砂港让进攻胜率低约 10 个百分点（各 60 场），原因没找全，新图偏守先查守方位置。改了 `applyMapData` 或地图数据的字段，要同步 `doc.js` 的 `fromGame` / `toGame`。
   - 改地图后跑 `node tools/mapcheck.js`，检查参考点都能站人、所有地面都能走到、没有新的跨区视线。
+- **战术板**（`tools/board/`，和版本号无关，提交信息以“战术板：”开头）：用户在地图上摆选手和道具，开局站位加最多三步，按游戏的寻路和跑步速度播放；用来把战术画给 Claude 看，不进游戏。`plan.js` 是数据和读写（页面、`read.js` 共用），`samples.js` 是雾林站样例，`ui.js` 是界面。地图直接用 `MAPS`，新加的图会自动出现，但改了地图或核心要重新构建。
+  - 用户的战术有三种来法：贴过来的整段文字、存好的 `.json`（都用 `read.js` 读），或在网页版点“给 Claude 看”，这时用 `db_list` 读那个页面的 `plans`（每份的 `text` 就是整段文字）。
+  - 每步的 `p` 只写动了的人，没写的沿用上一步；`v` 是手动拉的绕路点；道具的 `w` 是 `go`（动身时）或 `end`（到位时）。改格式时要让旧的战术还能读。
 - **语音**（`05_voice.js`，v13.5）：两队各一个频道 `G.voice[team]`，写队员说的话（口语、简短）。报点由 `boardPush` 自动说出；新加的团队决策除了 `log` 写原因，还要用 `voiceCall(team, 话)` 让指挥说出来，个人自己的决定用 `say(team, p, 话, 'self')`。语音只反映已经发生的事：不能用 `rng()`，AI 不能读它。地名一律用 `ZONES[].n` / `entries.*.name`，不要写死。
   - 每句话的 `kind` 决定级别（`VOICE_PR`）：频道忙的时候低级别的说不出口，`say` 返回 `false`；新加一种话先给它定级别，同一类话用 `sayOnce` 限频。
 - **指挥的推理和命令**（`07_call.js`，v13.6）：`conclude(team)` 用指挥自己处理完的信息得出"对面都在哪"，`decideCmd` 按局面选命令，记在 `br.cmd`（每队同时只有一道，用 `cmdOf(br, k)` 判断是否有效）。
