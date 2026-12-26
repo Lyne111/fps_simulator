@@ -30,7 +30,7 @@ const uniq = n => { const b = n.replace(/ \d+$/, '').slice(0, 17), has = q => Ob
 if (!DB.cur) { const d = fromGame('mist', '雾林站'); DB.docs[d.id] = d; META[d.id] = { t: Date.now(), file: '', sum: '' }; DB.cur = d.id; }
 const doc = () => DB.docs[DB.cur];
 const HIST = {}, FILES = new Map(), hist = () => HIST[DB.cur] = HIST[DB.cur] || { u: [], r: [] }; // 撤销只在这次打开期间有效
-let smk = [], fire = [], why = '', eye = null, tm = null, sight = [], holdsErr = '', chk = [], drag = null, pick = null, spot = null, view = { s: 1, x: 0, y: 0 }, saveT = 0, slowT = 0;
+let smk = [], fire = [], why = '', eye = null, pin = false, face = null, lows = null, tm = null, sight = [], holdsErr = '', chk = [], drag = null, pick = null, spot = null, view = { s: 1, x: 0, y: 0 }, saveT = 0, slowT = 0;
 let toastT = 0, full = false;
 function say(t, bad, act) { // act = [按钮上的字, 点了做什么]
   const o = $('toast'); clearTimeout(toastT); o.className = 'glass' + (bad ? ' bad' : ''); o.innerHTML = `<span>${esc(t)}</span>`; o.hidden = !t;
@@ -74,7 +74,7 @@ function step(from, to) { const h = hist(); if (!h[from].length || drag) return;
 function rebuild() {
   MAPS.edit = toGame(doc()); applyMapData('edit');
   pathCache.clear(); coverCache.clear(); buildWallCost(); buildControlStatic();
-  tm = arrive(); if (eye && !walkP(eye.x, eye.y)) eye = null;
+  tm = arrive(); lows = null; if (eye && !standAt(eye)) unEye();
   HOLDS = null; holdsErr = ''; panel(); draw(); keep();
   clearTimeout(slowT); slowT = setTimeout(slow, 200); // 慢的等手停下来再算
 }
@@ -154,13 +154,22 @@ function paintPlay() {
   for (const q of o.stuck) { g.strokeStyle = '#c80f3c'; g.beginPath(); g.moveTo(q.x - 0.6, q.y - 0.6); g.lineTo(q.x + 0.6, q.y + 0.6); g.moveTo(q.x + 0.6, q.y - 0.6); g.lineTo(q.x - 0.6, q.y + 0.6); g.stroke(); }
   g.lineCap = 'butt';
 }
-const eyeTiles = () => [...tilesFrom(eye.x, eye.y)].map(i => WALK[i]).filter(w => !smkCut(smk, eye, w));
+// 看视野：鼠标移到哪格就看哪格；点一下钉住（pin），按住拖动转向（face，null = 自动朝最开阔的方向）
+const standAt = p => walkP(p.x, p.y) || onLow(p.x | 0, p.y | 0), mid05 = p => P((p.x | 0) + 0.5, (p.y | 0) + 0.5);
+function unEye() { eye = null; pin = false; face = null; }
+const facing = () => face === null ? bestFace(eye, smk) : face;
+const view1 = () => eyeView(eye, facing(), smk, lows || (lows = genPerches()));
 function paintLook() {
   if (eye) {
-    const v = new Set(eyeTiles().map(w => w.k)); g.fillStyle = 'rgba(8,28,33,.56)'; for (const w of WALK) if (!v.has(w.k)) g.fillRect(w.k % MW, (w.k / MW) | 0, 1.03, 1.03);
-    if (onLow(eye.x | 0, eye.y | 0)) for (const w of WALK) if (v.has(w.k)) cell(w.k % MW, (w.k / MW) | 0, headOnly(w, eye) ? 'rgba(40,190,120,.5)' : 'rgba(235,130,40,.45)');
+    const V = view1(), a = facing(), on = new Set(V.on.map(w => w.k)), off = new Set(V.off.map(w => w.k)), me = (eye.y | 0) * MW + (eye.x | 0);
+    for (const w of WALK) if (!on.has(w.k) && w.k !== me) { g.fillStyle = off.has(w.k) ? 'rgba(8,28,33,.3)' : 'rgba(8,28,33,.66)'; g.fillRect(w.k % MW, (w.k / MW) | 0, 1.03, 1.03); }
+    for (const w of V.on) cell(w.k % MW, (w.k / MW) | 0, 'rgba(255,214,64,.3)');
+    if (onLow(eye.x | 0, eye.y | 0)) for (const w of V.on.concat(V.off)) cell(w.k % MW, (w.k / MW) | 0, headOnly(w, eye) ? 'rgba(40,190,120,.5)' : 'rgba(235,130,40,.45)');
+    for (const w of V.low) { g.strokeStyle = w.on ? '#d2371f' : 'rgba(210,55,31,.45)'; g.lineWidth = 0.18; g.strokeRect((w.x | 0) + 0.1, (w.y | 0) + 0.1, 0.8, 0.8); }
     g.strokeStyle = '#0f7fa8'; g.lineWidth = 0.16; g.setLineDash([0.7, 0.45]); g.beginPath(); g.arc(eye.x, eye.y, RULES.stepRadius, 0, 7); g.stroke(); g.setLineDash([]);
-    g.fillStyle = '#0f7fa8'; g.strokeStyle = '#fff'; g.lineWidth = 0.18; g.beginPath(); g.arc(eye.x, eye.y, 0.55, 0, 7); g.fill(); g.stroke();
+    g.fillStyle = 'rgba(15,127,168,.35)'; g.beginPath(); g.moveTo(eye.x, eye.y); g.arc(eye.x, eye.y, 2.4, a - FOV_HALF, a + FOV_HALF); g.closePath(); g.fill(); g.stroke();
+    g.beginPath(); g.moveTo(eye.x, eye.y); g.lineTo(eye.x + Math.cos(a) * 3.2, eye.y + Math.sin(a) * 3.2); g.stroke();
+    g.fillStyle = pin ? '#0f7fa8' : '#fff'; g.strokeStyle = pin ? '#fff' : '#0f7fa8'; g.lineWidth = 0.18; g.beginPath(); g.arc(eye.x, eye.y, 0.5, 0, 7); g.fill(); g.stroke();
   }
   for (const m of fire) { for (const w of WALK) if (D(w, m) < UTIL.molly.r) cell(w.x - 0.5, w.y - 0.5, 'rgba(232,74,20,.72)'); g.strokeStyle = '#8f2408'; g.lineWidth = 0.14; g.beginPath(); g.arc(m.x, m.y, UTIL.molly.r, 0, 7); g.stroke(); }
   for (const s of smk) { g.fillStyle = 'rgba(214,226,236,.9)'; g.beginPath(); g.arc(s.x, s.y, UTIL.smoke.r * 0.9, 0, 7); g.fill(); g.strokeStyle = '#7f98a6'; g.lineWidth = 0.1; g.stroke(); }
@@ -220,7 +229,7 @@ function toolHtml() {
     return `<h2>关键点</h2>` + (d.sites ? `<p class="mute">AI 要用的位置。按住拖动；选中后有瞄准方向的，会多出一个黑点，也能拖。白圈是手动改过的，红圈的站不了人，要挪开。</p>` : `<p>${esc(why || '还没有入口、集合点、回防口这些位置。')}</p>`) + autoHtml(d, q) + `<p>${Object.values(GRP).map(([n, c]) => `<span style="white-space:nowrap"><span class="key" style="background:${c}"></span>${n}</span> `).join('')}</p>` + (q ? `<p><b>${esc(q.n)}</b>（${xy(getAt(d, q.path)).x}, ${xy(getAt(d, q.path)).y}）${isMan(d, q) ? '，手动改过' : d.auto ? '，自动推算' : ''}</p>` : '');
   }
   if (S.mode === 'play') return playHtml();
-  return `<h2>点地图上的一格</h2>${seg([['eye', '看视野'], ['smoke', '放烟'], ['fire', '放火']], S.look, 'look')}<p class="mute" style="margin-top:8px">${{ eye: '虚线圈是跑步声能听到的范围，墙挡不住声音。点矮墙，看踩上去以后能看到哪里。', smoke: '点一下放一颗，点已有的烟就收掉。大小和游戏里一样。', fire: `点一下放一颗，点已有的火就收掉。火烧 ${UTIL.molly.dur} 秒，圈里站不了人；火不挡视线。` }[S.look]}</p><div class="row"><button id="clr" ${smk.length || fire.length ? '' : 'disabled'}>收掉所有烟和火</button></div>`;
+  return `<h2>选手视野和道具</h2>${seg([['eye', '看视野'], ['smoke', '放烟'], ['fire', '放火']], S.look, 'look')}<p class="mute" style="margin-top:8px">${{ eye: '鼠标移到哪一格，就看站在那里的选手能看到什么。点一下钉住，按住往外拖可以转向，按 Esc 松开。<br>黄色：现在看得到，面前约 110 度。<br>浅灰：没有东西挡，转过去才看得到。<br>深色：被墙、箱子或烟挡住。<br>红框：踩在这格矮墙上的人会被看到。<br>虚线圈：能听到跑步声的范围，墙挡不住。', smoke: '点一下放一颗，点已有的烟就收掉。大小和游戏里一样。', fire: `点一下放一颗，点已有的火就收掉。火烧 ${UTIL.molly.dur} 秒，圈里站不了人；火不挡视线。` }[S.look]}</p><div class="row"><button id="clr" ${smk.length || fire.length ? '' : 'disabled'}>收掉所有烟和火</button></div>`;
 }
 const pct = (a, n) => n ? (a / n * 100).toFixed(0) + '%' : '—', mins = s => s < 90 ? Math.max(1, Math.round(s)) + ' 秒' : (s / 60).toFixed(1) + ' 分钟';
 const stuckTxt = q => `${zoneName(q.x, q.y)} (${q.x | 0}, ${q.y | 0})：${q.atk ? '攻方' : '守方'}${q.who}，${q.what || '没有任务'}${q.to ? `，要去 (${q.to[0] | 0}, ${q.to[1] | 0})` : ''}。第 ${q.seed} 场第 ${q.round} 回合 ${q.sec} 秒`;
@@ -283,13 +292,15 @@ function checks() {
 let over = null;
 function sayEye() {
   if (S.mode === 'look' && eye) {
-    const Zs = {}, near = {}, me = zoneName(eye.x, eye.y); for (const w of eyeTiles()) { const n = zoneName(w.x, w.y); Zs[n] = (Zs[n] || 0) + 1; } for (const w of WALK) if (D(w, eye) < RULES.stepRadius) near[zoneName(w.x, w.y)] = 1;
-    const i = (eye.y | 0) * MW + (eye.x | 0);
-    if (onLow(eye.x | 0, eye.y | 0)) { const T = eyeTiles(), h = T.filter(w => headOnly(w, eye)).length, ok = genPerches().some(q => D(q, eye) < 0.1); $('say').textContent = `踩上矮墙（${eye.x | 0}, ${eye.y | 0}）：看得到 ${T.length} 格。绿色 ${h} 格的人只看得到你的头，橙色 ${T.length - h} 格能打你全身。${ok ? '' : '选手不会用这里：隔着箱子能看到的地方太少，或者旁边没有地面能上来。'}`; return; }
-    $('say').textContent = `${me}（${eye.x | 0}, ${eye.y | 0}）：攻方 ${sec(tm.a[i])} 到，守方 ${sec(tm.d[i])} 到。看得到 ${Object.entries(Zs).filter(([, c]) => c >= 3).sort((a, b) => b[1] - a[1]).map(q => q[0]).join('、')}。听得到 ${Object.keys(near).filter(k => k !== me).join('、') || '只有这里'} 的脚步。`; return;
+    const V = view1(), all = V.on.length + V.off.length, i = (eye.y | 0) * MW + (eye.x | 0), at = `（${eye.x | 0}, ${eye.y | 0}）`;
+    const names = L => { const c = {}; for (const w of L) { const n = zoneName(w.x, w.y); c[n] = (c[n] || 0) + 1; } return Object.entries(c).filter(q => q[1] >= 3).sort((a, b) => b[1] - a[1]).map(q => q[0]).join('、') || '只有脚边'; };
+    const lo = V.low.filter(w => w.on), lowTxt = lo.length ? `看得到矮墙上的人 ${lo.length} 处${lo.some(w => w.head) ? `，其中 ${lo.filter(w => w.head).length} 处只露头` : ''}。` : '', sees = `面前看得到 ${V.on.length} 格：${names(V.on)}。转一圈共 ${all} 格。${lowTxt}`;
+    if (onLow(eye.x | 0, eye.y | 0)) { const T = V.on.concat(V.off), h = T.filter(w => headOnly(w, eye)).length, ok = lows.some(q => D(q, eye) < 0.1); $('say').textContent = `踩上矮墙${at}：${sees}绿色 ${h} 格的人只看得到你的头，橙色 ${all - h} 格能打你全身。${ok ? '' : '选手不会用这里：隔着箱子能看到的地方太少，或者旁边没有地面能上来。'}`; return; }
+    const me = zoneName(eye.x, eye.y), near = names(WALK.filter(w => D(w, eye) < RULES.stepRadius && zoneName(w.x, w.y) !== me));
+    $('say').textContent = `${me}${at}：${sees}听得到 ${near === '只有脚边' ? '只有这里' : near} 的脚步。攻方 ${sec(tm.a[i])} 到，守方 ${sec(tm.d[i])} 到。`; return;
   }
   if (S.mode === 'play') { $('say').textContent = '试打完以后，点地图看那附近倒下了多少人。'; return; }
-  if (S.mode === 'look') { $('say').textContent = '点地图上任意一格，看站在那里能看到哪里、能听到多远。'; return; }
+  if (S.mode === 'look') { $('say').textContent = S.look === 'eye' ? '鼠标移到任意一格，看站在那里的选手能看到什么。' : '点地图放下，再点一下收掉。'; return; }
   if (!over) { $('say').textContent = '鼠标移到地图上，这里会显示坐标和区域。'; return; }
   const i = over.y * MW + over.x, c = doc().rows[over.y][over.x];
   $('say').textContent = `(${over.x}, ${over.y}) ${TERR.find(t => t[0] === c)[1]}${c === '#' ? '' : `，${zoneName(over.x, over.y)}${c === '.' ? `，攻方 ${sec(tm.a[i])} 到，守方 ${sec(tm.d[i])} 到` : ''}`}`;
@@ -317,8 +328,8 @@ cv.addEventListener('pointerdown', e => {
   if (e.button === 1 || (e.button === 0 && space)) { drag = { pan: true, x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; cv.setPointerCapture(e.pointerId); e.preventDefault(); return; }
   if (e.button) return;
   if (S.mode === 'look') {
-    if (S.look === 'eye') { eye = walkP(p.x, p.y) || onLow(p.x | 0, p.y | 0) ? P((p.x | 0) + 0.5, (p.y | 0) + 0.5) : null; drag = { eye: true }; cv.setPointerCapture(e.pointerId); sayEye(); draw(); }
-    else { const L = S.look === 'fire' ? fire : smk, i = L.findIndex(s => D(s, p) < UTIL[S.look === 'fire' ? 'molly' : 'smoke'].r); if (i >= 0) L.splice(i, 1); else L.push(P(+p.x.toFixed(1), +p.y.toFixed(1))); panel(); draw(); }
+    if (S.look === 'eye') { if (standAt(p)) { const q = mid05(p); if (!eye || D(q, eye) > 0.1) { eye = q; face = null; } pin = true; } else unEye(); drag = { eye: true }; cv.setPointerCapture(e.pointerId); sayEye(); draw(); }
+    else { const L = S.look === 'fire' ? fire : smk, i = L.findIndex(s => D(s, p) < UTIL[S.look === 'fire' ? 'molly' : 'smoke'].r); if (i >= 0) L.splice(i, 1); else L.push(P(+p.x.toFixed(1), +p.y.toFixed(1))); panel(); sayEye(); draw(); }
     return;
   }
   if (S.mode === 'play') {
@@ -333,9 +344,9 @@ cv.addEventListener('pointerdown', e => {
 });
 cv.addEventListener('pointermove', e => {
   const p = inn(world(e)), c = P(p.x | 0, p.y | 0);
-  if (!drag) { if (!over || over.x !== c.x || over.y !== c.y) { over = c; if (S.mode !== 'look' && S.mode !== 'play') sayEye(); } return; }
+  if (!drag) { if (!over || over.x !== c.x || over.y !== c.y) { over = c; if (S.mode === 'look' && S.look === 'eye' && !pin) { eye = standAt(p) ? mid05(p) : null; sayEye(); draw(); } else if (S.mode !== 'look' && S.mode !== 'play') sayEye(); } return; }
   if (drag.pan) { view.x = drag.vx + e.clientX - drag.x; view.y = drag.vy + e.clientY - drag.y; }
-  else if (drag.eye) { if (walkP(p.x, p.y) || onLow(c.x, c.y)) { eye = P(c.x + 0.5, c.y + 0.5); sayEye(); } }
+  else if (drag.eye) { if (eye && D(p, eye) > 0.9) { face = ang(eye, p); sayEye(); } }
   else if (drag.path) { putAt(doc(), drag.path, P(c.x + 0.5, c.y + 0.5)); drag.moved = true; }
   else if (drag.brush) { const n = Math.ceil(D(drag.last, p) * 2) || 1; for (let i = 1; i <= n; i++) putRect(doc(), dab(P(lerp(drag.last.x, p.x, i / n), lerp(drag.last.y, p.y, i / n))), drag.hit); drag.last = p; }
   else drag.r = rectOf(drag.a, p);
@@ -355,7 +366,7 @@ function drop(ok) {
   draw();
 }
 cv.addEventListener('pointerup', () => drop(true)); cv.addEventListener('pointercancel', () => drop(false));
-cv.addEventListener('pointerleave', () => { over = null; if (!drag && S.mode !== 'look' && S.mode !== 'play') sayEye(); });
+cv.addEventListener('pointerleave', () => { over = null; if (drag) return; if (S.mode === 'look') { if (!pin && eye) { unEye(); sayEye(); draw(); } } else if (S.mode !== 'play') sayEye(); });
 cv.addEventListener('wheel', e => { e.preventDefault(); const w = world(e), q = inset(); view.s = clamp(view.s * Math.exp(-e.deltaY * 0.0015), 1, 6); if (view.s === 1) view.x = view.y = 0; else { const u = fitU(q) * view.s, r = cv.getBoundingClientRect(); view.x = e.clientX - r.left - w.x * u - (q[0] + r.width - q[2] - MW * u) / 2; view.y = e.clientY - r.top - w.y * u - (q[1] + r.height - q[3] - MH * u) / 2; } draw(); }, { passive: false });
 function setBox(d, r) {
   const b = S.box, k = b.slice(-1), mid = P(+((r[0] + r[2]) / 2).toFixed(1), +((r[1] + r[3]) / 2).toFixed(1));
@@ -377,7 +388,7 @@ function setBox(d, r) {
 // ---------- 按钮、键盘、文件 ----------
 const addDoc = (d, file) => { flushNames(); DB.docs[d.id] = d; META[d.id] = { t: Date.now(), file: file || '', sum: file ? sumOf(JSON.stringify(d)) : '' }; DB.cur = d.id; reset(); };
 const show = id => { flushNames(); flush(); DB.cur = id; reset(); };
-const reset = () => { pick = null; eye = null; spot = null; smk = []; fire = []; view = { s: 1, x: 0, y: 0 }; chk = []; sight = []; rebuild(); };
+const reset = () => { pick = null; unEye(); spot = null; smk = []; fire = []; view = { s: 1, x: 0, y: 0 }; chk = []; sight = []; rebuild(); };
 const flushNames = () => { const a = document.activeElement; if (a && a.blur && /^(INPUT|TEXTAREA)$/.test(a.tagName)) a.blur(); };
 const text = () => JSON.stringify({ ...doc(), savedAt: new Date().toISOString().slice(0, 10) }, null, 1);
 // 在 claude.ai 页面里打开时，存文件要走它给的下载接口；本地双击打开时没有这个
@@ -443,9 +454,9 @@ $('ddesc').onchange = e => edit(d => { d.desc = e.target.value.trim(); });
 const jump = p => { spot = p; view = { s: 2, x: 0, y: 0 }; paint(); view.x = -(p.x - MW / 2) * fs0(); view.y = -(p.y - MH / 2) * fs0(); draw(); };
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; const q = b.dataset;
-  if (q.mode) { S.mode = q.mode; pick = null; over = null; panel(); draw(); }
+  if (q.mode) { S.mode = q.mode; pick = null; over = null; if (!pin) unEye(); panel(); draw(); }
   else if (q.t) { S.t = q.t; panel(); } else if (q.shape) { S.shape = q.shape; panel(); } else if (q.size) { S.size = +q.size; panel(); }
-  else if (q.zone !== undefined) { S.zone = q.zone; panel(); } else if (q.box) { S.box = q.box; panel(); } else if (q.look) { S.look = q.look; panel(); }
+  else if (q.zone !== undefined) { S.zone = q.zone; panel(); } else if (q.box) { S.box = q.box; panel(); } else if (q.look) { S.look = q.look; if (!pin) unEye(); panel(); sayEye(); draw(); }
   else if (q.many) { S.many = +q.many; panel(); } else if (q.dead !== undefined) { S.dead = q.dead; panel(); draw(); }
   else if (b.id === 'go') startTrial(); else if (b.id === 'halt') { Trial.stop(); panel(); draw(); }
   else if (q.stk) { const c = Trial.sum().stuck[q.stk]; $('say').textContent = '卡住：' + stuckTxt(c); jump(c); }
@@ -458,7 +469,7 @@ document.addEventListener('click', e => {
   else if (q.chk) { const c = chk[q.chk]; jump(c.at); }
   else if (b.id === 'fillz') { let n = 0; edit(d => { n = fillZones(d); }); say(`${n} 格归到了最近的区域`); }
   else if (b.id === 'auto1') backToAuto(pick); else if (b.id === 'autoall') backToAuto();
-  else if (b.id === 'clr') { smk = []; fire = []; panel(); draw(); }
+  else if (b.id === 'clr') { smk = []; fire = []; panel(); sayEye(); draw(); }
   else if (b.id === 'new') { addDoc(blankDoc(uniq('新地图'))); S.mode = 'terrain'; S.t = '.'; panel(); pop(); say('先用“地面”挖出路和包点，再去刷区域'); }
   else if (q.dup) { flushNames(); const d = copy(DB.docs[q.dup]); d.id = newId(); d.name = uniq(d.name); addDoc(d); mapsUI(); say(`复制成了 ${d.name}`); }
   else if (b.id === 'undo') step('u', 'r'); else if (b.id === 'redo') step('r', 'u'); else if (b.id === 'fit') { view = { s: 1, x: 0, y: 0 }; draw(); }
@@ -478,7 +489,7 @@ addEventListener('keydown', e => {
   else if (c && k === 'z') { e.preventDefault(); if (e.shiftKey) step('r', 'u'); else step('u', 'r'); }
   else if (c && k === 'y') { e.preventDefault(); step('r', 'u'); }
   else if (e.code === 'Space' && e.target.tagName !== 'BUTTON') { e.preventDefault(); space = true; cv.style.cursor = 'grab'; }
-  else if (e.key === 'Escape') { if (drag) drop(false); else pop(); }
+  else if (e.key === 'Escape') { if (drag) drop(false); else { pop(); if (S.mode === 'look' && eye) { unEye(); sayEye(); draw(); } } }
 });
 addEventListener('keyup', e => { if (e.code === 'Space') { space = false; cv.style.cursor = ''; } });
 addEventListener('blur', () => { space = false; cv.style.cursor = ''; });

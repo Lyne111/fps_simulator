@@ -23,6 +23,22 @@ const selfSight = t => { let n = 0; for (const p of t) for (const q of t) if (lo
 const inFront = (k, q) => (MAP.front ? MAP.front[k].some(r => inRect(q, r)) : halfAt(q.x, q.y) === 'f');
 // 烟挡不挡：和游戏里的 smokeBlocks 同一个半径
 const smkCut = (S, p, q) => S.some(s => segDist(s.x, s.y, p.x, p.y, q.x, q.y) < UTIL.smoke.r * 0.9);
+// 站在 e、面朝 face 的人看得到哪些格子，规则和游戏的 see 一样：有视线、烟没挡住、在面前约 110 度里（2 格内不管朝哪都看得到）
+// on = 现在看得到，off = 转过身才看得到；low = 踩在矮墙上的人也算站位
+const seesPt = (S, e, w) => D(e, w) < 60 && losGrid(e.x, e.y, w.x, w.y) && (D(e, w) < 1.4 || !smkCut(S, e, w));
+const inFov = (e, face, w) => D(e, w) < 2 || Math.abs(adiff(face, ang(e, w))) < FOV_HALF;
+function eyeView(e, face, S, low = []) {
+  const o = { on: [], off: [], low: [] };
+  for (const i of tilesFrom(e.x, e.y)) { const w = WALK[i]; if (seesPt(S, e, w)) (inFov(e, face, w) ? o.on : o.off).push(w); }
+  for (const w of low) if (D(e, w) > 0.1 && seesPt(S, e, w)) o.low.push({ x: w.x, y: w.y, on: inFov(e, face, w), head: headOnly(e, w) });
+  return o;
+}
+// 没指定朝向时：朝看得到最多格子的方向
+function bestFace(e, S) {
+  const L = [...tilesFrom(e.x, e.y)].map(i => WALK[i]).filter(w => seesPt(S, e, w)); let b = 0, bn = -1;
+  for (let k = 0; k < 24; k++) { const a = k * Math.PI / 12, n = L.filter(w => inFov(e, a, w)).length; if (n > bn) { bn = n; b = a; } }
+  return b;
+}
 // 前点能下包的格子里，有多少还会被前点以外、守方那一侧看到
 // fires：火里站不了人，那些格子不算枪位
 function frontSeen(k, smokes, fires = []) {
