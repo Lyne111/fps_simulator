@@ -192,7 +192,7 @@ function dropAtk(br, team, ps, tl) {
     else if (d.st === 'go' && now - d.goAt > 7) d.st = 'again';
     else if (d.st === 'grab' && now - d.t0 > 9) d.st = 'again';
     // 正跑过去捡，发现有人架着、自己还没到：改成准备好再上
-    else if (d.st === 'grab' && D(g, b) > 3 && contactsOf(team, 1.5).some(c => c.src !== 'heard' && seesBomb(c))) d.st = 'again';
+    else if (d.st === 'grab' && D(g, b) > 3 && contactsOf(team, 1.5).some(c => !c.anon && seesBomb(c))) d.st = 'again';
   }
   if (!d || d.st === 'again') {
     if (!free.length) return true;                    // 都在交火：先打完

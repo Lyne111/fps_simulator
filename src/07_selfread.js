@@ -1,7 +1,7 @@
 // ======================= v13 个人快速决策：不用等指挥 =======================
 // 击杀提示、队友交火、看到/听到的报点，这些自己收到了就能推出结论，马上行动。
 // 典型场景：3v3，B 点两名队友和进攻方三人交火，A 点的最后一人从击杀提示和交火报点知道对面三个人都在 B → 直接回防。
-const SRC_NAME = { seen: '看到', recon: '侦察', wire: '绊线', shot: '击杀提示', heard: '脚步' };
+const SRC_NAME = { seen: '看到', recon: '侦察', wire: '绊线', shot: '击杀提示', heard: '听到' };
 // ---- v13.3 换防区的承诺 ----
 // 决定去哪个点就执行下去：10 秒内，同级或更低的规则不能再改他的防区，更高级的可以。
 // 级别：3 快攻 / 指挥确认的集合回防 / 对面都对上了；2 个人自己判断；1 加一人、调回来；0 补没人守的点
@@ -82,7 +82,7 @@ function selfRotateTick(br, team) {
       const prev = br.push && br.push.site === site && !br.push.done ? br.push : null;
       br.push = { site, ids: [...new Set([...(prev ? prev.ids : []), p.id])], t0: prev ? prev.t0 : G.time };
       G.v13.selfRot++;
-      const why = [t.seen && `看到 ${t.seen} 人`, t.heard && `脚步 ${t.heard} 人`, t.fight && `${t.fight} 名队友在交火`, t.died && `${t.died} 名队友阵亡`].filter(Boolean).join('、');
+      const why = [t.seen && `看到 ${t.seen} 人`, t.heard && `听到 ${t.heard} 人`, t.fight && `${t.fight} 名队友在交火`, t.died && `${t.died} 名队友阵亡`].filter(Boolean).join('、');
       say(team, p, `${site}点${t.seen ? `看到${cnN(t.seen)}个` : `至少${cnN(t.v)}个人`}${t.died ? '，还倒了人' : t.fight ? '，打起来了' : ''}，我先回防`, 'self');
       log(`${p.name} 自己判断 ${site} 点被大举进攻（${why}）→ 不等指挥，先去回防`, 'call', team);
       break;

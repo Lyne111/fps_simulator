@@ -92,7 +92,7 @@ function numbersTick(team) {
   if (n) {
     if (off) return numEnd(br, team, '');
     if (n.k === 'hunt') {
-      const c = contactsOf(team, 5).find(c => c.id === n.id), e = byId(n.id);
+      const c = contactsOf(team, 5).find(c => c.id === n.id && (c.src !== 'gun' || D(c, n.at) < 8)), e = byId(n.id);
       const who = n.who.map(o => byId(o.id));
       if (!e.alive) return numEnd(br, team, '');
       if (who.some(p => !p.alive || !p.task || p.task.num !== n.t)) return numEnd(br, team, '少了一个人');

@@ -35,7 +35,7 @@ function followTick(br, team, ps) {
 }
 // 跟进的人准星对着谁：冲进去的人附近刚报出来的敌人里，离我最近的
 function followAim(p) {
-  const br = G.brains[p.team], S = SITES[br.site], c = contactsFor(p, 1.5).filter(f => f.src !== 'heard' && D(f, S.center) < 14 && losGrid(p.x, p.y, f.x, f.y)).sort((a, b) => D(a, p) - D(b, p))[0];
+  const br = G.brains[p.team], S = SITES[br.site], c = contactsFor(p, 1.5).filter(f => !f.anon && D(f, S.center) < 14 && losGrid(p.x, p.y, f.x, f.y)).sort((a, b) => D(a, p) - D(b, p))[0];
   return c ? ang(p, c) : null;
 }
 // 冲进点里的队友被打倒：正在往里走的人要不要拉出去补。null = 不归这里管
@@ -46,7 +46,7 @@ function followTrade(m, k, victim) {
   if (isHurt(m)) return { act: 'hold', why: `残血，不拉，架住 ${k.name} 的出口` };
   const q = tradeAt(m, k);
   if (!q) return { act: 'go', why: `这里看不到 ${k.name}，继续往点里走，去补 ${victim.name}` };
-  const n = contactsFor(m, 2).filter(c => c.id !== k.id && c.src !== 'heard' && losGrid(q.x, q.y, c.x, c.y)).length;
+  const n = contactsFor(m, 2).filter(c => c.id !== k.id && !c.anon && losGrid(q.x, q.y, c.x, c.y)).length;
   if (n) return { act: 'hold', why: `拉出去要同时对 ${n + 1} 个人，先架住 ${k.name} 的出口` };
   return { act: 'swing', why: `跟上 ${victim.name}，拉出补枪 → ${k.name}` };
 }

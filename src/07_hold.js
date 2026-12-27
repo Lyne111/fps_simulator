@@ -78,7 +78,7 @@ function nextHoldSpot(p, b) {
     else if (site === 'A' || site === 'B') { const H = HOLDS[site]; obj = SITES[site].center; cands = [...H.main, ...H.link, ...H.off.main, ...H.off.link, ...H.both.deep]; }
     else return null;
   }
-  const known = contactsOf(team, 3).find(c => c.id === b.by);
+  const known = contactsOf(team, 3).find(c => c.id === b.by && c.src !== 'gun');
   const e = known ? P(known.x, known.y) : b.ex;
   const mates = G.players.filter(m => m.alive && m.team === team && m !== p && m.task).map(m => m.task.pos);
   const ok = cands.filter(c => walkP(c.x, c.y) && D(c, p) > 2.5 && D(c, b.at) > 2.5 && !isBurnedSpot(team, c) && mates.every(u => D(u, c) > 2)

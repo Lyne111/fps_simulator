@@ -45,7 +45,7 @@ function startClimb(p, pc, up) {
   const dur = up ? UP_T : DOWN_T;
   p.climb = { pc, up, t0: G.time, dur, x: p.x, y: p.y }; if (!up) p.up = null;
   p.nextShot = Math.max(p.nextShot, G.time + dur); // 手脚并用，开不了枪
-  p.path = null; noise(p, RULES.stepRadius, 'heard');
+  p.path = null; noise(p, RULES.stepRadius, 'climb');
   if (up) {
     const m = pcMem(p.team, pc), k = (p.team === G.atk ? '攻 ' : '守 ') + pcName(pc);
     G.v161.up++;
@@ -182,7 +182,7 @@ const perchPts = site => PERCHES.filter(pc => ['main', 'link'].some(k => { const
 function upTick(team) {
   const k = G.upSeen && G.upSeen[team], now = G.time;
   if (!k || k.r !== G.round || k.did || now - k.t0 < UP_TELL) return;
-  const c = contactsOf(team, UP_AGE).find(q => q.id === k.id);
+  const c = contactsOf(team, UP_AGE).find(q => q.id === k.id && !q.anon);
   if (!byId(k.id).alive || now - k.t > UP_AGE || (c && D(c, k.pc) > 1.5)) { G.upSeen[team] = null; return; } // 死了、走了、太久没消息
   const ps = alive(team).filter(p => !canSeeAnyEnemy(p) && now >= p.blindUntil && !p.utilReq.length && !p.saving && !p.planting && !p.defusing && !p.lurk && !stalled(p)), n = pcName(k.pc), V = G.v162, t0 = P(k.pc.x, k.pc.y);
   const done = (p, how, why, say1) => { k.did = true; V[how] = (V[how] || 0) + 1; sayOnce(team, p, say1, 'self', 'upgo' + p.id, 6); log(`${p.name}：${n} 矮墙上有人，隔着箱子只露头，正面不好打 → ${why}`, 'call', team); };

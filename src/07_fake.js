@@ -259,7 +259,7 @@ function fakeTick(br, team, ps, c) {
   const now = G.time, f = br.fake;
   if (!f) {
     if (!c || !c.alive || c.planting || !c.task || c.task.kind !== 'plant' || D(c, c.task.pos) > 5 || canSeeAnyEnemy(c) || br.fkR === G.round) return;
-    if (contactsOf(team, 2).some(q => q.src !== 'heard' && inGoal(br.site, 'full', q))) return; // 点里还在打：先打
+    if (contactsOf(team, 2).some(q => !q.anon && inGoal(br.site, 'full', q))) return; // 点里还在打：先打
     br.fkR = G.round;
     const r = fakeWhy(br, team, c, ps), W = r.ex ? fakeWatch(br, ps, c, r.ex) : [];
     if (r.ex && !W.length && ps.length > 1) r.no = '没有人能架住他会出来的地方';
@@ -278,7 +278,7 @@ function fakeTick(br, team, ps, c) {
     return;
   }
   if (!c || !c.alive) { fakeEnd(br, team, c || { alive: false }, ''); return; }
-  const W = f.W.map(byId).filter(p => p.alive), out = contactsOf(team, 1.5).some(q => q.src !== 'heard' && inGoal(br.site, 'full', q));
+  const W = f.W.map(byId).filter(p => p.alive), out = contactsOf(team, 1.5).some(q => !q.anon && inGoal(br.site, 'full', q));
   if (out && !f.out) { f.out = now; G.v15.fkOut++; log(`有人从 ${zoneName(f.ex.x, f.ex.y)} 那边露头了 → 先打掉他再埋`, 'call', team); }
   if (f.st === 'set') {
     if (out) { fakeEnd(br, team, c, ''); return; }

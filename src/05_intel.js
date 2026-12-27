@@ -81,7 +81,7 @@ function intelStep() {
       let w = 0;
       if (c && age < 14) {
         const z = zoneOf[(c.y | 0) * MW + (c.x | 0)];
-        w = clamp(1 - age / 14, 0, 1) * (c.src === 'heard' ? 0.75 : 1);
+        w = clamp(1 - age / 14, 0, 1) * (c.anon ? 0.75 : 1);
         if (z >= 0) {
           // 这个位置正被看着却没看到人 → 他已经离开了
           if (W[z] && age > 1) w *= 0.25;

@@ -405,7 +405,9 @@ function directorTick(rdt) {
   R.cam.z = Math.exp(Math.log(R.cam.z) + (Math.log(D0.tgt.z) - Math.log(R.cam.z)) * k);
   R.atFit = false;
 }
-const SRC_GLYPH = { seen: '目视', heard: '脚步', shot: '枪声', recon: '侦察', wire: '绊线' };
+// 听出来的方向：情报标记上加一句
+function ghostDir(team, c) { const o = c.src === 'heard' && G.board[team].dir.get(c.id); return o && G.time - o.t < DIR_KEEP ? ' →' + (o.to === 'mid' ? '中路' : o.to) : ''; }
+const SRC_GLYPH = { seen: '目视', heard: '脚步', gun: '枪声', climb: '踩矮墙', shot: '击杀提示', recon: '侦察', wire: '绊线' };
 // 模拟每秒 30 步，画面每帧都画：按两步之间的进度插值人物位置和朝向，镜头拉近和慢动作时也顺滑
 function render() {
   const al = clamp(R.alpha ?? 1, 0, 1), saved = [];
@@ -619,8 +621,8 @@ function renderFrame() {
       if (V >= 0 && f.team !== V && !f.heard) continue;
       const [x, y] = iso(f.x, f.y);
       const r = f.r * (0.25 + 0.75 * age / 0.9);
-      const col = f.kind === 'shot' ? '255,224,130' : f.kind === 'heard' && f.r > 20 ? '255,150,70' : (f.team === 0 ? '143,186,242' : '244,162,143');
-      g.strokeStyle = `rgba(${col},${(f.kind === 'shot' ? 0.5 : 0.32) * (1 - age / 0.9)})`; g.lineWidth = 1.2;
+      const col = f.kind === 'gun' ? '255,224,130' : f.kind === 'climb' ? '150,235,200' : f.kind === 'heard' && f.r > 20 ? '255,150,70' : (f.team === 0 ? '143,186,242' : '244,162,143');
+      g.strokeStyle = `rgba(${col},${(f.kind === 'gun' ? 0.5 : f.kind === 'climb' ? 0.6 : 0.32) * (1 - age / 0.9)})`; g.lineWidth = 1.2;
       g.beginPath(); g.ellipse(x, y, r * TW / 2 * 1.414, r * TH / 2 * 1.414, 0, 0, Math.PI * 2); g.stroke();
     } else if (f.k === 'pulse' && age < 1) {
       const [x, y] = iso(f.x, f.y);
@@ -717,7 +719,7 @@ function renderFrame() {
   for (const gh of ghosts) {
     const [sx, sy] = toScreen(gh.c.x, gh.c.y);
     const top = sy - 25 * R.cam.z - 14;
-    const txt = `${gh.c.anon ? '?' : gh.e.name} · ${SRC_GLYPH[gh.c.src] || ''} ${gh.age.toFixed(0)}s`; // 听到的脚步认不出是谁
+    const txt = `${gh.c.anon ? '?' : gh.e.name} · ${gh.c.gun === 'sniper' ? '狙声' : SRC_GLYPH[gh.c.src] || ''}${ghostDir(V, gh.c)} ${gh.age.toFixed(0)}s`; // 听到的认不出是谁
     g.globalAlpha = 0.9 * (1 - gh.age / 14);
     g.fillStyle = 'rgba(20,14,10,0.5)';
     const tw = g.measureText(txt).width + 8;

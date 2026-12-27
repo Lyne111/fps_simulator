@@ -243,7 +243,7 @@ function preTick(br, team, ps, c) {
   }
   if (ps.length < 2) return;
   const spot = c.planting ? P(c.x, c.y) : c.task.pos;
-  if (!c.planting && contactsOf(team, 2).some(f => f.src !== 'heard' && inGoal(br.site, 'full', f))) return; // 点里还在打
+  if (!c.planting && contactsOf(team, 2).some(f => !f.anon && inGoal(br.site, 'full', f))) return; // 点里还在打
   if (!br.pre || D(br.pre.spot, spot) > 1.5) {
     // v15.5 先派人架住会来人的方向（不要后点时后点排第一），剩下的人去守包位
     const cv = planCover(br, team, c, ps, spot), W = cv.items.map(o => o.p);

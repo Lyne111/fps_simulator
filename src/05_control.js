@@ -83,7 +83,7 @@ function spreadGrid(C, views, me, cs, all) {
     if (prog[i] >= 1) add.push(i);
   }
   for (const i of add) { dirt[i] = 1; prog[i] = 0; }
-  for (const c of cs) { const i = WIDX[(c.y | 0) * MW + (c.x | 0)]; if (i >= 0 && (!seen[i] || G.time - c.t < 0.3)) dirt[i] = 1; }
+  for (const c of cs) { const i = WIDX[(c.y | 0) * MW + (c.x | 0)]; if (i >= 0 && (!seen[i] || c.src !== 'gun' && G.time - c.t < 0.3)) dirt[i] = 1; }
 }
 const dirtOf = (dirt, L) => { let n = 0; for (const i of L) n += dirt[i]; return L.length ? n / L.length : 1; };
 function controlStep() {

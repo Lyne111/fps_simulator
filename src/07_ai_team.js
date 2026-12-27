@@ -457,7 +457,7 @@ function attackTick(br, team) {
     clearTick(br, team, ps, carrier, tl);
     // 去下包的路上点里又冒出人（看到的，不是脚步）：先停下来等队友打掉
     if (carrier && carrier.alive && !carrier.planting && ps.length > 1 && carrier.task && carrier.task.kind === 'plant' && D(carrier, carrier.task.pos) > 2 && G.time - (carrier.clrT || -9) > 4 && !canSeeAnyEnemy(carrier)
-      && contactsOf(team, 1).some(c => c.src !== 'heard' && inGoal(br.site, br.goal, c)) && !clearSkip(br, team, carrier)) { G.v15.halt++; carryWait(br, team, carrier); }
+      && contactsOf(team, 1).some(c => !c.anon && inGoal(br.site, br.goal, c)) && !clearSkip(br, team, carrier)) { G.v15.halt++; carryWait(br, team, carrier); }
     if (br.pass && br.pass.st === 'go' && passTick(br, team, ps, carrier)) return; // v15.5 正在交包
     fakeTick(br, team, ps, carrier); // v15.3 要不要先假埋
     spotTick(br, team, carrier);
@@ -478,7 +478,7 @@ function carrierCanGo(br, team, c, ps, nD, tl) {
   // v15 队友先在点里站住（4 人以上要两个），入口也没有刚露过头的枪线，包才进去
   const E = S.entries[br.groups && br.groups.link.includes(c.id) ? 'link' : 'main'].choke;
   return ps.filter(q => q !== c && inRect(q, S.rect)).length >= (ps.length >= 4 ? 2 : 1)
-    && !contactsOf(team, 1.5).some(f => f.src !== 'heard' && losGrid(f.x, f.y, E.x, E.y));
+    && !contactsOf(team, 1.5).some(f => !f.anon && losGrid(f.x, f.y, E.x, E.y));
 }
 
 // 读秒：从现在到下完包至少要多久（携包者走到包点 + 下包 + 打进去的余量）
@@ -824,7 +824,7 @@ function readRush(br, team, ps) {
     for (const ek of ['main', 'link']) {
       const E = S.entries[ek];
       // 只算跑步脚步和目视（静步转进不会被当成快攻）
-      const cs = contactsOf(team, 2.5).filter(c => c.src !== 'heard' || c.run).filter(c => c.src !== 'shot' && D(c, E.choke) < 13 && D(c, E.choke) < D(c, S.center) + 6);
+      const cs = contactsOf(team, 2.5).filter(c => !c.anon || c.src === 'heard' && c.run).filter(c => c.src !== 'shot' && D(c, E.choke) < 13 && D(c, E.choke) < D(c, S.center) + 6);
       if (cs.length < 3) continue;
       br.rush = { site, ek, t: G.time };
       G.rinfo.rushRead = G.t;
@@ -1374,7 +1374,7 @@ function supportTick(team) {
     if (p.team === G.atk && G.spike.state === 'carried' && G.spike.carrier === p.id) continue;
     const cleared = !small && clearHere(p);
     if (!small && !cleared) continue;
-    const cs = contactsFor(p, 2).filter(c => c.src !== 'heard' && engaged.some(m => D(m, c) < 16) && D(p, c) < 28);
+    const cs = contactsFor(p, 2).filter(c => !c.anon && engaged.some(m => D(m, c) < 16) && D(p, c) < 28);
     if (!cs.length) continue;
     const c = cs.sort((a, b) => D(p, a) - D(p, b))[0];
     if (D(p, c) < 9) continue; // 已经在附近，交给对枪逻辑

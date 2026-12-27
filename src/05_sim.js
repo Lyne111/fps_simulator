@@ -39,19 +39,25 @@ function procDelay(p) { return lerp(PROC_MAX, 0.3, clamp(p.st.team / 100, 0, 1))
 function reportContact(team, e, src, dist = 0, by = -1) {
   const I = G.intel[team];
   const prev = I.c.get(e.id);
-  if (src === 'heard' && prev && prev.src !== 'heard' && G.time - prev.t < 1.2) return;
+  const snd = isSound(src);
+  if (snd && prev && !prev.anon && G.time - prev.t < 1.2) return;
   // 声音定位有误差：越远越不准
-  const err = src === 'heard' ? 0.6 + dist * 0.09 : src === 'shot' ? 0.5 + dist * 0.02 : 0;
+  const err = src === 'shot' ? 0.5 + dist * 0.02 : soundErr(src, dist);
   if (prev && prev.t === G.time && err > 0) return;
   if (src === 'heard' && (!prev || G.time - prev.t > 4)) { G.teamInfo[team].heard++; if (team === G.atk) G.rinfo.heardAtk++; else G.rinfo.heardDef++; }
   // 留着最近 1 秒的旧位置：队友还没处理完最新的，就先用他已经处理完的那条
   const h = prev ? prev.h : [];
   if (prev && (!h.length || prev.t - h[h.length - 1].t >= 0.1)) { prev.h = null; h.push(prev); }
   while (h.length > 1 && G.time - h[1].t > PROC_MAX + 0.05) h.shift();
-  const nx = e.x + (err ? rr(-err, err) : 0), ny = e.y + (err ? rr(-err, err) : 0);
+  let nx, ny;
+  if (src === 'gun') { // 同一阵枪只偏一次
+    const q = soundSnap(e.x + e.gunB.u * err, e.y + e.gunB.v * err) || P(e.x, e.y); nx = q.x; ny = q.y;
+  } else { nx = e.x + (err ? rr(-err, err) : 0); ny = e.y + (err ? rr(-err, err) : 0); }
   // v13 听到的脚步认不出是谁（anon）：位置能用，身份不能用
-  I.c.set(e.id, { id: e.id, x: nx, y: ny, t: G.time, src, by, anon: src === 'heard', run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, h });
-  if (src === 'heard') boardHeard(team, e, nx, ny, by);
+  I.c.set(e.id, { id: e.id, x: nx, y: ny, t: G.time, src, by, anon: snd, gun: src === 'gun' ? e.gunB.type : null, run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, h });
+  if (src === 'heard') boardHeard(team, e, nx, ny, by, dist);
+  else if (src === 'gun') boardGun(team, e, nx, ny, by);
+  else if (src === 'climb') boardClimb(team, e, nx, ny, by);
   else { // v13.3 认出来的人单独记，后来的脚步不会把它盖掉（留几条旧的，新的还没传到队友那里时先用旧的）
     let l = I.ident.get(e.id); if (!l) I.ident.set(e.id, l = []);
     const o = l[l.length - 1];
@@ -93,13 +99,16 @@ function contactsFor(p, maxAge) {
 // ---------- 声音 ----------
 // 返回是否有敌人听到；ring=false 时不画声波（例如连发的后续子弹）
 function noise(src, radius, kind, ring = true) {
-  let heard = false;
+  // v17 离得最近的人听得最准，由他来报
+  let by = null, bd = radius;
   for (const e of G.players) {
     if (!e.alive || e.team === src.team) continue;
     const d = D(e, src);
-    if (d < radius) { heard = true; reportContact(e.team, src, kind, d, e.id); }
+    if (d < bd) { bd = d; by = e; }
   }
-  if (ring) G.fx.push({ k: 'sound', x: src.x, y: src.y, t: G.time, r: kind === 'shot' ? 9 : radius, team: src.team, kind, heard, id: src.id });
+  const heard = !!by;
+  if (by) reportContact(by.team, src, kind, bd, by.id);
+  if (ring) G.fx.push({ k: 'sound', x: src.x, y: src.y, t: G.time, r: kind === 'gun' ? 9 : radius, team: src.team, kind, heard, id: src.id });
   return heard;
 }
 
@@ -114,7 +123,7 @@ function reactionTime(o, t, d, da, kind) {
   const c = knownBy(G.intel[o.team].c.get(t.id), o);
   const known = c && (c.src === 'seen' || c.src === 'recon' || c.src === 'wire') && G.time - c.t < 4 && D(c, t) < 2.2; // 精确情报（目视/侦察/绊线），声音不算
   // v12.2 非预瞄位开了枪就暴露：枪声/击杀报出的位置，对一个没处躲、原地不动的人来说就是精确位置
-  const offShot = !known && c && c.src === 'shot' && G.time - c.t < 3 && D(c, t) < 2.2 && t.task && t.task.hk === 'off' && D(t, t.task.pos) < 1.5;
+  const offShot = !known && c && (c.src === 'shot' || c.src === 'gun') && G.time - c.t < 3 && D(c, t) < 2.2 && t.task && t.task.hk === 'off' && D(t, t.task.pos) < 1.5;
   // 急停：60→0.16s 80→0.11s 95→0.07s；已知位置时可以掐准节奏急停（提前枪）
   if (kind === 'peek') rt += (0.3 - 0.24 * (s.stop / 100)) * (known || offShot ? TUNE.knownStop : 1);
   if (known || offShot) rt *= kind === 'peek' ? TUNE.knownRt : 0.9;
@@ -203,7 +212,7 @@ function fire(p, t) {
   p.nextShot = G.time + 1 / w.rate;
   p.mag--;
   if (p.mag <= 0) startReload(p);
-  noise(p, 45, 'shot', p.spray === 0);
+  gunNoise(p);
   const d = D(p, t);
   const hc = hitChance(p, t, d, w), ho = headOnly(p, t); // v16.1 只露头：要么打中头，要么打在箱子上穿过去
   const roll = rng(), hit = roll < (ho ? hc * (HO_HEAD + HO_BOX) : hc);
@@ -249,7 +258,7 @@ function fireBlind(p, c) {
   if (G.time - p.lastShotT > 0.38) p.spray = 0; else p.spray++;
   p.lastShotT = G.time; p.nextShot = G.time + 1 / w.rate; p.mag--;
   if (p.mag <= 0) startReload(p);
-  noise(p, 45, 'shot', p.spray === 0);
+  gunNoise(p);
   const e = byId(p.bf.id), bomb = !!p.bf.bomb;
   let hit = false;
   if (e && e.alive && D(e, c) < 1.5) {

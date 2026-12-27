@@ -155,7 +155,7 @@ function threatOf(p) {
     } else {
       const a = appearAt(c, p);
       if (!a) continue;
-      const v = c.src !== 'heard' || c.run ? RULES.runSpeed : RULES.walkSpeed;
+      const v = c.src !== 'heard' && c.src !== 'climb' || c.run ? RULES.runSpeed : RULES.walkSpeed;
       t = { x: a.x, y: a.y, eta: Math.max(0, a.d / v - age * 0.5) * lerp(1.4, 1, p.st.sense / 100), open: false };
     }
     if (t.eta <= READY_ETA && (!best || t.eta < best.eta)) best = t;

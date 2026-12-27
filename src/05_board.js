@@ -8,18 +8,20 @@
 //   不同的人报的不相加（分不清是不是同一批），取最大的；
 //   再和"已经认出来的不同敌人数"取大，最后按计分板上的存活人数封顶。
 const BOARD_SEEN_AGE = 6, BOARD_HEARD_AGE = 4, TRACK_AGE = 4;
-function mkBoard() { return { ev: [], last: new Map(), trk: new Map(), fx: [] }; }
+function mkBoard() { return { ev: [], last: new Map(), trk: new Map(), fx: [], guns: new Map(), gpk: new Map(), step: new Map(), dir: new Map() }; }
 // 某条信息（报点 / 交火 / 阵亡）p 处理完了没有：自己的立刻知道，别人的要过他自己的处理时间
 const gotIt = (r, p) => r.by === p.id || G.time >= r.t + procDelay(p);
 // 报点：z 区域，n 人数（exact 时是确切人数，否则是"至少"），ids 认出来的人。n=0 且不 exact = "刚才报的人离开这里了"，只用来撤回
-function boardPush(team, z, n, exact, ids, src, by) {
+// x.sn 听到那里有狙，x.to 听出来他们往哪去（v17）
+function boardPush(team, z, n, exact, ids, src, by, x) {
   if (z < 0 || !G.board) return;
   const B = G.board[team];
   const k = by * 100 + z, prev = B.last.get(k);
   if (!n && !exact && (!prev || !prev.n)) return; // 没报过就不用撤回
+  const sn = !!(n && x && x.sn), to = (n && x && x.to) || null;
   // 同一个人对同一区域：结论没变就 2 秒刷新一次（让信息保持新鲜），变了立刻报
-  if (prev && prev.n === n && prev.exact === exact && prev.src === src && prev.ids.join() === ids.join() && G.time - prev.t < 2) return;
-  const r = { z, n, exact, ids, src, by, t: G.time };
+  if (prev && prev.n === n && prev.exact === exact && prev.src === src && !!prev.sn === sn && prev.to === to && prev.ids.join() === ids.join() && G.time - prev.t < 2) return;
+  const r = { z, n, exact, ids, src, by, sn, to, t: G.time };
   B.last.set(k, r);
   B.ev.push(r);
   if (B.ev.length > 600) B.ev.splice(0, 200);
@@ -32,7 +34,9 @@ function trackMove(team, by, id, z, seen) {
   let T = B.trk.get(by); if (!T) B.trk.set(by, T = new Map());
   const o = T.get(id), oz = o && G.time - o.t < TRACK_AGE ? o.z : -1;
   T.set(id, { z, t: G.time, seen });
-  if (oz >= 0 && oz !== z) { const c = trackCount(team, by, oz); boardPush(team, oz, c.n, false, c.ids, c.src, by); }
+  const g = (B.guns.get(by) || new Map()).get(id);
+  if (g && g.z !== z) { B.gpk.delete(by * 100 + g.z); g.z = z; } // 边走边打的是同一个人，不算两处
+  if (oz >= 0 && oz !== z) zonePush(team, oz, by);
 }
 function trackCount(team, by, z) {
   const ids = []; let n = 0;
@@ -52,9 +56,10 @@ function boardReports(team, p) {
   }
   return out;
 }
-const claimFresh = c => G.time - c.t < (c.src === 'heard' ? BOARD_HEARD_AGE : BOARD_SEEN_AGE);
-const claimText = c => c.exact ? (c.n === 0 ? `${ZONES[c.z].n}没人` : `${ZONES[c.z].n}就 ${c.n} 个人`) : `${ZONES[c.z].n}至少 ${c.n} 人`;
-const SRC_TXT = { seen: '看到', heard: '听到脚步', kill: '击杀提示' };
+const claimFresh = c => G.time - c.t < (isSound(c.src) ? BOARD_HEARD_AGE : BOARD_SEEN_AGE);
+const claimMore = c => [c.sn && '有狙', c.to && DIR_TXT[c.to]].filter(Boolean).map(s => `，${s}`).join('');
+const claimText = c => c.exact ? (c.n === 0 ? `${ZONES[c.z].n}没人` : `${ZONES[c.z].n}就 ${c.n} 个人`) : `${ZONES[c.z].n}至少 ${c.n} 人${claimMore(c)}`;
+const SRC_TXT = { seen: '看到', heard: '听到脚步', gun: '听到枪声', climb: '听到踩矮墙', kill: '击杀提示' };
 // 各区域一句话的结论（地图标注、指挥日志用）
 function viewOf(reps) {
   const out = new Map();
@@ -62,8 +67,9 @@ function viewOf(reps) {
     if (!r.n && !r.exact) continue;
     const cur = out.get(r.z);
     if (!cur) { out.set(r.z, { ...r }); continue; }
+    if (!cur.exact && cur.t - r.t < 3) { cur.sn = cur.sn || r.sn; cur.to = cur.to || r.to; }
     // 几乎同时的两条（不同角度看同一区域）、或者新的一条只是"至少 k"：取人数多的
-    if (r.n > cur.n && (cur.t - r.t < 0.6 || (!cur.exact && cur.t - r.t < 3))) { cur.n = r.n; cur.ids = [...new Set([...cur.ids, ...r.ids])]; if (r.src !== 'heard' && cur.src === 'heard') cur.src = r.src; }
+    if (r.n > cur.n && (cur.t - r.t < 0.6 || (!cur.exact && cur.t - r.t < 3))) { cur.n = r.n; cur.ids = [...new Set([...cur.ids, ...r.ids])]; if (!isSound(r.src) && isSound(cur.src)) cur.src = r.src; }
   }
   return out;
 }
@@ -113,21 +119,28 @@ function boardStep() {
       // 看全了：之前以为在这里、现在没看到的人已经不在了
       const T = G.board[p.team].trk.get(p.id);
       if (T) for (const [id, k] of T) if (k.z === z && !ids.includes(id)) T.delete(id);
+      const Q = G.board[p.team].guns.get(p.id);
+      if (Q) { for (const [id, k] of Q) if (k.z === z && !ids.includes(id)) Q.delete(id); G.board[p.team].gpk.delete(p.id * 100 + z); }
       boardPush(p.team, z, ids.length, true, ids, 'seen', p.id);
     }
-    for (const z of seen.keys()) if (!cov.has(z)) { const c = trackCount(p.team, p.id, z); boardPush(p.team, z, c.n, false, c.ids, 'seen', p.id); }
+    for (const z of seen.keys()) if (!cov.has(z)) zonePush(p.team, z, p.id);
   }
+  dirStat();
   iglStep();
 }
 // 听到脚步：认不出是谁，只知道那个区域有人；听得出是几串不同的脚步
-function boardHeard(team, src, x, y, by) {
+function boardHeard(team, src, x, y, by, dist) {
   if (!G.board || by < 0) return;
   const z = zIdx(P(x, y));
   if (z < 0) return;
   const T = G.board[team].trk.get(by), o = T && T.get(src.id);
   trackMove(team, by, src.id, z, !!(o && o.seen && G.time - o.t < 1.5)); // 刚刚还看着他，转头听到脚步，还知道是他
-  const c = trackCount(team, by, z);
-  boardPush(team, z, c.n, false, c.ids, c.src, by);
+  const to = src.planting || src.defusing ? null : stepDir(team, src, x, y, by, dist), old = G.board[team].dir.get(src.id); // v17 听不听得出往哪去
+  if (to) {
+    if (G.phase === 'live' && !(old && old.to === to && old.by === by && G.time - old.t < DIR_KEEP)) { G.v170.dir++; G.v170.chk.push({ id: src.id, to, x: src.x, y: src.y, t: G.time, r: G.round }); }
+    G.board[team].dir.set(src.id, { to, by, t: G.time });
+  }
+  zonePush(team, z, by);
 }
 // 击杀提示：不用报点也知道是谁打死了队友、队友死在哪（击杀者在能看到阵亡者的地方）
 function boardKill(t, src) {
@@ -236,7 +249,7 @@ function iglStep() {
       const was = o && claimFresh(o) ? o : null;
       if (c.exact && c.n === 0) { if (was && was.n > 0) msgs.push(claimText(c)); continue; }
       if (c.n === 0) continue;
-      if (was && was.n === c.n && was.exact === c.exact) continue;
+      if (was && was.n === c.n && was.exact === c.exact && !(c.sn && !was.sn) && !(c.to && c.to !== was.to)) continue;
       msgs.push(`${claimText(c)}（${byId(c.by).name}${SRC_TXT[c.src] || ''}）`);
     }
     if (msgs.length && G.phase === 'live') log(`指挥 ${igl.name}${igl.alive ? '' : '（阵亡，语音指挥）'}：${msgs.slice(0, 3).join('；')}`, 'call', team);

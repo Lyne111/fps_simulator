@@ -51,7 +51,7 @@ function reinforceTick(br, team, ps) {
     br.adj = { id: d.id, from, to: site, last: G.time };
     G.v13.add++; G.rinfo.shift++;
     const top = topReport(G.call[team], site), z = top && top.reps.sort((a, b) => b.n - a.n)[0];
-    posture(br, team, ps, `指挥 ${name}：${z ? ZONES[z.z].n : site + ' 点'}方向至少 ${n(t)} 人（${[t.seen && `看到 ${t.seen}`, t.heard && `脚步 ${t.heard}`].filter(Boolean).join('、')}）→ ${d.name} 从${from === 'mid' ? '中路' : ` ${from} 点`}去 ${site} 点`, f0, { id: d.id, text: `${site}包点多去一个，${vNames(team, [d])}去` });
+    posture(br, team, ps, `指挥 ${name}：${z ? ZONES[z.z].n : site + ' 点'}方向至少 ${n(t)} 人（${[t.seen && `看到 ${t.seen}`, t.heard && `听到 ${t.heard}`].filter(Boolean).join('、')}）→ ${d.name} 从${from === 'mid' ? '中路' : ` ${from} 点`}去 ${site} 点`, f0, { id: d.id, text: `${site}包点多去一个，${vNames(team, [d])}去` });
     return;
   }
 }

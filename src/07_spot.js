@@ -131,7 +131,7 @@ function coverGate(br, p) {
 function spotTick(br, team, c) {
   if (!c || !c.alive || c.planting || !c.task || c.task.kind !== 'plant' || fakeOn(br) || G.time - (br.spT || -9) < 0.5) return;
   br.spT = G.time;
-  const at = c.task.pos, cs = contactsOf(team, 2).filter(e => e.src !== 'heard' && losGrid(e.x, e.y, at.x, at.y) && !smokeBlocks(e.x, e.y, at.x, at.y));
+  const at = c.task.pos, cs = contactsOf(team, 2).filter(e => !e.anon && losGrid(e.x, e.y, at.x, at.y) && !smokeBlocks(e.x, e.y, at.x, at.y));
   // 有队友正对着他：不用换
   const open = cs.filter(e => e.id == null || !alive(team).some(q => q !== c && sees(q, byId(e.id))));
   if (!open.length) return;

@@ -85,11 +85,11 @@ function commandTick(team) {
     br.con = { ...k, key };
     const ok = alive(1 - team).every(e => k.pts.some(q => D(q, e) < 9)); // 仅统计
     S13[k.sure ? 'sure' : 'guess']++; if (ok) S13[k.sure ? 'sureOK' : 'guessOK']++;
-    for (const [z, n] of perZone(k.pts)) { G.vs[team].known.set(z, { n, exact: false, t: G.time }); for (const m of G.vs[team].pend.values()) m.delete(z); } // 结论里已经说了，队友攒着的同样报点不用再说
+    for (const [z, n] of perZone(k.pts)) { G.vs[team].known.set(z, { ...G.vs[team].known.get(z), n, exact: false, t: G.time }); for (const m of G.vs[team].pend.values()) m.delete(z); } // 结论里已经说了，队友攒着的同样报点不用再说
   }
   if (cmd) { br.cmdT = br.callT = G.time; G.v13.cmd[cmd.k]++; }
   voiceCall(team, (fresh ? conText(k) : '') + (cmd ? (fresh && !/！$/.test(conText(k)) ? '，' : '') + cmd.say : ''), 'order');
-  log(`指挥 ${igl.name}${igl.alive ? '' : '（阵亡，语音指挥）'}：对面 ${k.N} 人${k.sure ? '都看到了' : '按报点和脚步都对上了'}（${perZone(k.pts).map(([z, n]) => `${ZONES[z].n} ${n}`).join('、')}）${cmd ? ' → ' + cmd.why : ''}`, 'call', team);
+  log(`指挥 ${igl.name}${igl.alive ? '' : '（阵亡，语音指挥）'}：对面 ${k.N} 人${k.sure ? '都看到了' : '按报点和声音都对上了'}（${perZone(k.pts).map(([z, n]) => `${ZONES[z].n} ${n}`).join('、')}）${cmd ? ' → ' + cmd.why : ''}`, 'call', team);
 }
 
 // ---- 按局面选命令 ----
@@ -196,7 +196,7 @@ function resetTick(br, team, ps, tl, nD) {
     br.execAt = G.t + Math.min(Math.max(...ps.map(p => travelDist(p, p.task.pos))) / RULES.runSpeed * 1.2 + 1, tl - RULES.plantTime - 15);
     for (const p of ps) if (p.task) { p.task.quiet = true; p.task.quietR = 14; }
     voiceCall(team, `他们都在${s}，静步转${o}`, 'order');
-    log(`指挥 ${name}：${s} 点至少 ${here.v} 人（看到 ${here.seen}、脚步 ${here.heard}），另一边只听到 ${there.v} 人 → 转 ${o} 点`, 'call', team);
+    log(`指挥 ${name}：${s} 点至少 ${here.v} 人（看到 ${here.seen}、听到 ${here.heard}），另一边只听到 ${there.v} 人 → 转 ${o} 点`, 'call', team);
     return;
   }
   // 再打一次：两个入口各有多少人（最近 8 秒），明显更空、又来得及过去的那个

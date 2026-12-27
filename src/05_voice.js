@@ -56,14 +56,16 @@ function voiceNews(team, r) {
   if (r.exact && !r.n) return !!o && o.n > 0 && age < 12;
   if (!r.n) return false;
   if (!o || age > VOICE_AGAIN) return true;
+  if (r.sn && !o.sn || r.to && r.to !== o.to) return true; // v17 第一次听到狙、听出来往哪去
   return r.exact ? !o.exact || o.n !== r.n : r.n > o.n;
 }
-const voiceKnow = (team, r) => G.vs[team].known.set(r.z, { n: r.n, exact: r.exact, t: G.time });
+const voiceKnow = (team, r) => G.vs[team].known.set(r.z, { n: r.n, exact: r.exact, sn: r.sn, to: r.to, t: G.time });
 function voiceText(r) {
   const z = sayZone(r.z);
   if (r.exact) return r.n ? `${z}就${cnN(r.n)}个人` : `${z}没人了`;
-  if (r.src === 'heard' || !r.ids.length) return `${z}至少${cnN(r.n)}个人`;
-  return r.ids.length < r.n ? `${z}看到${cnN(r.ids.length)}个，至少${cnN(r.n)}个人` : `${z}看到${cnN(r.n)}个`;
+  const go = r.to ? '，' + DIR_TXT[r.to] : '', sn = r.sn ? `狙在${z}` : '';
+  if (!r.ids.length) return (sn && r.n === 1 ? sn : `${sn && sn + '，'}${z}有至少${cnN(r.n)}人`) + go;
+  return `${sn && sn + '，'}${z}看到${cnN(r.ids.length)}个${r.ids.length < r.n ? `，至少${cnN(r.n)}个人` : ''}${go}`;
 }
 // boardPush 每写一条报点都会到这里
 function voiceReport(team, r) {
@@ -85,7 +87,7 @@ function voiceSpeak(team, p, reps) {
   reps = reps.map(r => r.n > N ? { ...r, n: N } : r); // 攒着没说的这会儿里对面又倒了人：按计分板封顶
   for (const r of reps) voiceKnow(team, r);
   V.last.set(p.id, G.time);
-  say(team, p, reps.map(voiceText).join('，'), 'rep');
+  if (say(team, p, reps.map(voiceText).join('，'), 'rep')) for (const r of reps) { const S = G.v170.say; if (r.src === 'gun') S.gun++; if (r.sn) S.sn++; if (r.to) S.dir++; }
   voiceAck(team, p);
 }
 // 指挥听到队友报点，处理完了回一声
@@ -97,7 +99,7 @@ function voiceDeath(t, z, n) {
   if (G.phase !== 'live') return;
   const V = G.vs[t.team];
   V.pend.delete(t.id);
-  if (z >= 0 && n) V.known.set(z, { n: Math.max(n, (V.known.get(z) || { n: 0 }).n), exact: false, t: G.time });
+  if (z >= 0 && n) V.known.set(z, { ...V.known.get(z), n: Math.max(n, (V.known.get(z) || { n: 0 }).n), exact: false, t: G.time });
   // 连着倒人：后面的只报位置
   const where = z >= 0 && n ? `${sayZone(z)}${cnN(n)}个` : '', quick = G.time - V.downT < 2;
   V.downT = G.time;

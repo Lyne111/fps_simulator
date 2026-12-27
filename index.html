@@ -173,7 +173,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
 <div id="app">
   <header>
     <div class="ts" id="tsL"></div>
-    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v16.6</div></div>
+    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v17.0</div></div>
     <div class="ts r" id="tsR"></div>
   </header>
   <main>
@@ -1636,18 +1636,20 @@ function splitSpot(p, tgt, foes) {
 //   不同的人报的不相加（分不清是不是同一批），取最大的；
 //   再和"已经认出来的不同敌人数"取大，最后按计分板上的存活人数封顶。
 const BOARD_SEEN_AGE = 6, BOARD_HEARD_AGE = 4, TRACK_AGE = 4;
-function mkBoard() { return { ev: [], last: new Map(), trk: new Map(), fx: [] }; }
+function mkBoard() { return { ev: [], last: new Map(), trk: new Map(), fx: [], guns: new Map(), gpk: new Map(), step: new Map(), dir: new Map() }; }
 // 某条信息（报点 / 交火 / 阵亡）p 处理完了没有：自己的立刻知道，别人的要过他自己的处理时间
 const gotIt = (r, p) => r.by === p.id || G.time >= r.t + procDelay(p);
 // 报点：z 区域，n 人数（exact 时是确切人数，否则是"至少"），ids 认出来的人。n=0 且不 exact = "刚才报的人离开这里了"，只用来撤回
-function boardPush(team, z, n, exact, ids, src, by) {
+// x.sn 听到那里有狙，x.to 听出来他们往哪去（v17）
+function boardPush(team, z, n, exact, ids, src, by, x) {
   if (z < 0 || !G.board) return;
   const B = G.board[team];
   const k = by * 100 + z, prev = B.last.get(k);
   if (!n && !exact && (!prev || !prev.n)) return; // 没报过就不用撤回
+  const sn = !!(n && x && x.sn), to = (n && x && x.to) || null;
   // 同一个人对同一区域：结论没变就 2 秒刷新一次（让信息保持新鲜），变了立刻报
-  if (prev && prev.n === n && prev.exact === exact && prev.src === src && prev.ids.join() === ids.join() && G.time - prev.t < 2) return;
-  const r = { z, n, exact, ids, src, by, t: G.time };
+  if (prev && prev.n === n && prev.exact === exact && prev.src === src && !!prev.sn === sn && prev.to === to && prev.ids.join() === ids.join() && G.time - prev.t < 2) return;
+  const r = { z, n, exact, ids, src, by, sn, to, t: G.time };
   B.last.set(k, r);
   B.ev.push(r);
   if (B.ev.length > 600) B.ev.splice(0, 200);
@@ -1660,7 +1662,9 @@ function trackMove(team, by, id, z, seen) {
   let T = B.trk.get(by); if (!T) B.trk.set(by, T = new Map());
   const o = T.get(id), oz = o && G.time - o.t < TRACK_AGE ? o.z : -1;
   T.set(id, { z, t: G.time, seen });
-  if (oz >= 0 && oz !== z) { const c = trackCount(team, by, oz); boardPush(team, oz, c.n, false, c.ids, c.src, by); }
+  const g = (B.guns.get(by) || new Map()).get(id);
+  if (g && g.z !== z) { B.gpk.delete(by * 100 + g.z); g.z = z; } // 边走边打的是同一个人，不算两处
+  if (oz >= 0 && oz !== z) zonePush(team, oz, by);
 }
 function trackCount(team, by, z) {
   const ids = []; let n = 0;
@@ -1680,9 +1684,10 @@ function boardReports(team, p) {
   }
   return out;
 }
-const claimFresh = c => G.time - c.t < (c.src === 'heard' ? BOARD_HEARD_AGE : BOARD_SEEN_AGE);
-const claimText = c => c.exact ? (c.n === 0 ? `${ZONES[c.z].n}没人` : `${ZONES[c.z].n}就 ${c.n} 个人`) : `${ZONES[c.z].n}至少 ${c.n} 人`;
-const SRC_TXT = { seen: '看到', heard: '听到脚步', kill: '击杀提示' };
+const claimFresh = c => G.time - c.t < (isSound(c.src) ? BOARD_HEARD_AGE : BOARD_SEEN_AGE);
+const claimMore = c => [c.sn && '有狙', c.to && DIR_TXT[c.to]].filter(Boolean).map(s => `，${s}`).join('');
+const claimText = c => c.exact ? (c.n === 0 ? `${ZONES[c.z].n}没人` : `${ZONES[c.z].n}就 ${c.n} 个人`) : `${ZONES[c.z].n}至少 ${c.n} 人${claimMore(c)}`;
+const SRC_TXT = { seen: '看到', heard: '听到脚步', gun: '听到枪声', climb: '听到踩矮墙', kill: '击杀提示' };
 // 各区域一句话的结论（地图标注、指挥日志用）
 function viewOf(reps) {
   const out = new Map();
@@ -1690,8 +1695,9 @@ function viewOf(reps) {
     if (!r.n && !r.exact) continue;
     const cur = out.get(r.z);
     if (!cur) { out.set(r.z, { ...r }); continue; }
+    if (!cur.exact && cur.t - r.t < 3) { cur.sn = cur.sn || r.sn; cur.to = cur.to || r.to; }
     // 几乎同时的两条（不同角度看同一区域）、或者新的一条只是"至少 k"：取人数多的
-    if (r.n > cur.n && (cur.t - r.t < 0.6 || (!cur.exact && cur.t - r.t < 3))) { cur.n = r.n; cur.ids = [...new Set([...cur.ids, ...r.ids])]; if (r.src !== 'heard' && cur.src === 'heard') cur.src = r.src; }
+    if (r.n > cur.n && (cur.t - r.t < 0.6 || (!cur.exact && cur.t - r.t < 3))) { cur.n = r.n; cur.ids = [...new Set([...cur.ids, ...r.ids])]; if (!isSound(r.src) && isSound(cur.src)) cur.src = r.src; }
   }
   return out;
 }
@@ -1741,21 +1747,28 @@ function boardStep() {
       // 看全了：之前以为在这里、现在没看到的人已经不在了
       const T = G.board[p.team].trk.get(p.id);
       if (T) for (const [id, k] of T) if (k.z === z && !ids.includes(id)) T.delete(id);
+      const Q = G.board[p.team].guns.get(p.id);
+      if (Q) { for (const [id, k] of Q) if (k.z === z && !ids.includes(id)) Q.delete(id); G.board[p.team].gpk.delete(p.id * 100 + z); }
       boardPush(p.team, z, ids.length, true, ids, 'seen', p.id);
     }
-    for (const z of seen.keys()) if (!cov.has(z)) { const c = trackCount(p.team, p.id, z); boardPush(p.team, z, c.n, false, c.ids, 'seen', p.id); }
+    for (const z of seen.keys()) if (!cov.has(z)) zonePush(p.team, z, p.id);
   }
+  dirStat();
   iglStep();
 }
 // 听到脚步：认不出是谁，只知道那个区域有人；听得出是几串不同的脚步
-function boardHeard(team, src, x, y, by) {
+function boardHeard(team, src, x, y, by, dist) {
   if (!G.board || by < 0) return;
   const z = zIdx(P(x, y));
   if (z < 0) return;
   const T = G.board[team].trk.get(by), o = T && T.get(src.id);
   trackMove(team, by, src.id, z, !!(o && o.seen && G.time - o.t < 1.5)); // 刚刚还看着他，转头听到脚步，还知道是他
-  const c = trackCount(team, by, z);
-  boardPush(team, z, c.n, false, c.ids, c.src, by);
+  const to = src.planting || src.defusing ? null : stepDir(team, src, x, y, by, dist), old = G.board[team].dir.get(src.id); // v17 听不听得出往哪去
+  if (to) {
+    if (G.phase === 'live' && !(old && old.to === to && old.by === by && G.time - old.t < DIR_KEEP)) { G.v170.dir++; G.v170.chk.push({ id: src.id, to, x: src.x, y: src.y, t: G.time, r: G.round }); }
+    G.board[team].dir.set(src.id, { to, by, t: G.time });
+  }
+  zonePush(team, z, by);
 }
 // 击杀提示：不用报点也知道是谁打死了队友、队友死在哪（击杀者在能看到阵亡者的地方）
 function boardKill(t, src) {
@@ -1864,7 +1877,7 @@ function iglStep() {
       const was = o && claimFresh(o) ? o : null;
       if (c.exact && c.n === 0) { if (was && was.n > 0) msgs.push(claimText(c)); continue; }
       if (c.n === 0) continue;
-      if (was && was.n === c.n && was.exact === c.exact) continue;
+      if (was && was.n === c.n && was.exact === c.exact && !(c.sn && !was.sn) && !(c.to && c.to !== was.to)) continue;
       msgs.push(`${claimText(c)}（${byId(c.by).name}${SRC_TXT[c.src] || ''}）`);
     }
     if (msgs.length && G.phase === 'live') log(`指挥 ${igl.name}${igl.alive ? '' : '（阵亡，语音指挥）'}：${msgs.slice(0, 3).join('；')}`, 'call', team);
@@ -1960,7 +1973,7 @@ function spreadGrid(C, views, me, cs, all) {
     if (prog[i] >= 1) add.push(i);
   }
   for (const i of add) { dirt[i] = 1; prog[i] = 0; }
-  for (const c of cs) { const i = WIDX[(c.y | 0) * MW + (c.x | 0)]; if (i >= 0 && (!seen[i] || G.time - c.t < 0.3)) dirt[i] = 1; }
+  for (const c of cs) { const i = WIDX[(c.y | 0) * MW + (c.x | 0)]; if (i >= 0 && (!seen[i] || c.src !== 'gun' && G.time - c.t < 0.3)) dirt[i] = 1; }
 }
 const dirtOf = (dirt, L) => { let n = 0; for (const i of L) n += dirt[i]; return L.length ? n / L.length : 1; };
 function controlStep() {
@@ -2138,7 +2151,7 @@ function intelStep() {
       let w = 0;
       if (c && age < 14) {
         const z = zoneOf[(c.y | 0) * MW + (c.x | 0)];
-        w = clamp(1 - age / 14, 0, 1) * (c.src === 'heard' ? 0.75 : 1);
+        w = clamp(1 - age / 14, 0, 1) * (c.anon ? 0.75 : 1);
         if (z >= 0) {
           // 这个位置正被看着却没看到人 → 他已经离开了
           if (W[z] && age > 1) w *= 0.25;
@@ -2204,19 +2217,25 @@ function procDelay(p) { return lerp(PROC_MAX, 0.3, clamp(p.st.team / 100, 0, 1))
 function reportContact(team, e, src, dist = 0, by = -1) {
   const I = G.intel[team];
   const prev = I.c.get(e.id);
-  if (src === 'heard' && prev && prev.src !== 'heard' && G.time - prev.t < 1.2) return;
+  const snd = isSound(src);
+  if (snd && prev && !prev.anon && G.time - prev.t < 1.2) return;
   // 声音定位有误差：越远越不准
-  const err = src === 'heard' ? 0.6 + dist * 0.09 : src === 'shot' ? 0.5 + dist * 0.02 : 0;
+  const err = src === 'shot' ? 0.5 + dist * 0.02 : soundErr(src, dist);
   if (prev && prev.t === G.time && err > 0) return;
   if (src === 'heard' && (!prev || G.time - prev.t > 4)) { G.teamInfo[team].heard++; if (team === G.atk) G.rinfo.heardAtk++; else G.rinfo.heardDef++; }
   // 留着最近 1 秒的旧位置：队友还没处理完最新的，就先用他已经处理完的那条
   const h = prev ? prev.h : [];
   if (prev && (!h.length || prev.t - h[h.length - 1].t >= 0.1)) { prev.h = null; h.push(prev); }
   while (h.length > 1 && G.time - h[1].t > PROC_MAX + 0.05) h.shift();
-  const nx = e.x + (err ? rr(-err, err) : 0), ny = e.y + (err ? rr(-err, err) : 0);
+  let nx, ny;
+  if (src === 'gun') { // 同一阵枪只偏一次
+    const q = soundSnap(e.x + e.gunB.u * err, e.y + e.gunB.v * err) || P(e.x, e.y); nx = q.x; ny = q.y;
+  } else { nx = e.x + (err ? rr(-err, err) : 0); ny = e.y + (err ? rr(-err, err) : 0); }
   // v13 听到的脚步认不出是谁（anon）：位置能用，身份不能用
-  I.c.set(e.id, { id: e.id, x: nx, y: ny, t: G.time, src, by, anon: src === 'heard', run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, h });
-  if (src === 'heard') boardHeard(team, e, nx, ny, by);
+  I.c.set(e.id, { id: e.id, x: nx, y: ny, t: G.time, src, by, anon: snd, gun: src === 'gun' ? e.gunB.type : null, run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, h });
+  if (src === 'heard') boardHeard(team, e, nx, ny, by, dist);
+  else if (src === 'gun') boardGun(team, e, nx, ny, by);
+  else if (src === 'climb') boardClimb(team, e, nx, ny, by);
   else { // v13.3 认出来的人单独记，后来的脚步不会把它盖掉（留几条旧的，新的还没传到队友那里时先用旧的）
     let l = I.ident.get(e.id); if (!l) I.ident.set(e.id, l = []);
     const o = l[l.length - 1];
@@ -2258,13 +2277,16 @@ function contactsFor(p, maxAge) {
 // ---------- 声音 ----------
 // 返回是否有敌人听到；ring=false 时不画声波（例如连发的后续子弹）
 function noise(src, radius, kind, ring = true) {
-  let heard = false;
+  // v17 离得最近的人听得最准，由他来报
+  let by = null, bd = radius;
   for (const e of G.players) {
     if (!e.alive || e.team === src.team) continue;
     const d = D(e, src);
-    if (d < radius) { heard = true; reportContact(e.team, src, kind, d, e.id); }
+    if (d < bd) { bd = d; by = e; }
   }
-  if (ring) G.fx.push({ k: 'sound', x: src.x, y: src.y, t: G.time, r: kind === 'shot' ? 9 : radius, team: src.team, kind, heard, id: src.id });
+  const heard = !!by;
+  if (by) reportContact(by.team, src, kind, bd, by.id);
+  if (ring) G.fx.push({ k: 'sound', x: src.x, y: src.y, t: G.time, r: kind === 'gun' ? 9 : radius, team: src.team, kind, heard, id: src.id });
   return heard;
 }
 
@@ -2279,7 +2301,7 @@ function reactionTime(o, t, d, da, kind) {
   const c = knownBy(G.intel[o.team].c.get(t.id), o);
   const known = c && (c.src === 'seen' || c.src === 'recon' || c.src === 'wire') && G.time - c.t < 4 && D(c, t) < 2.2; // 精确情报（目视/侦察/绊线），声音不算
   // v12.2 非预瞄位开了枪就暴露：枪声/击杀报出的位置，对一个没处躲、原地不动的人来说就是精确位置
-  const offShot = !known && c && c.src === 'shot' && G.time - c.t < 3 && D(c, t) < 2.2 && t.task && t.task.hk === 'off' && D(t, t.task.pos) < 1.5;
+  const offShot = !known && c && (c.src === 'shot' || c.src === 'gun') && G.time - c.t < 3 && D(c, t) < 2.2 && t.task && t.task.hk === 'off' && D(t, t.task.pos) < 1.5;
   // 急停：60→0.16s 80→0.11s 95→0.07s；已知位置时可以掐准节奏急停（提前枪）
   if (kind === 'peek') rt += (0.3 - 0.24 * (s.stop / 100)) * (known || offShot ? TUNE.knownStop : 1);
   if (known || offShot) rt *= kind === 'peek' ? TUNE.knownRt : 0.9;
@@ -2368,7 +2390,7 @@ function fire(p, t) {
   p.nextShot = G.time + 1 / w.rate;
   p.mag--;
   if (p.mag <= 0) startReload(p);
-  noise(p, 45, 'shot', p.spray === 0);
+  gunNoise(p);
   const d = D(p, t);
   const hc = hitChance(p, t, d, w), ho = headOnly(p, t); // v16.1 只露头：要么打中头，要么打在箱子上穿过去
   const roll = rng(), hit = roll < (ho ? hc * (HO_HEAD + HO_BOX) : hc);
@@ -2414,7 +2436,7 @@ function fireBlind(p, c) {
   if (G.time - p.lastShotT > 0.38) p.spray = 0; else p.spray++;
   p.lastShotT = G.time; p.nextShot = G.time + 1 / w.rate; p.mag--;
   if (p.mag <= 0) startReload(p);
-  noise(p, 45, 'shot', p.spray === 0);
+  gunNoise(p);
   const e = byId(p.bf.id), bomb = !!p.bf.bomb;
   let hit = false;
   if (e && e.alive && D(e, c) < 1.5) {
@@ -2754,6 +2776,128 @@ function log(msg, kind = '', team = -1) {
   if (G.log.length > 400) G.log.shift();
 }
 
+// ======================= v17.0 声音：枪声、脚步的方向、踩矮墙 =======================
+// 听来的消息（heard 脚步 / gun 枪声 / climb 上下矮墙）都认不出是谁（anon）：位置能用，身份不能用。
+// 这里只管"听到了什么、怎么报"，不影响任何战术决定。
+const isSound = src => src === 'heard' || src === 'gun' || src === 'climb';
+const SOUND_AT = { heard: 0.09, climb: 0.09, gun: 0.08 };  // 听声定位的误差：0.6 格 + 距离 × 这个数
+const soundErr = (src, d) => isSound(src) ? 0.6 + d * SOUND_AT[src] : 0;
+const GUN_SAME = 1;        // 同一种枪在这么久以内都在响，才听得出是两把
+const DIR_KEEP = 4;        // 听出来的方向多久以后不再相信
+const DIR_WIN = 2.2;       // 用最近这么久的脚步判断方向
+const DIR_MOVE = 1.2;      // 前后两段脚步的中心至少隔这么远，才算真的在赶路
+// 听偏了会落进墙里：挪到最近能站的格子
+function soundSnap(x, y) {
+  if (walkP(x, y)) return P(x, y);
+  let best = null, bd = 99;
+  for (const i of tilesNear(P(x, y), 5)) { const d = D(WALK[i], P(x, y)); if (d < bd) { bd = d; best = WALK[i]; } }
+  return best ? P(best.x, best.y) : null;
+}
+
+// ---- 枪声 ----
+// 同一阵枪只偏一次，不会每发子弹都换位置
+function gunNoise(p) {
+  const type = WEAPONS[p.weapon].type;
+  if (!p.gunB || p.gunB.type !== type || G.time - p.gunB.t > (type === 'sniper' ? 2.5 : 1)) p.gunB = { type, u: rr(-1, 1), v: rr(-1, 1), t0: G.time };
+  p.gunB.t = G.time;
+  noise(p, 45, 'gun', p.spray === 0);
+}
+// by 听到的枪：每把枪记着在哪个区域、什么枪、这一阵从什么时候响到什么时候
+function boardGun(team, e, x, y, by) {
+  if (!G.board || by < 0) return;
+  const B = G.board[team];
+  let M = B.guns.get(by); if (!M) B.guns.set(by, M = new Map());
+  const o = M.get(e.id), k = (B.trk.get(by) || new Map()).get(e.id);
+  // 刚听到脚步的地方又响枪：是同一处，按脚步的区域算（近的声音听得更准）
+  const z = k && G.time - k.t < 1.5 ? k.z : o && o.t0 === e.gunB.t0 ? o.z : zIdx(P(x, y));
+  if (z < 0) return;
+  M.set(e.id, { z, type: e.gunB.type, t0: e.gunB.t0, t: G.time });
+  if (o && o.z !== z && G.time - o.t < TRACK_AGE) { B.gpk.delete(by * 100 + o.z); zonePush(team, o.z, by); }
+  if (G.phase === 'live') G.v170.gun++;
+  zonePush(team, z, by);
+}
+// 听得出几把枪：枪种不同，或者同一种枪几乎同时在响。最近数到过的最大值留几秒
+function gunCount(team, by, z) {
+  const B = G.board[team], L = [];
+  for (const [id, g] of B.guns.get(by) || []) if (g.z === z && G.time - g.t < TRACK_AGE && byId(id).alive) L.push(g);
+  if (!L.length) return { n: 0, sn: false };
+  let n = 0;
+  for (const type of new Set(L.map(g => g.type))) { const S = L.filter(g => g.type === type); n += Math.max(...S.map(a => S.filter(b => b.t0 <= a.t + GUN_SAME && b.t + GUN_SAME >= a.t).length)); }
+  const key = by * 100 + z, o = B.gpk.get(key);
+  if (o && G.time - o.t < TRACK_AGE && o.n > n) n = o.n; else B.gpk.set(key, { n, t: G.time });
+  return { n, sn: L.some(g => g.type === 'sniper') };
+}
+
+// ---- 脚步往哪去 ----
+// 只用听到的位置，所以可能听错。返回 'A' / 'B' / 'mid'；听不出来、或者听出来也没用，返回 null
+const DIR_TXT = { A: '往A去了', B: '往B去了', mid: '往中路去了' };
+function stepDir(team, e, x, y, by, d) {
+  const B = G.board[team], now = G.time;
+  let S = B.step.get(e.id);
+  if (!S || S.by !== by || now - S.L[S.L.length - 1].t > 0.8) B.step.set(e.id, S = { by, L: [] }); // 换了人听、中间断过：重新开始
+  S.L.push({ x, y, t: now, d }); while (now - S.L[0].t > DIR_WIN) S.L.shift();
+  const L = S.L, T = lerp(1.6, 1, byId(by).st.sense / 100);
+  if (L.length < 4 || now - L[0].t < T) return null;
+  const mid = L.length >> 1, avg = A => P(A.reduce((s, q) => s + q.x, 0) / A.length, A.reduce((s, q) => s + q.y, 0) / A.length);
+  const a = avg(L.slice(0, mid)), b = avg(L.slice(-mid));
+  if (D(a, b) < Math.max(DIR_MOVE, soundErr('heard', d) * 1.1)) return null; // 挪动没有明显超过听声的误差
+  const p0 = soundSnap(a.x, a.y), p1 = soundSnap(b.x, b.y), z = zIdx(P(x, y));
+  if (!p0 || !p1 || z < 0) return null;
+  if ([SITES.A, SITES.B].some(q => q.zone === ZONES[z].k)) return null; // 还在包点里：多半是换位置，要等他出了点才听得出去向
+  const to = dirOf(p0, p1);
+  return to && to !== dirSide(z) ? to : null; // 就在那一侧里跑：说了也没用
+}
+// 从 a 走到 b，是在去哪：离它明显近了，而且至少有一个别的地方明显远了
+function dirOf(a, b) {
+  const m = D(a, b), O = [['A', SITES.A.center], ['B', SITES.B.center], ['mid', MID.choke]].map(([k, q]) => ({ k, g: travelDist(a, q) - travelDist(b, q), d: travelDist(b, q) }));
+  const near = O.filter(o => o.g > m * 0.6).sort((p, q) => p.d - q.d);
+  return near.length && O.some(o => o.g < -m * 0.3) ? near[0].k : null;
+}
+const dirSide = z => /^mid/.test(ZONES[z].k) ? 'mid' : siteOfZone(z);
+function dirKnown(team, by, z) {
+  let best = null;
+  for (const [id, o] of G.board[team].dir) if (o.by === by && G.time - o.t < DIR_KEEP && byId(id).alive) { const k = (G.board[team].trk.get(by) || new Map()).get(id); if (k && k.z === z && !k.seen && (!best || o.t > best.t)) best = o; }
+  return best && best.to !== dirSide(z) ? best.to : null; // 已经到了那一侧：不用再说
+}
+// 仅统计：听出来的方向，3 秒后对不对
+function dirStat() {
+  const V = G.v170;
+  V.chk = V.chk.filter(c => {
+    if (G.time - c.t < 3 && c.r === G.round) return true;
+    const e = byId(c.id);
+    if (c.r === G.round && e.alive && G.phase === 'live') { V.dirN++; const q = c.to === 'mid' ? MID.choke : SITES[c.to].center, foot = e.up ? e.up.foot : e; if (travelDist(c, q) - travelDist(foot, q) > 2 || D(foot, q) < 6) V.dirOK++; }
+    return false;
+  });
+}
+
+// ---- 某人对某个区域听到、看到的合起来：脚步和枪声取多的，不相加 ----
+function zoneCount(team, by, z) {
+  const c = trackCount(team, by, z), g = gunCount(team, by, z);
+  return { n: Math.max(c.n, g.n), ids: c.ids, src: c.ids.length ? 'seen' : g.n && g.n >= c.n ? 'gun' : 'heard', sn: g.sn, to: dirKnown(team, by, z) };
+}
+function zonePush(team, z, by) { const c = zoneCount(team, by, z); boardPush(team, z, c.n, false, c.ids, c.src, by, c); }
+
+// ---- 上下矮墙：和脚步不是一种声音，听得出是哪个枪位 ----
+function boardClimb(team, e, x, y, by) {
+  if (!G.board || by < 0 || G.phase !== 'live') return;
+  const pc = PERCHES.slice().sort((a, b) => D(a, P(x, y)) - D(b, P(x, y)))[0], p = byId(by);
+  if (!pc) return;
+  const M = G.upHeard[team], i = PERCHES.indexOf(pc), up = e.climb.up, k = G.upSeen && G.upSeen[team], z = zIdx(pc.foot);
+  if (up) {
+    M.add(i); G.v170.up++;
+    sayOnce(team, p, `有人踩上${pcName(pc)}矮墙`, 'info', 'cl' + i, 4);
+    log(`${p.name} 听到有人踩上 ${pcName(pc)} 的矮墙`, 'call', team);
+  } else if (M.delete(i) || k && k.r === G.round && k.pc === pc) { // 知道上面有人才报他下来了
+    G.v170.down++;
+    sayOnce(team, p, `${pcName(pc)}矮墙上的人下来了`, 'info', 'cd' + i, 4);
+    log(`${p.name} 听到 ${pcName(pc)} 矮墙上的人下来了`, 'call', team);
+  }
+  if (z < 0) return;
+  const V = G.vs[team].known, o = V.get(z);
+  if (!o || !o.n) V.set(z, { ...o, n: 1, exact: false, t: G.time }); // 上面那句已经说了这里有人
+  trackMove(team, by, e.id, z, false); zonePush(team, z, by);
+}
+
 // ======================= v13.5 队内语音频道 =======================
 // 两支队伍各有一个频道，内容是队员说的话：报点、指挥的"收到"和决策、被点名的人答应。
 // 话说出口全队同时听到；谁多久才反应过来由 procDelay（05_sim.js）决定。
@@ -2812,14 +2956,16 @@ function voiceNews(team, r) {
   if (r.exact && !r.n) return !!o && o.n > 0 && age < 12;
   if (!r.n) return false;
   if (!o || age > VOICE_AGAIN) return true;
+  if (r.sn && !o.sn || r.to && r.to !== o.to) return true; // v17 第一次听到狙、听出来往哪去
   return r.exact ? !o.exact || o.n !== r.n : r.n > o.n;
 }
-const voiceKnow = (team, r) => G.vs[team].known.set(r.z, { n: r.n, exact: r.exact, t: G.time });
+const voiceKnow = (team, r) => G.vs[team].known.set(r.z, { n: r.n, exact: r.exact, sn: r.sn, to: r.to, t: G.time });
 function voiceText(r) {
   const z = sayZone(r.z);
   if (r.exact) return r.n ? `${z}就${cnN(r.n)}个人` : `${z}没人了`;
-  if (r.src === 'heard' || !r.ids.length) return `${z}至少${cnN(r.n)}个人`;
-  return r.ids.length < r.n ? `${z}看到${cnN(r.ids.length)}个，至少${cnN(r.n)}个人` : `${z}看到${cnN(r.n)}个`;
+  const go = r.to ? '，' + DIR_TXT[r.to] : '', sn = r.sn ? `狙在${z}` : '';
+  if (!r.ids.length) return (sn && r.n === 1 ? sn : `${sn && sn + '，'}${z}有至少${cnN(r.n)}人`) + go;
+  return `${sn && sn + '，'}${z}看到${cnN(r.ids.length)}个${r.ids.length < r.n ? `，至少${cnN(r.n)}个人` : ''}${go}`;
 }
 // boardPush 每写一条报点都会到这里
 function voiceReport(team, r) {
@@ -2841,7 +2987,7 @@ function voiceSpeak(team, p, reps) {
   reps = reps.map(r => r.n > N ? { ...r, n: N } : r); // 攒着没说的这会儿里对面又倒了人：按计分板封顶
   for (const r of reps) voiceKnow(team, r);
   V.last.set(p.id, G.time);
-  say(team, p, reps.map(voiceText).join('，'), 'rep');
+  if (say(team, p, reps.map(voiceText).join('，'), 'rep')) for (const r of reps) { const S = G.v170.say; if (r.src === 'gun') S.gun++; if (r.sn) S.sn++; if (r.to) S.dir++; }
   voiceAck(team, p);
 }
 // 指挥听到队友报点，处理完了回一声
@@ -2853,7 +2999,7 @@ function voiceDeath(t, z, n) {
   if (G.phase !== 'live') return;
   const V = G.vs[t.team];
   V.pend.delete(t.id);
-  if (z >= 0 && n) V.known.set(z, { n: Math.max(n, (V.known.get(z) || { n: 0 }).n), exact: false, t: G.time });
+  if (z >= 0 && n) V.known.set(z, { ...V.known.get(z), n: Math.max(n, (V.known.get(z) || { n: 0 }).n), exact: false, t: G.time });
   // 连着倒人：后面的只报位置
   const where = z >= 0 && n ? `${sayZone(z)}${cnN(n)}个` : '', quick = G.time - V.downT < 2;
   V.downT = G.time;
@@ -4157,7 +4303,7 @@ function attackTick(br, team) {
     clearTick(br, team, ps, carrier, tl);
     // 去下包的路上点里又冒出人（看到的，不是脚步）：先停下来等队友打掉
     if (carrier && carrier.alive && !carrier.planting && ps.length > 1 && carrier.task && carrier.task.kind === 'plant' && D(carrier, carrier.task.pos) > 2 && G.time - (carrier.clrT || -9) > 4 && !canSeeAnyEnemy(carrier)
-      && contactsOf(team, 1).some(c => c.src !== 'heard' && inGoal(br.site, br.goal, c)) && !clearSkip(br, team, carrier)) { G.v15.halt++; carryWait(br, team, carrier); }
+      && contactsOf(team, 1).some(c => !c.anon && inGoal(br.site, br.goal, c)) && !clearSkip(br, team, carrier)) { G.v15.halt++; carryWait(br, team, carrier); }
     if (br.pass && br.pass.st === 'go' && passTick(br, team, ps, carrier)) return; // v15.5 正在交包
     fakeTick(br, team, ps, carrier); // v15.3 要不要先假埋
     spotTick(br, team, carrier);
@@ -4178,7 +4324,7 @@ function carrierCanGo(br, team, c, ps, nD, tl) {
   // v15 队友先在点里站住（4 人以上要两个），入口也没有刚露过头的枪线，包才进去
   const E = S.entries[br.groups && br.groups.link.includes(c.id) ? 'link' : 'main'].choke;
   return ps.filter(q => q !== c && inRect(q, S.rect)).length >= (ps.length >= 4 ? 2 : 1)
-    && !contactsOf(team, 1.5).some(f => f.src !== 'heard' && losGrid(f.x, f.y, E.x, E.y));
+    && !contactsOf(team, 1.5).some(f => !f.anon && losGrid(f.x, f.y, E.x, E.y));
 }
 
 // 读秒：从现在到下完包至少要多久（携包者走到包点 + 下包 + 打进去的余量）
@@ -4524,7 +4670,7 @@ function readRush(br, team, ps) {
     for (const ek of ['main', 'link']) {
       const E = S.entries[ek];
       // 只算跑步脚步和目视（静步转进不会被当成快攻）
-      const cs = contactsOf(team, 2.5).filter(c => c.src !== 'heard' || c.run).filter(c => c.src !== 'shot' && D(c, E.choke) < 13 && D(c, E.choke) < D(c, S.center) + 6);
+      const cs = contactsOf(team, 2.5).filter(c => !c.anon || c.src === 'heard' && c.run).filter(c => c.src !== 'shot' && D(c, E.choke) < 13 && D(c, E.choke) < D(c, S.center) + 6);
       if (cs.length < 3) continue;
       br.rush = { site, ek, t: G.time };
       G.rinfo.rushRead = G.t;
@@ -5074,7 +5220,7 @@ function supportTick(team) {
     if (p.team === G.atk && G.spike.state === 'carried' && G.spike.carrier === p.id) continue;
     const cleared = !small && clearHere(p);
     if (!small && !cleared) continue;
-    const cs = contactsFor(p, 2).filter(c => c.src !== 'heard' && engaged.some(m => D(m, c) < 16) && D(p, c) < 28);
+    const cs = contactsFor(p, 2).filter(c => !c.anon && engaged.some(m => D(m, c) < 16) && D(p, c) < 28);
     if (!cs.length) continue;
     const c = cs.sort((a, b) => D(p, a) - D(p, b))[0];
     if (D(p, c) < 9) continue; // 已经在附近，交给对枪逻辑
@@ -5434,7 +5580,7 @@ function dropAtk(br, team, ps, tl) {
     else if (d.st === 'go' && now - d.goAt > 7) d.st = 'again';
     else if (d.st === 'grab' && now - d.t0 > 9) d.st = 'again';
     // 正跑过去捡，发现有人架着、自己还没到：改成准备好再上
-    else if (d.st === 'grab' && D(g, b) > 3 && contactsOf(team, 1.5).some(c => c.src !== 'heard' && seesBomb(c))) d.st = 'again';
+    else if (d.st === 'grab' && D(g, b) > 3 && contactsOf(team, 1.5).some(c => !c.anon && seesBomb(c))) d.st = 'again';
   }
   if (!d || d.st === 'again') {
     if (!free.length) return true;                    // 都在交火：先打完
@@ -5847,11 +5993,11 @@ function commandTick(team) {
     br.con = { ...k, key };
     const ok = alive(1 - team).every(e => k.pts.some(q => D(q, e) < 9)); // 仅统计
     S13[k.sure ? 'sure' : 'guess']++; if (ok) S13[k.sure ? 'sureOK' : 'guessOK']++;
-    for (const [z, n] of perZone(k.pts)) { G.vs[team].known.set(z, { n, exact: false, t: G.time }); for (const m of G.vs[team].pend.values()) m.delete(z); } // 结论里已经说了，队友攒着的同样报点不用再说
+    for (const [z, n] of perZone(k.pts)) { G.vs[team].known.set(z, { ...G.vs[team].known.get(z), n, exact: false, t: G.time }); for (const m of G.vs[team].pend.values()) m.delete(z); } // 结论里已经说了，队友攒着的同样报点不用再说
   }
   if (cmd) { br.cmdT = br.callT = G.time; G.v13.cmd[cmd.k]++; }
   voiceCall(team, (fresh ? conText(k) : '') + (cmd ? (fresh && !/！$/.test(conText(k)) ? '，' : '') + cmd.say : ''), 'order');
-  log(`指挥 ${igl.name}${igl.alive ? '' : '（阵亡，语音指挥）'}：对面 ${k.N} 人${k.sure ? '都看到了' : '按报点和脚步都对上了'}（${perZone(k.pts).map(([z, n]) => `${ZONES[z].n} ${n}`).join('、')}）${cmd ? ' → ' + cmd.why : ''}`, 'call', team);
+  log(`指挥 ${igl.name}${igl.alive ? '' : '（阵亡，语音指挥）'}：对面 ${k.N} 人${k.sure ? '都看到了' : '按报点和声音都对上了'}（${perZone(k.pts).map(([z, n]) => `${ZONES[z].n} ${n}`).join('、')}）${cmd ? ' → ' + cmd.why : ''}`, 'call', team);
 }
 
 // ---- 按局面选命令 ----
@@ -5958,7 +6104,7 @@ function resetTick(br, team, ps, tl, nD) {
     br.execAt = G.t + Math.min(Math.max(...ps.map(p => travelDist(p, p.task.pos))) / RULES.runSpeed * 1.2 + 1, tl - RULES.plantTime - 15);
     for (const p of ps) if (p.task) { p.task.quiet = true; p.task.quietR = 14; }
     voiceCall(team, `他们都在${s}，静步转${o}`, 'order');
-    log(`指挥 ${name}：${s} 点至少 ${here.v} 人（看到 ${here.seen}、脚步 ${here.heard}），另一边只听到 ${there.v} 人 → 转 ${o} 点`, 'call', team);
+    log(`指挥 ${name}：${s} 点至少 ${here.v} 人（看到 ${here.seen}、听到 ${here.heard}），另一边只听到 ${there.v} 人 → 转 ${o} 点`, 'call', team);
     return;
   }
   // 再打一次：两个入口各有多少人（最近 8 秒），明显更空、又来得及过去的那个
@@ -6760,7 +6906,7 @@ function threatOf(p) {
     } else {
       const a = appearAt(c, p);
       if (!a) continue;
-      const v = c.src !== 'heard' || c.run ? RULES.runSpeed : RULES.walkSpeed;
+      const v = c.src !== 'heard' && c.src !== 'climb' || c.run ? RULES.runSpeed : RULES.walkSpeed;
       t = { x: a.x, y: a.y, eta: Math.max(0, a.d / v - age * 0.5) * lerp(1.4, 1, p.st.sense / 100), open: false };
     }
     if (t.eta <= READY_ETA && (!best || t.eta < best.eta)) best = t;
@@ -7186,7 +7332,7 @@ function fakeTick(br, team, ps, c) {
   const now = G.time, f = br.fake;
   if (!f) {
     if (!c || !c.alive || c.planting || !c.task || c.task.kind !== 'plant' || D(c, c.task.pos) > 5 || canSeeAnyEnemy(c) || br.fkR === G.round) return;
-    if (contactsOf(team, 2).some(q => q.src !== 'heard' && inGoal(br.site, 'full', q))) return; // 点里还在打：先打
+    if (contactsOf(team, 2).some(q => !q.anon && inGoal(br.site, 'full', q))) return; // 点里还在打：先打
     br.fkR = G.round;
     const r = fakeWhy(br, team, c, ps), W = r.ex ? fakeWatch(br, ps, c, r.ex) : [];
     if (r.ex && !W.length && ps.length > 1) r.no = '没有人能架住他会出来的地方';
@@ -7205,7 +7351,7 @@ function fakeTick(br, team, ps, c) {
     return;
   }
   if (!c || !c.alive) { fakeEnd(br, team, c || { alive: false }, ''); return; }
-  const W = f.W.map(byId).filter(p => p.alive), out = contactsOf(team, 1.5).some(q => q.src !== 'heard' && inGoal(br.site, 'full', q));
+  const W = f.W.map(byId).filter(p => p.alive), out = contactsOf(team, 1.5).some(q => !q.anon && inGoal(br.site, 'full', q));
   if (out && !f.out) { f.out = now; G.v15.fkOut++; log(`有人从 ${zoneName(f.ex.x, f.ex.y)} 那边露头了 → 先打掉他再埋`, 'call', team); }
   if (f.st === 'set') {
     if (out) { fakeEnd(br, team, c, ''); return; }
@@ -7342,7 +7488,7 @@ function followTick(br, team, ps) {
 }
 // 跟进的人准星对着谁：冲进去的人附近刚报出来的敌人里，离我最近的
 function followAim(p) {
-  const br = G.brains[p.team], S = SITES[br.site], c = contactsFor(p, 1.5).filter(f => f.src !== 'heard' && D(f, S.center) < 14 && losGrid(p.x, p.y, f.x, f.y)).sort((a, b) => D(a, p) - D(b, p))[0];
+  const br = G.brains[p.team], S = SITES[br.site], c = contactsFor(p, 1.5).filter(f => !f.anon && D(f, S.center) < 14 && losGrid(p.x, p.y, f.x, f.y)).sort((a, b) => D(a, p) - D(b, p))[0];
   return c ? ang(p, c) : null;
 }
 // 冲进点里的队友被打倒：正在往里走的人要不要拉出去补。null = 不归这里管
@@ -7353,7 +7499,7 @@ function followTrade(m, k, victim) {
   if (isHurt(m)) return { act: 'hold', why: `残血，不拉，架住 ${k.name} 的出口` };
   const q = tradeAt(m, k);
   if (!q) return { act: 'go', why: `这里看不到 ${k.name}，继续往点里走，去补 ${victim.name}` };
-  const n = contactsFor(m, 2).filter(c => c.id !== k.id && c.src !== 'heard' && losGrid(q.x, q.y, c.x, c.y)).length;
+  const n = contactsFor(m, 2).filter(c => c.id !== k.id && !c.anon && losGrid(q.x, q.y, c.x, c.y)).length;
   if (n) return { act: 'hold', why: `拉出去要同时对 ${n + 1} 个人，先架住 ${k.name} 的出口` };
   return { act: 'swing', why: `跟上 ${victim.name}，拉出补枪 → ${k.name}` };
 }
@@ -7851,7 +7997,7 @@ function nextHoldSpot(p, b) {
     else if (site === 'A' || site === 'B') { const H = HOLDS[site]; obj = SITES[site].center; cands = [...H.main, ...H.link, ...H.off.main, ...H.off.link, ...H.both.deep]; }
     else return null;
   }
-  const known = contactsOf(team, 3).find(c => c.id === b.by);
+  const known = contactsOf(team, 3).find(c => c.id === b.by && c.src !== 'gun');
   const e = known ? P(known.x, known.y) : b.ex;
   const mates = G.players.filter(m => m.alive && m.team === team && m !== p && m.task).map(m => m.task.pos);
   const ok = cands.filter(c => walkP(c.x, c.y) && D(c, p) > 2.5 && D(c, b.at) > 2.5 && !isBurnedSpot(team, c) && mates.every(u => D(u, c) > 2)
@@ -8321,7 +8467,7 @@ function numbersTick(team) {
   if (n) {
     if (off) return numEnd(br, team, '');
     if (n.k === 'hunt') {
-      const c = contactsOf(team, 5).find(c => c.id === n.id), e = byId(n.id);
+      const c = contactsOf(team, 5).find(c => c.id === n.id && (c.src !== 'gun' || D(c, n.at) < 8)), e = byId(n.id);
       const who = n.who.map(o => byId(o.id));
       if (!e.alive) return numEnd(br, team, '');
       if (who.some(p => !p.alive || !p.task || p.task.num !== n.t)) return numEnd(br, team, '少了一个人');
@@ -8508,7 +8654,7 @@ function startClimb(p, pc, up) {
   const dur = up ? UP_T : DOWN_T;
   p.climb = { pc, up, t0: G.time, dur, x: p.x, y: p.y }; if (!up) p.up = null;
   p.nextShot = Math.max(p.nextShot, G.time + dur); // 手脚并用，开不了枪
-  p.path = null; noise(p, RULES.stepRadius, 'heard');
+  p.path = null; noise(p, RULES.stepRadius, 'climb');
   if (up) {
     const m = pcMem(p.team, pc), k = (p.team === G.atk ? '攻 ' : '守 ') + pcName(pc);
     G.v161.up++;
@@ -8645,7 +8791,7 @@ const perchPts = site => PERCHES.filter(pc => ['main', 'link'].some(k => { const
 function upTick(team) {
   const k = G.upSeen && G.upSeen[team], now = G.time;
   if (!k || k.r !== G.round || k.did || now - k.t0 < UP_TELL) return;
-  const c = contactsOf(team, UP_AGE).find(q => q.id === k.id);
+  const c = contactsOf(team, UP_AGE).find(q => q.id === k.id && !q.anon);
   if (!byId(k.id).alive || now - k.t > UP_AGE || (c && D(c, k.pc) > 1.5)) { G.upSeen[team] = null; return; } // 死了、走了、太久没消息
   const ps = alive(team).filter(p => !canSeeAnyEnemy(p) && now >= p.blindUntil && !p.utilReq.length && !p.saving && !p.planting && !p.defusing && !p.lurk && !stalled(p)), n = pcName(k.pc), V = G.v162, t0 = P(k.pc.x, k.pc.y);
   const done = (p, how, why, say1) => { k.did = true; V[how] = (V[how] || 0) + 1; sayOnce(team, p, say1, 'self', 'upgo' + p.id, 6); log(`${p.name}：${n} 矮墙上有人，隔着箱子只露头，正面不好打 → ${why}`, 'call', team); };
@@ -8902,7 +9048,7 @@ function preTick(br, team, ps, c) {
   }
   if (ps.length < 2) return;
   const spot = c.planting ? P(c.x, c.y) : c.task.pos;
-  if (!c.planting && contactsOf(team, 2).some(f => f.src !== 'heard' && inGoal(br.site, 'full', f))) return; // 点里还在打
+  if (!c.planting && contactsOf(team, 2).some(f => !f.anon && inGoal(br.site, 'full', f))) return; // 点里还在打
   if (!br.pre || D(br.pre.spot, spot) > 1.5) {
     // v15.5 先派人架住会来人的方向（不要后点时后点排第一），剩下的人去守包位
     const cv = planCover(br, team, c, ps, spot), W = cv.items.map(o => o.p);
@@ -9050,7 +9196,7 @@ function reinforceTick(br, team, ps) {
     br.adj = { id: d.id, from, to: site, last: G.time };
     G.v13.add++; G.rinfo.shift++;
     const top = topReport(G.call[team], site), z = top && top.reps.sort((a, b) => b.n - a.n)[0];
-    posture(br, team, ps, `指挥 ${name}：${z ? ZONES[z.z].n : site + ' 点'}方向至少 ${n(t)} 人（${[t.seen && `看到 ${t.seen}`, t.heard && `脚步 ${t.heard}`].filter(Boolean).join('、')}）→ ${d.name} 从${from === 'mid' ? '中路' : ` ${from} 点`}去 ${site} 点`, f0, { id: d.id, text: `${site}包点多去一个，${vNames(team, [d])}去` });
+    posture(br, team, ps, `指挥 ${name}：${z ? ZONES[z.z].n : site + ' 点'}方向至少 ${n(t)} 人（${[t.seen && `看到 ${t.seen}`, t.heard && `听到 ${t.heard}`].filter(Boolean).join('、')}）→ ${d.name} 从${from === 'mid' ? '中路' : ` ${from} 点`}去 ${site} 点`, f0, { id: d.id, text: `${site}包点多去一个，${vNames(team, [d])}去` });
     return;
   }
 }
@@ -9629,7 +9775,7 @@ function sealKill(t, src) {
 // ======================= v13 个人快速决策：不用等指挥 =======================
 // 击杀提示、队友交火、看到/听到的报点，这些自己收到了就能推出结论，马上行动。
 // 典型场景：3v3，B 点两名队友和进攻方三人交火，A 点的最后一人从击杀提示和交火报点知道对面三个人都在 B → 直接回防。
-const SRC_NAME = { seen: '看到', recon: '侦察', wire: '绊线', shot: '击杀提示', heard: '脚步' };
+const SRC_NAME = { seen: '看到', recon: '侦察', wire: '绊线', shot: '击杀提示', heard: '听到' };
 // ---- v13.3 换防区的承诺 ----
 // 决定去哪个点就执行下去：10 秒内，同级或更低的规则不能再改他的防区，更高级的可以。
 // 级别：3 快攻 / 指挥确认的集合回防 / 对面都对上了；2 个人自己判断；1 加一人、调回来；0 补没人守的点
@@ -9710,7 +9856,7 @@ function selfRotateTick(br, team) {
       const prev = br.push && br.push.site === site && !br.push.done ? br.push : null;
       br.push = { site, ids: [...new Set([...(prev ? prev.ids : []), p.id])], t0: prev ? prev.t0 : G.time };
       G.v13.selfRot++;
-      const why = [t.seen && `看到 ${t.seen} 人`, t.heard && `脚步 ${t.heard} 人`, t.fight && `${t.fight} 名队友在交火`, t.died && `${t.died} 名队友阵亡`].filter(Boolean).join('、');
+      const why = [t.seen && `看到 ${t.seen} 人`, t.heard && `听到 ${t.heard} 人`, t.fight && `${t.fight} 名队友在交火`, t.died && `${t.died} 名队友阵亡`].filter(Boolean).join('、');
       say(team, p, `${site}点${t.seen ? `看到${cnN(t.seen)}个` : `至少${cnN(t.v)}个人`}${t.died ? '，还倒了人' : t.fight ? '，打起来了' : ''}，我先回防`, 'self');
       log(`${p.name} 自己判断 ${site} 点被大举进攻（${why}）→ 不等指挥，先去回防`, 'call', team);
       break;
@@ -9851,7 +9997,7 @@ function coverGate(br, p) {
 function spotTick(br, team, c) {
   if (!c || !c.alive || c.planting || !c.task || c.task.kind !== 'plant' || fakeOn(br) || G.time - (br.spT || -9) < 0.5) return;
   br.spT = G.time;
-  const at = c.task.pos, cs = contactsOf(team, 2).filter(e => e.src !== 'heard' && losGrid(e.x, e.y, at.x, at.y) && !smokeBlocks(e.x, e.y, at.x, at.y));
+  const at = c.task.pos, cs = contactsOf(team, 2).filter(e => !e.anon && losGrid(e.x, e.y, at.x, at.y) && !smokeBlocks(e.x, e.y, at.x, at.y));
   // 有队友正对着他：不用换
   const open = cs.filter(e => e.id == null || !alive(team).some(q => q !== c && sees(q, byId(e.id))));
   if (!open.length) return;
@@ -10002,7 +10148,7 @@ function newMatch(seed) {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
-    log: [], voice: [[], []], feed: [], history: [], rs: [], v166: { duck: 0, r: 0, no: 0, pl: {} }, v164: { n: {}, none: 0, drop: 0, alt: 0, f: {}, fBack: 0, fIdle: 0 }, v163: { mid: 0, scr: 0, midT: 0, back: 0, fill: 0, rk: 0, rkUp: 0 }, v162: { util: {} }, v161: { up: 0, rd: {}, down: {}, k: 0, d: {}, hs: 0, box: 0, t: 0 }, stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v16: { ct: { atk: 0, def: 0 }, ctW: { atk: 0, def: 0 }, ctMet: 0, ctU: 0, ctLook: 0, ctInfo: 0, ctQ: {}, ctR: { atkW: [0, 0], atkL: [0, 0], defW: [0, 0], defL: [0, 0] }, fb: 0, fbNo: 0, fbR: [0, 0], fbSw: 0, fbRet: 0, fbJoin: 0 }, v15: { fk: 0, fkSolo: 0, fkOut: 0, fkNone: 0, fkKill: 0, fkDie: 0, fkPl: 0, fkRush: 0, hdK: 0, hdD: 0, fkNo: {}, pass: 0, passOK: 0, spClean: 0, spOpen: 0, spMove: 0, goalUp: 0, bkHid: 0, bkSee: 0, cvN: 0, cvY: 0, cvD: 0, spN: 0, spB: 0, spHit: 0, spStop: 0, spKill: 0, pkIn: 0, pkPl: 0, kpGo: {}, kpOK: 0, kpDie: 0, kpCut: 0, kpRe: 0, cvFill: 0, cutH: 0, midN: 0, midF: 0, hide: 0, hdEnd: {}, tapOut: 0, tapNum: 0, fkCut: 0, tapStay: 0, tapMet: 0, tapBack: 0, fo: 0, foIn: 0, foT: 0, foDie: 0, foTr: 0, fiGo: 0, dfOut: 0, fiBack: 0, smCar: 0, mvN: 0, mvNo: 0, fiMove: 0, fiWait: 0, fiStay: 0, smGo: 0, dfGo: 0, dfIn: 0, dfCut: 0, stop: 0, atN: 0, atY: 0, defLive: 0, defDead: 0, rtClr: 0, rtRush: 0, rtOK: 0, rtLate: 0, styIn: 0, styOut: 0, pre: 0, preN: 0, carryBack: 0, drop: 0, got: 0, grab: 0, prep: 0, team: 0, teamOK: 0, util: 0, late: 0, guard: 0, give: 0, stay: 0, burn: 0, gFull: 0, gFront: 0, okFull: 0, okFront: 0, swFront: 0, skip: 0, gate: 0, halt: 0, clr: 0, res: {} }, v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0, ready: 0, turn: 0, stop: 0, tap: 0, out: 0, greed: 0, cut: 0, chase: 0, hunt: 0, map: 0, hug: 0, peekA: 0, peekD: 0, peekSee: 0, pkBurn: 0, pkMove: 0, guard: 0, fireWait: 0, ctlN: 0, linkBlind: 0, flN: 0, flHit: 0, flAim: 0, flKeep: 0, rlStop: 0, unst: 0, dash: 0, offWall: 0, utilDrop: 0, tbFight: 0, tbCalm: 0, rtSplit: 0, giveUp: 0, giveTap: 0, giveHold: 0, lfGo: 0, lfBack: 0, noleak: 0, wave: 0, unsave: 0, unhunt: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
+    log: [], voice: [[], []], feed: [], history: [], rs: [], v170: { gun: 0, dir: 0, dirN: 0, dirOK: 0, up: 0, down: 0, say: { gun: 0, sn: 0, dir: 0 }, chk: [] }, v166: { duck: 0, r: 0, no: 0, pl: {} }, v164: { n: {}, none: 0, drop: 0, alt: 0, f: {}, fBack: 0, fIdle: 0 }, v163: { mid: 0, scr: 0, midT: 0, back: 0, fill: 0, rk: 0, rkUp: 0 }, v162: { util: {} }, v161: { up: 0, rd: {}, down: {}, k: 0, d: {}, hs: 0, box: 0, t: 0 }, stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v16: { ct: { atk: 0, def: 0 }, ctW: { atk: 0, def: 0 }, ctMet: 0, ctU: 0, ctLook: 0, ctInfo: 0, ctQ: {}, ctR: { atkW: [0, 0], atkL: [0, 0], defW: [0, 0], defL: [0, 0] }, fb: 0, fbNo: 0, fbR: [0, 0], fbSw: 0, fbRet: 0, fbJoin: 0 }, v15: { fk: 0, fkSolo: 0, fkOut: 0, fkNone: 0, fkKill: 0, fkDie: 0, fkPl: 0, fkRush: 0, hdK: 0, hdD: 0, fkNo: {}, pass: 0, passOK: 0, spClean: 0, spOpen: 0, spMove: 0, goalUp: 0, bkHid: 0, bkSee: 0, cvN: 0, cvY: 0, cvD: 0, spN: 0, spB: 0, spHit: 0, spStop: 0, spKill: 0, pkIn: 0, pkPl: 0, kpGo: {}, kpOK: 0, kpDie: 0, kpCut: 0, kpRe: 0, cvFill: 0, cutH: 0, midN: 0, midF: 0, hide: 0, hdEnd: {}, tapOut: 0, tapNum: 0, fkCut: 0, tapStay: 0, tapMet: 0, tapBack: 0, fo: 0, foIn: 0, foT: 0, foDie: 0, foTr: 0, fiGo: 0, dfOut: 0, fiBack: 0, smCar: 0, mvN: 0, mvNo: 0, fiMove: 0, fiWait: 0, fiStay: 0, smGo: 0, dfGo: 0, dfIn: 0, dfCut: 0, stop: 0, atN: 0, atY: 0, defLive: 0, defDead: 0, rtClr: 0, rtRush: 0, rtOK: 0, rtLate: 0, styIn: 0, styOut: 0, pre: 0, preN: 0, carryBack: 0, drop: 0, got: 0, grab: 0, prep: 0, team: 0, teamOK: 0, util: 0, late: 0, guard: 0, give: 0, stay: 0, burn: 0, gFull: 0, gFront: 0, okFull: 0, okFront: 0, swFront: 0, skip: 0, gate: 0, halt: 0, clr: 0, res: {} }, v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0, ready: 0, turn: 0, stop: 0, tap: 0, out: 0, greed: 0, cut: 0, chase: 0, hunt: 0, map: 0, hug: 0, peekA: 0, peekD: 0, peekSee: 0, pkBurn: 0, pkMove: 0, guard: 0, fireWait: 0, ctlN: 0, linkBlind: 0, flN: 0, flHit: 0, flAim: 0, flKeep: 0, rlStop: 0, unst: 0, dash: 0, offWall: 0, utilDrop: 0, tbFight: 0, tbCalm: 0, rtSplit: 0, giveUp: 0, giveTap: 0, giveHold: 0, lfGo: 0, lfBack: 0, noleak: 0, wave: 0, unsave: 0, unhunt: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
     lossStreak: [0, 0],
     mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0, ct: Object.fromEntries((MAP.contest || []).map(Z => [Z.k, { w: 0, l: 0 }])) })),
   };
@@ -10024,7 +10170,7 @@ function startRound() {
   Object.assign(G, { drops: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [], intel: [mkIntel(), mkIntel()], clearPts: [[], []], claim: [new Map(), new Map()], kills: [], heat: null, hunt: [0, 1].map(() => ({ sus: new Map(), decided: false, inferred: false, nextT: 0, checked: [] })), seenW: [{}, {}], burned: [[], []], holdT: [-9, -9], rinfo: { fwd: 0, fwdRes: '', jig: 0, jigInfo: 0, shift: 0, space: 0, locExec: -1, heardAtk: 0, heardDef: 0, covN: 0, covT: 0, cross: 0, why: '', execT: null, execSet: 0, execUtil: 0, gather: null, lurkCall: 0, fakeBite: 0, rushRead: null, delayUtil: 0 }, firstBlood: false, fkAtk: null, planted: false, feed: [] });
   penalty.fill(0); smokePen[0].fill(0); smokePen[1].fill(0);
   G.lastExit = [-9, -9]; G.utilLog = [];
-  G.board = [mkBoard(), mkBoard()]; G.call = [null, null]; G.callUrgent = [[], []]; pickIgl(); voiceRound();
+  G.board = [mkBoard(), mkBoard()]; G.upHeard = [new Set(), new Set()]; G.call = [null, null]; G.callUrgent = [[], []]; pickIgl(); voiceRound();
   for (const p of G.players) { p.pushFrom = 0; p.pushUntil = 0; p.pushGo = false; p.diveUntil = 0; p.follow = null; p.fireGo = 0; p.fireW = null; p.fireClip = 0; p.smW = null; p.goIn = null; p.mvW = null; p.smkDecT = 0; p.goInT = null; p.tap = null; p.tapT = -9; p.lurk = null; p.hideT = -99; p.tapSay = -1; p.goInX = -99; }
   G.spike = { state: 'none' };
   const aS = shuffle(ATK_SPAWN.slice()), dS = shuffle(DEF_SPAWN.slice());
@@ -10694,7 +10840,9 @@ function directorTick(rdt) {
   R.cam.z = Math.exp(Math.log(R.cam.z) + (Math.log(D0.tgt.z) - Math.log(R.cam.z)) * k);
   R.atFit = false;
 }
-const SRC_GLYPH = { seen: '目视', heard: '脚步', shot: '枪声', recon: '侦察', wire: '绊线' };
+// 听出来的方向：情报标记上加一句
+function ghostDir(team, c) { const o = c.src === 'heard' && G.board[team].dir.get(c.id); return o && G.time - o.t < DIR_KEEP ? ' →' + (o.to === 'mid' ? '中路' : o.to) : ''; }
+const SRC_GLYPH = { seen: '目视', heard: '脚步', gun: '枪声', climb: '踩矮墙', shot: '击杀提示', recon: '侦察', wire: '绊线' };
 // 模拟每秒 30 步，画面每帧都画：按两步之间的进度插值人物位置和朝向，镜头拉近和慢动作时也顺滑
 function render() {
   const al = clamp(R.alpha ?? 1, 0, 1), saved = [];
@@ -10908,8 +11056,8 @@ function renderFrame() {
       if (V >= 0 && f.team !== V && !f.heard) continue;
       const [x, y] = iso(f.x, f.y);
       const r = f.r * (0.25 + 0.75 * age / 0.9);
-      const col = f.kind === 'shot' ? '255,224,130' : f.kind === 'heard' && f.r > 20 ? '255,150,70' : (f.team === 0 ? '143,186,242' : '244,162,143');
-      g.strokeStyle = `rgba(${col},${(f.kind === 'shot' ? 0.5 : 0.32) * (1 - age / 0.9)})`; g.lineWidth = 1.2;
+      const col = f.kind === 'gun' ? '255,224,130' : f.kind === 'climb' ? '150,235,200' : f.kind === 'heard' && f.r > 20 ? '255,150,70' : (f.team === 0 ? '143,186,242' : '244,162,143');
+      g.strokeStyle = `rgba(${col},${(f.kind === 'gun' ? 0.5 : f.kind === 'climb' ? 0.6 : 0.32) * (1 - age / 0.9)})`; g.lineWidth = 1.2;
       g.beginPath(); g.ellipse(x, y, r * TW / 2 * 1.414, r * TH / 2 * 1.414, 0, 0, Math.PI * 2); g.stroke();
     } else if (f.k === 'pulse' && age < 1) {
       const [x, y] = iso(f.x, f.y);
@@ -11006,7 +11154,7 @@ function renderFrame() {
   for (const gh of ghosts) {
     const [sx, sy] = toScreen(gh.c.x, gh.c.y);
     const top = sy - 25 * R.cam.z - 14;
-    const txt = `${gh.c.anon ? '?' : gh.e.name} · ${SRC_GLYPH[gh.c.src] || ''} ${gh.age.toFixed(0)}s`; // 听到的脚步认不出是谁
+    const txt = `${gh.c.anon ? '?' : gh.e.name} · ${gh.c.gun === 'sniper' ? '狙声' : SRC_GLYPH[gh.c.src] || ''}${ghostDir(V, gh.c)} ${gh.age.toFixed(0)}s`; // 听到的认不出是谁
     g.globalAlpha = 0.9 * (1 - gh.age / 14);
     g.fillStyle = 'rgba(20,14,10,0.5)';
     const tw = g.measureText(txt).width + 8;
