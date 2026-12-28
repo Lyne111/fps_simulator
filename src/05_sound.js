@@ -11,6 +11,35 @@ function earOf(p) {
   if (G.players.some(q => G.time - q.lastShotT < EAR_T && D(p, q) < EAR_GUN)) return EAR[2]; // 自己开枪也算
   return p.speed > RULES.walkSpeed + 0.3 ? EAR[1] : EAR[0];
 }
+// ---- v17.2 管好自己的声音：不赶时间，敌人又可能就在听得到的地方，就静步 ----
+const HUSH_T = 10;                       // 开局赶去站位的这几秒照跑
+const HUSH_LATE = [3, 1.5];              // [攻方, 守方] 最多为了安静晚到这么多秒；路太远就先跑，快到了再静步。守方放到 3 秒会吃亏（约 −1.4±0.7）
+const HUSH_DIRT = 0.1;                   // 听得到的范围里，至少这么多格子可能有敌人
+const HUSH_PER = 1 / RULES.walkSpeed - 1 / RULES.runSpeed; // 每格多花的时间
+// 不赶时间的挪位：守方换架点，攻方控图、集合。其余任务（回防、补枪、跟进、争抢、捡包……）都不算
+function hushTask(p, t) {
+  if (!t || t.kind !== 'go' || !t.pos || t.fb || t.ct || t.bl || t.drop || t.fk || t.clr || t.pre || t.stop || t.supp || t.cmd || t.num || t.hurt || t.fwdUntil || t.fwdBuddy || t.push || t.goT) return false;
+  if (p.team === G.atk) return !!(t.rally || t.jiggle) && G.brains[p.team].plan !== 'rush' && ['control', 'gather'].includes(G.brains[p.team].phase) && !G.brains[p.team].goNow && timeLeft() > 35;
+  return !!(t.ent || t.mid);
+}
+// 只看自己队的图权和自己处理过的报点
+function hushWhy(p, t) {
+  if (G.phase !== 'live' || G.spike.state === 'planted' || G.t < HUSH_T || !G.ctl || !hushTask(p, t)) return false;
+  if (contactsFor(p, 4).some(c => (c.src !== 'heard' || p.team !== G.atk && D(c, t.pos) < 14) && D(c, t.pos) < 22) || p.burn && G.time - p.lastShotT < 5) return false; // 那边已经打起来、看到人了：赶时间；守方听到有人往那边来也算
+  if (p.hush && p.hush.on && p.hush.k === t) return true; // 开始静步了就走完，不走走停停
+  if (walkDist(p, t.pos) * HUSH_PER > HUSH_LATE[p.team === G.atk ? 0 : 1]) return false;
+  const C = G.ctl.T[p.team].dirt, L = tilesNear(p, RULES.stepRadius), slack = 1 - discOf(p) / 100;
+  let n = 0; for (const i of L) n += C[i];
+  return n > L.length * HUSH_DIRT * (1 + 2 * slack) || contactsFor(p, 5).some(c => D(c, p) < RULES.stepRadius); // 纪律差的人要更可疑才想得起来
+}
+function hushOK(p, t) {
+  const h = p.hush;
+  if (h && h.k === t && G.time - h.t < 0.25) return h.on;
+  const on = hushWhy(p, t);
+  if (on && !(h && h.k === t && h.on) && walkDist(p, t.pos) > 1.5) G.v172.hush[p.team === G.atk ? 0 : 1]++;
+  p.hush = { k: t, t: G.time, on };
+  return on;
+}
 const GUN_SAME = 1;        // 同一种枪在这么久以内都在响，才听得出是两把
 const DIR_KEEP = 4;        // 听出来的方向多久以后不再相信
 const DIR_WIN = 2.2;       // 用最近这么久的脚步判断方向

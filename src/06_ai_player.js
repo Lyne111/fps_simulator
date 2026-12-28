@@ -212,6 +212,7 @@ function moveSpeed(p, mode) {
 // 跑还是静步：靠近已知敌人、敌人可能在的区域、或任务要求安静时静步；纪律差的人偶尔忍不住跑起来
 function moveMode(p, t) {
   if (pushing(p)) return 'run'; // v15.1 跟进去补枪，不摸着走
+  if (t.mode !== 'walk' && hushOK(p, t)) return 'walk'; // v17.2 不赶时间就别出声
   let quiet;
   if (t.mode === 'walk') quiet = true;
   else if (t.mode === 'run') quiet = false;
@@ -707,7 +708,9 @@ function playerUpdate(p) {
     p.stepT += DT;
     if (p.stepT > 0.33) {
       p.stepT = 0; p.ringN = (p.ringN || 0) + 1;
-      if (noise(p, RULES.stepRadius, 'heard', p.ringN % 2 === 0) && now < p.impatientUntil) p.stats.loud++;
+      const heard = noise(p, RULES.stepRadius, 'heard', p.ringN % 2 === 0);
+      if (heard && now < p.impatientUntil) p.stats.loud++;
+      if (heard && G.phase === 'live' && G.spike.state !== 'planted' && G.brains[G.atk].phase !== 'exec' && !G.players.some(q => now - q.lastShotT < 4)) G.v172.loud[p.team === G.atk ? 0 : 1]++; // 没交火时被听到的脚步
     }
   }
   // 卡住检测
