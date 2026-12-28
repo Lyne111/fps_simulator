@@ -369,7 +369,7 @@ function kill(t, src, head, wname) {
   if (G.feed.length > 6) G.feed.pop();
   if (t.up || t.climb) { const f = (t.up || t.climb.pc).foot; t.x = f.x; t.y = f.y; t.up = t.climb = null; t.z = 0; } // v16.1 从矮墙上掉下来，枪和包落在地上
   G.fx.push({ k: 'death', x: t.x, y: t.y, t: G.time, team: t.team });
-  G.corpses.push({ x: t.x, y: t.y, team: t.team, aim: t.aim });
+  G.corpses.push({ x: t.x, y: t.y, team: t.team, aim: t.aim, t: G.time });
   // 掉枪：带着剩下的子弹留在原地（换弹到一半的算换完）
   if (t.reloadUntil) finishReload(t);
   if (t.mag + t.ammo > 0) G.drops.push({ id: G.dropSeq++, w: t.weapon, mag: t.mag, ammo: t.ammo, x: t.x, y: t.y, from: t.name, claim: -1 });

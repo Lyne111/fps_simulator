@@ -104,6 +104,9 @@ function updateUI() {
     const loc = [0, 1].map(t => `${TEAMS[t].name} 已定位 ${G.located[t]}/${alive(1 - t).length}`).join(' · ');
     const mc = midOwner();
     ih = `${loc} · 图权 ${[0, 1].map(t => `${TEAMS[t].name} ${ctlCount(t)}`).join(' / ')} 处，中路 ${mc >= 0 ? TEAMS[mc].name : '争夺中'}`;
+    const rt = G.trail[1 - G.atk]; // v17.1 守方指挥对转点的判断
+    if (rt.rot) ih += ` ｜ 守方判断：${ROT_TXT[rt.rot.lv]}${rt.rot.to}（${rt.rot.why}）`;
+    if (rt.heads > 1) ih += ` ｜ 守方算出至少 ${rt.heads} 人`;
     const ab = G.brains[G.atk];
     if (ab.plan === 'default' && G.spike.state !== 'planted') {
       if (ab.phase === 'control') ih += ` ｜ 控图 · peek ${G.rinfo.jig}/${G.rinfo.jigInfo} · 决策中…`;

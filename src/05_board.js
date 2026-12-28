@@ -129,6 +129,7 @@ function boardStep() {
   }
   utilEar(); dirStat();
   iglStep();
+  rotStat(); rotRead(0); rotRead(1);
 }
 // 听到脚步：认不出是谁，只知道那个区域有人；听得出是几串不同的脚步
 function boardHeard(team, src, x, y, by, dist, ear) {
@@ -142,6 +143,7 @@ function boardHeard(team, src, x, y, by, dist, ear) {
     if (G.phase === 'live' && !(old && old.to === to && old.by === by && G.time - old.t < DIR_KEEP)) { G.v170.dir++; G.v170.chk.push({ id: src.id, to, x: src.x, y: src.y, t: G.time, r: G.round }); }
     G.board[team].dir.set(src.id, { to, by, t: G.time });
   }
+  trailAdd(team, src, x, y, by, dist, ear, to);
   zonePush(team, z, by);
 }
 // 击杀提示：不用报点也知道是谁打死了队友、队友死在哪（击杀者在能看到阵亡者的地方）
