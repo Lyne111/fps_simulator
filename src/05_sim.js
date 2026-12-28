@@ -36,13 +36,13 @@ function mkIntel() { return { c: new Map(), checked: new Map(), ident: new Map()
 // 团队配合越高反应越快，约 0.3–1 秒
 const PROC_MAX = 1;
 function procDelay(p) { return lerp(PROC_MAX, 0.3, clamp(p.st.team / 100, 0, 1)); }
-function reportContact(team, e, src, dist = 0, by = -1) {
+function reportContact(team, e, src, dist = 0, by = -1, ear = EAR[0]) {
   const I = G.intel[team];
   const prev = I.c.get(e.id);
   const snd = isSound(src);
   if (snd && prev && !prev.anon && G.time - prev.t < 1.2) return;
   // 声音定位有误差：越远越不准
-  const err = src === 'shot' ? 0.5 + dist * 0.02 : soundErr(src, dist);
+  const err = src === 'shot' ? 0.5 + dist * 0.02 : soundErr(src, dist) * ear.m;
   if (prev && prev.t === G.time && err > 0) return;
   if (src === 'heard' && (!prev || G.time - prev.t > 4)) { G.teamInfo[team].heard++; if (team === G.atk) G.rinfo.heardAtk++; else G.rinfo.heardDef++; }
   // 留着最近 1 秒的旧位置：队友还没处理完最新的，就先用他已经处理完的那条
@@ -54,10 +54,13 @@ function reportContact(team, e, src, dist = 0, by = -1) {
     const q = soundSnap(e.x + e.gunB.u * err, e.y + e.gunB.v * err) || P(e.x, e.y); nx = q.x; ny = q.y;
   } else { nx = e.x + (err ? rr(-err, err) : 0); ny = e.y + (err ? rr(-err, err) : 0); }
   // v13 听到的脚步认不出是谁（anon）：位置能用，身份不能用
-  I.c.set(e.id, { id: e.id, x: nx, y: ny, t: G.time, src, by, anon: snd, gun: src === 'gun' ? e.gunB.type : null, run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, h });
-  if (src === 'heard') boardHeard(team, e, nx, ny, by, dist);
+  // v17.1 听不清时分不出几个人：刚才附近已经有动静，就当是同一处，不另记一条
+  if (ear.dim && [...I.c.values()].some(c => c.id !== e.id && G.time - c.t < 1 && Math.hypot(c.x - nx, c.y - ny) < 5)) { if (prev && !prev.h) { h.pop(); prev.h = h; } }
+  else
+    I.c.set(e.id, { id: e.id, x: nx, y: ny, t: G.time, src, by, anon: snd, gun: src === 'gun' ? e.gunB.type : null, run: src === 'heard' && e.speed > RULES.walkSpeed + 0.3, h });
+  if (src === 'heard') boardHeard(team, e, nx, ny, by, dist, ear);
   else if (src === 'gun') boardGun(team, e, nx, ny, by);
-  else if (src === 'climb') boardClimb(team, e, nx, ny, by);
+  else if (src === 'climb') boardClimb(team, e, nx, ny, by, dist, ear);
   else { // v13.3 认出来的人单独记，后来的脚步不会把它盖掉（留几条旧的，新的还没传到队友那里时先用旧的）
     let l = I.ident.get(e.id); if (!l) I.ident.set(e.id, l = []);
     const o = l[l.length - 1];
@@ -99,15 +102,18 @@ function contactsFor(p, maxAge) {
 // ---------- 声音 ----------
 // 返回是否有敌人听到；ring=false 时不画声波（例如连发的后续子弹）
 function noise(src, radius, kind, ring = true) {
-  // v17 离得最近的人听得最准，由他来报
-  let by = null, bd = radius;
+  // v17.1 由听得最清楚的人来报：离得近，而且自己没在跑、旁边没在打
+  let by = null, bd = 0, be = 99, ear = EAR[0];
   for (const e of G.players) {
     if (!e.alive || e.team === src.team) continue;
     const d = D(e, src);
-    if (d < bd) { bd = d; by = e; }
+    if (d >= radius) continue;
+    const E = kind === 'gun' ? EAR[0] : earOf(e), er = soundErr(kind, d) * E.m;
+    if (d < radius * E.far && er < be) { be = er; bd = d; by = e; ear = E; }
   }
+  if (kind !== 'gun' && G.phase === 'live') G.v171.ear[by ? ear.i : 3]++;
   const heard = !!by;
-  if (by) reportContact(by.team, src, kind, bd, by.id);
+  if (by) reportContact(by.team, src, kind, bd, by.id, ear);
   if (ring) G.fx.push({ k: 'sound', x: src.x, y: src.y, t: G.time, r: kind === 'gun' ? 9 : radius, team: src.team, kind, heard, id: src.id });
   return heard;
 }

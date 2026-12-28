@@ -63,6 +63,7 @@ const voiceKnow = (team, r) => G.vs[team].known.set(r.z, { n: r.n, exact: r.exac
 function voiceText(r) {
   const z = sayZone(r.z);
   if (r.exact) return r.n ? `${z}就${cnN(r.n)}个人` : `${z}没人了`;
+  if (r.dim) return `${z}好像有人`;
   const go = r.to ? '，' + DIR_TXT[r.to] : '', sn = r.sn ? `狙在${z}` : '';
   if (!r.ids.length) return (sn && r.n === 1 ? sn : `${sn && sn + '，'}${z}有至少${cnN(r.n)}人`) + go;
   return `${sn && sn + '，'}${z}看到${cnN(r.ids.length)}个${r.ids.length < r.n ? `，至少${cnN(r.n)}个人` : ''}${go}`;
@@ -87,7 +88,7 @@ function voiceSpeak(team, p, reps) {
   reps = reps.map(r => r.n > N ? { ...r, n: N } : r); // 攒着没说的这会儿里对面又倒了人：按计分板封顶
   for (const r of reps) voiceKnow(team, r);
   V.last.set(p.id, G.time);
-  if (say(team, p, reps.map(voiceText).join('，'), 'rep')) for (const r of reps) { const S = G.v170.say; if (r.src === 'gun') S.gun++; if (r.sn) S.sn++; if (r.to) S.dir++; }
+  if (say(team, p, reps.map(voiceText).join('，'), 'rep')) for (const r of reps) { const S = G.v170.say; if (r.src === 'gun') S.gun++; if (r.sn) S.sn++; if (r.to) S.dir++; if (r.dim) G.v171.sayDim++; }
   voiceAck(team, p);
 }
 // 指挥听到队友报点，处理完了回一声

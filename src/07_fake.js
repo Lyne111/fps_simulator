@@ -20,7 +20,8 @@ function tapSound(p) {
     if (d >= TAP_R) continue;
     if (e.tap && now - e.tap.last < TAP_GAP + 0.6) { e.tap.last = now; continue; }
     // 位置有误差：和脚步一样越远越不准，但一次埋包只偏一次
-    const er = 0.6 + d * 0.09, q = tapNear(p.x + rr(-er, er), p.y + rr(-er, er));
+    const E = earOf(e); if (d >= TAP_R * E.far) continue; // 已经在听的不会因为开枪就当成停了
+    const er = soundErr('heard', d) * E.m, q = tapNear(p.x + rr(-er, er), p.y + rr(-er, er));
     e.tap = { x: q.x, y: q.y, t0: now, last: now, again: !!e.tap }; // again：这回合已经响过一次又停了
   }
 }

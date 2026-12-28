@@ -37,7 +37,7 @@ const DEFUSE_R = 32;
 function defuseEar() {
   const sp = G.spike, d = sp.defuser != null ? byId(sp.defuser) : null;
   if (!d || !d.defusing) return;
-  for (const e of alive(G.atk)) if (!(e.dfH && e.dfH.r === G.round && e.dfH.k === sp.dfK) && (D(e, d) < DEFUSE_R || (e.spot[d.id] && e.spot[d.id].vis))) e.dfH = { r: G.round, k: sp.dfK, t: G.time };
+  for (const e of alive(G.atk)) if (!(e.dfH && e.dfH.r === G.round && e.dfH.k === sp.dfK) && (D(e, d) < DEFUSE_R * earOf(e).far || (e.spot[d.id] && e.spot[d.id].vis))) e.dfH = { r: G.round, k: sp.dfK, t: G.time };
 }
 // p 知道有人在拆的话，返回队里最早从什么时候听到的；不知道返回 null
 function dfKnow(p) {

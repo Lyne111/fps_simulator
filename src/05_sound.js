@@ -4,6 +4,13 @@
 const isSound = src => src === 'heard' || src === 'gun' || src === 'climb';
 const SOUND_AT = { heard: 0.09, climb: 0.09, gun: 0.08 };  // 听声定位的误差：0.6 格 + 距离 × 这个数
 const soundErr = (src, d) => isSound(src) ? 0.6 + d * SOUND_AT[src] : 0;
+// v17.1 听的人此刻听得多清楚：far 能听多远（几成），m 位置误差乘多少，dim 只知道有人
+const EAR = [{ far: 1, m: 1, dim: false, i: 0 }, { far: 0.875, m: 1.5, dim: false, i: 1 }, { far: 0.75, m: 2, dim: true, i: 2 }];
+const EAR_GUN = 10, EAR_T = 0.6; // 这么近、这么久以内有人开枪，脚步就听不清
+function earOf(p) {
+  if (G.players.some(q => G.time - q.lastShotT < EAR_T && D(p, q) < EAR_GUN)) return EAR[2]; // 自己开枪也算
+  return p.speed > RULES.walkSpeed + 0.3 ? EAR[1] : EAR[0];
+}
 const GUN_SAME = 1;        // 同一种枪在这么久以内都在响，才听得出是两把
 const DIR_KEEP = 4;        // 听出来的方向多久以后不再相信
 const DIR_WIN = 2.2;       // 用最近这么久的脚步判断方向
@@ -95,13 +102,14 @@ function dirStat() {
 // ---- 某人对某个区域听到、看到的合起来：脚步和枪声取多的，不相加 ----
 function zoneCount(team, by, z) {
   const c = trackCount(team, by, z), g = gunCount(team, by, z);
-  return { n: Math.max(c.n, g.n), ids: c.ids, src: c.ids.length ? 'seen' : g.n && g.n >= c.n ? 'gun' : 'heard', sn: g.sn, to: dirKnown(team, by, z) };
+  return { n: Math.max(c.n, g.n), ids: c.ids, src: c.ids.length ? 'seen' : g.n && g.n >= c.n ? 'gun' : 'heard', sn: g.sn, to: dirKnown(team, by, z), dim: c.dim && !g.n };
 }
 function zonePush(team, z, by) { const c = zoneCount(team, by, z); boardPush(team, z, c.n, false, c.ids, c.src, by, c); }
 
 // ---- 上下矮墙：和脚步不是一种声音，听得出是哪个枪位 ----
-function boardClimb(team, e, x, y, by) {
+function boardClimb(team, e, x, y, by, dist, ear) {
   if (!G.board || by < 0 || G.phase !== 'live') return;
+  if (ear.dim) return boardHeard(team, e, x, y, by, dist, ear); // 旁边在打：分不出是脚步还是上矮墙
   const pc = PERCHES.slice().sort((a, b) => D(a, P(x, y)) - D(b, P(x, y)))[0], p = byId(by);
   if (!pc) return;
   const M = G.upHeard[team], i = PERCHES.indexOf(pc), up = e.climb.up, k = G.upSeen && G.upSeen[team], z = zIdx(pc.foot);
