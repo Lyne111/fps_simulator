@@ -64,13 +64,19 @@ function minHeads(team, I) {
   return { n: Math.min(N, Math.max(seen, nodes.length - m)), real: new Set(nodes.map(q => q.tid)).size, raw: Math.max(seen, nodes.length - m) };
 }
 
-// ---- 转点判断（守方）----
+// ---- 转点判断（v17.2 起双方都用：守方判断进攻方转点，攻方判断守方有没有人离开一个点）----
 // lv 1 怀疑 → 2 很可能 → 3 确定；0 = 没有判断
-const ROT_KEEP = 18, ROT_DEEP = 4, ROT_LATE = 7;
+const ROT_KEEP = 18, ROT_DEEP = 4, ROT_LATE = 7, ROT_OPEN = 15;
 const ROT_TXT = { 1: '可能在转', 2: '多半在转', 3: '确定转' };
+const ROT_TXT_A = { 1: '可能有人转去', 2: '多半有人转去', 3: '确定转去' };
 const rotHalf = z => z < 0 ? null : dirSide(z);
 function rotEnd(team, why, say, k) {
   const T = G.trail[team], R = T.rot;
+  if (team === G.atk) {
+    T.rot = null; T.off = G.time;
+    if (say) { voiceCall(team, `${R.from}还有人守着`); log(`指挥 ${byId(G.igl[team]).name}：不再认为守方离开了${R.from}（${why}）`, 'call', team); }
+    return;
+  }
   if (k) rotChk(k, R.to);
   T.rot = null; T.off = G.time; G.v171.rotEnd[why] = (G.v171.rotEnd[why] || 0) + 1;
   if (say) { voiceCall(team, say); log(`指挥 ${byId(G.igl[team]).name}：不再认为他们在转${R.to}（${why}）`, 'call', team); }
@@ -80,6 +86,12 @@ const sideNow = q => walkDist(q, SITES.A.center) < walkDist(q, SITES.B.center) ?
 const rotChk = (lv, to) => { G.v171.rot[lv][0]++; G.v171.chk.push({ lv, to, t: G.time, r: G.round, was: mostAt(to) }); }; // 仅统计
 function rotUp(team, R, lv, why, brief) {
   R.lv = lv; R.t = G.time; R.why = why;
+  if (team === G.atk) {
+    G.v172.rot[lv][0]++; G.v172.chk.push({ lv, from: R.from, t: G.time, r: G.round });
+    voiceCall(team, `${ROT_TXT_A[lv]}${R.to}，${brief}`);
+    log(`指挥 ${byId(G.igl[team]).name}：${lv === 1 ? '怀疑守方有人' : lv === 2 ? '守方很可能有人' : '确定守方'}从 ${R.from} 转去 ${R.to}（${why}）`, 'call', team);
+    return;
+  }
   rotChk(lv, R.to);
   voiceCall(team, `${ROT_TXT[lv]}${R.to}，${brief}`);
   log(`指挥 ${byId(G.igl[team]).name}：${lv === 1 ? '怀疑对面在转' : lv === 2 ? '对面很可能在转' : '确定对面转'} ${R.to}（${why}）`, 'call', team);
@@ -93,15 +105,16 @@ function routeNear(a, to, dt, p) {
 function rotRead(team) {
   const T = G.trail[team], igl = byId(G.igl[team]), I = infoOf(team, igl);
   { const h = minHeads(team, I); T.heads = h.n; G.v171.hd.n++; if (h.raw > h.real) G.v171.hd.over++; G.v171.hd.sum += h.n; }
-  if (team === G.atk) return;
+  const atk = team === G.atk;
   let R = T.rot;
+  if (atk && !['control', 'gather'].includes(G.brains[team].phase)) { if (R) rotEnd(team, '已经开打'); return; }
   if (G.spike.state === 'planted' || G.spike.state === 'dropped') { if (R) rotEnd(team, '包已经不在路上'); return; }
   const got = T.list.filter(t => t.to && G.time - t.b.t < 6 && gotIt({ by: t.by, t: t.t1 }, igl));
   if (!R) {
     if (G.time - (T.off || -99) < 6) return;
     // 怀疑：听到有人离开一边、往另一边或中路去；在中路听到往某一边去的，要之前在另一边有过动静
     for (const t of got) {
-      if (t.used) continue;
+      if (t.used || atk && G.t - (G.time - t.a.t) < ROT_OPEN) continue; // 攻方：开局守方还在赶去站位，不算转点
       const z = zIdx(t.a), s = rotHalf(z), to = s === 'A' || s === 'B' ? other(s) : t.to;
       if (z < 0 || to === 'mid' || (s === t.to)) continue;
       if (s !== 'A' && s !== 'B' && !I.reps.some(r => r.n && siteOfZone(r.z) === other(to) && t.a.t - r.t < 14)) continue;
@@ -116,11 +129,15 @@ function rotRead(team) {
   if (R.lv < 3) {
     const N = alive(1 - team).length, there = I.ids.filter(c => byId(c.id).alive && G.time - c.t < 5 && siteOfZone(c.z) === R.to);
     if (there.length >= Math.max(2, Math.ceil(N * 0.6))) return rotUp(team, R, 3, `在${R.to}这边看到 ${there.length} 个人，对面还剩 ${N} 人`, `看到${cnN(there.length)}个`);
-    const vs = rotSeen(team, R);
+    if (atk) { // 攻方：亲眼看清这个点没人守
+      const z = ZONES.findIndex(q => q.k === SITES[R.from].zone), e = I.reps.find(r => r.z === z && r.exact && r.n === 0 && r.t > R.t0 && G.time - r.t < 6);
+      if (e && !siteEvidence(I, R.from, G.time - 4).v) return rotUp(team, R, 3, `${byId(e.by).name} 看到${ZONES[z].n}没人`, `${R.from}没人守`);
+    }
+    const vs = !atk && rotSeen(team, R);
     if (vs && !siteEvidence(I, R.from, G.time - 4).v) { G.v171.act.pushOK++; return rotUp(team, R, 3, `${byId(vs.by).name} ${vs.w}`, `${R.from}那边没人了`); }
     const E = SITES[R.from].entries, zs = [...new Set([zIdx(E.main.staging), zIdx(E.main.choke)])].filter(z => z >= 0 && siteOfZone(z) === R.from);
     const e = zs.map(z => I.reps.find(r => r.z === z && r.exact && r.n === 0 && r.t > R.t0 && G.time - r.t < 6)), here = siteEvidence(I, R.from, G.time - 4);
-    if (zs.length && e.every(Boolean) && !here.v) return rotUp(team, R, 3, `${byId(e[0].by).name} 看到${zs.map(z => ZONES[z].n).join('、')}没人`, `${R.from}那边没人了`);
+    if (!atk && zs.length && e.every(Boolean) && !here.v) return rotUp(team, R, 3, `${byId(e[0].by).name} 看到${zs.map(z => ZONES[z].n).join('、')}没人`, `${R.from}那边没人了`);
   }
   // 推翻：原来那边又有两个人以上的动静
   const back = siteEvidence(I, R.from, Math.max(R.t, R.last.b.t) + 1);
@@ -140,13 +157,20 @@ function rotRead(team) {
     if (dt > 0 && !siteEvidence(I, R.to, R.last.b.t + 0.5).v) {
       const m = alive(team).find(p => p.id !== R.last.by && !earOf(p).i && routeNear(R.last.b, R.to, dt, p) < 11);
       // 静步走过去也没有声音，所以不撤回，只是还不能更相信
-      if (m && !R.doubt && (R.quiet += 0.25) >= 2.5) { R.doubt = true; rotChk('q', R.to); voiceCall(team, `${vName(m, G.igl[team])}那边没动静，先别当真`); log(`指挥 ${igl.name}：${m.name} 那里该听到了，却一直没动静 → 转${R.to}还不能当真`, 'call', team); }
+      if (m && !R.doubt && (R.quiet += 0.25) >= 2.5) { R.doubt = true; if (!atk) rotChk('q', R.to); voiceCall(team, `${vName(m, G.igl[team])}那边没动静，先别当真`); log(`指挥 ${igl.name}：${m.name} 那里该听到了，却一直没动静 → 转${R.to}还不能当真`, 'call', team); }
     }
   }
   if (G.time - R.last.b.t > ROT_KEEP) rotEnd(team, '太久没有新消息');
 }
 // 仅统计：说出来以后 15 秒内，包或者大部队是不是真到了那一边
 function rotStat() {
+  G.v172.chk = G.v172.chk.filter(c => { // 攻方：5 秒后，那个点的守方是不是真的比另一边少
+    if (c.r !== G.round) return false;
+    if (G.time - c.t < 5 && G.phase === 'live') return true;
+    const L = alive(1 - G.atk), n = L.filter(p => sideNow(p.up ? p.up.foot : p) === c.from).length, q = G.v172.rot[c.lv];
+    if (L.length) { q[1]++; if (n * 2 < L.length) q[2]++; }
+    return false;
+  });
   const V = G.v171;
   V.chk = V.chk.filter(c => {
     if (c.r !== G.round) return false;

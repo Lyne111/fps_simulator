@@ -273,12 +273,9 @@ function attackTick(br, team) {
     // 控图推进：选一路，闪光开路拿图权
     // v14.2 这一路没拿下来、时间还够：换一路再试（最多三次）
     if (br.space ? br.space.n < 3 && G.time - br.space.t > 12 && G.t < br.decideBy - 8 && !cmdOf(br) && ps.length >= defAlive && !owns(team, 'mid') : G.t > br.spaceAt) takeSpace(br, team, ps);
-    // 情报：两个点方向各估计有几个防守；每秒记一次，用来听转点
+    // 情报：两个点方向各估计有几个防守
     const hA = heatSum(team, ['Asite', 'Aback', 'Alink']), hB = heatSum(team, ['Bsite', 'Bback', 'Blink']);
     const loc = G.located[team];
-    if (!br.hHist) br.hHist = [];
-    if (!br.hHist.length || G.t - br.hHist[br.hHist.length - 1].t >= 1) br.hHist.push({ t: G.t, hA, hB });
-    const old = br.hHist.find(h => G.t - h.t <= 6 && G.t - h.t >= 3.5);
     let site = br.callSite ? br.callSite.site : null, why = br.callSite ? br.callSite.why : null; // v13.6 指挥对上了所有人，直接定点
     const dirA = (hB - hA) * 0.7 + ctlLean(team) * 0.25, sk = G.mem[team].siteLoss;
     // ① 控图阶段拿到人头：打少了人的那个点
@@ -288,11 +285,9 @@ function attackTick(br, team) {
       site = v.x < 32 ? 'A' : 'B';
       why = `控图拿下 ${v.name}，人数 ${ps.length}v${defAlive} → 立即打 ${site}`;
     }
-    // ② 听到转点：一侧明显变空、另一侧变多
-    else if (!site && old && G.t > 15 && contactsIn(team, ['midtop', 'dspawn', 'Alink', 'Blink', 'Aback', 'Bback'], 3) >= 1) {
-      if (old.hA - hA > 1 && hB - old.hB > 0.7) { site = 'A'; why = `听到 A 点有人转去 B → 打空出来的 A`; }
-      else if (old.hB - hB > 1 && hA - old.hA > 0.7) { site = 'B'; why = `听到 B 点有人转去 A → 打空出来的 B`; }
-    }
+    // ② v17.2 守方转点：只听到脚步不算数，确定那个点空了才打（怀疑时派人去看试过：判断几乎都出在定点以后，轮不到）
+    const RT = G.trail[team].rot;
+    if (!site && RT && RT.lv === 3) { site = RT.from; why = `确定守方离开了 ${RT.from}（${RT.why}）→ 打空出来的 ${RT.from}`; G.v172.go++; }
     // ③ 信息够了：定位 ≥2 人、两边人数差明显
     if (!site && G.t > 14 && loc >= 2 && Math.abs(hA - hB) > 1.2) {
       site = hA < hB ? 'A' : 'B';

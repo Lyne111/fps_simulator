@@ -173,7 +173,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
 <div id="app">
   <header>
     <div class="ts" id="tsL"></div>
-    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v17.1</div></div>
+    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v17.2</div></div>
     <div class="ts r" id="tsR"></div>
   </header>
   <main>
@@ -2174,11 +2174,6 @@ const heatSum = (team, keys) => keys.reduce((s, k) => s + G.heat[team][ZK[k]], 0
 function hotZones(team, n = 3) {
   return [...G.heat[team]].map((v, i) => ({ i, v })).filter(o => o.v >= 0.6).sort((a, b) => b.v - a.v).slice(0, n);
 }
-// 某些区域里最近 maxAge 秒内有情报的敌人数
-function contactsIn(team, keys, maxAge) {
-  const zs = keys.map(k => ZK[k]);
-  return contactsOf(team, maxAge).filter(c => zs.includes(zoneOf[(c.y | 0) * MW + (c.x | 0)])).length;
-}
 
 // ======================= 模拟：实体、感知、对枪、道具 =======================
 let G = null;
@@ -2207,7 +2202,7 @@ function resetPlayer(p, pos, facing) {
     utilReq: [], planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, dashUntil: 0,
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, putW: null, putT: -99, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
-    stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, jiggle: null, pkBurn: null, nextJig: 0, impatientUntil: 0, quiet: false,
+    stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, hush: null, jiggle: null, pkBurn: null, nextJig: 0, impatientUntil: 0, quiet: false,
     split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false, waitGrp: 0, dealt: 0, duel: null, up: null, climb: null, z: 0, upT: -9, pcT: -9, tuck: null, shotN: 0, cutT: 0, chaseK: null, burn: null, zxN: 0, zxT: -9, pairUntil: 0, hkT: -9, hkK: null,
   });
 }
@@ -2799,6 +2794,35 @@ function earOf(p) {
   if (G.players.some(q => G.time - q.lastShotT < EAR_T && D(p, q) < EAR_GUN)) return EAR[2]; // 自己开枪也算
   return p.speed > RULES.walkSpeed + 0.3 ? EAR[1] : EAR[0];
 }
+// ---- v17.2 管好自己的声音：不赶时间，敌人又可能就在听得到的地方，就静步 ----
+const HUSH_T = 10;                       // 开局赶去站位的这几秒照跑
+const HUSH_LATE = [3, 1.5];              // [攻方, 守方] 最多为了安静晚到这么多秒；路太远就先跑，快到了再静步。守方放到 3 秒会吃亏（约 −1.4±0.7）
+const HUSH_DIRT = 0.1;                   // 听得到的范围里，至少这么多格子可能有敌人
+const HUSH_PER = 1 / RULES.walkSpeed - 1 / RULES.runSpeed; // 每格多花的时间
+// 不赶时间的挪位：守方换架点，攻方控图、集合。其余任务（回防、补枪、跟进、争抢、捡包……）都不算
+function hushTask(p, t) {
+  if (!t || t.kind !== 'go' || !t.pos || t.fb || t.ct || t.bl || t.drop || t.fk || t.clr || t.pre || t.stop || t.supp || t.cmd || t.num || t.hurt || t.fwdUntil || t.fwdBuddy || t.push || t.goT) return false;
+  if (p.team === G.atk) return !!(t.rally || t.jiggle) && G.brains[p.team].plan !== 'rush' && ['control', 'gather'].includes(G.brains[p.team].phase) && !G.brains[p.team].goNow && timeLeft() > 35;
+  return !!(t.ent || t.mid);
+}
+// 只看自己队的图权和自己处理过的报点
+function hushWhy(p, t) {
+  if (G.phase !== 'live' || G.spike.state === 'planted' || G.t < HUSH_T || !G.ctl || !hushTask(p, t)) return false;
+  if (contactsFor(p, 4).some(c => (c.src !== 'heard' || p.team !== G.atk && D(c, t.pos) < 14) && D(c, t.pos) < 22) || p.burn && G.time - p.lastShotT < 5) return false; // 那边已经打起来、看到人了：赶时间；守方听到有人往那边来也算
+  if (p.hush && p.hush.on && p.hush.k === t) return true; // 开始静步了就走完，不走走停停
+  if (walkDist(p, t.pos) * HUSH_PER > HUSH_LATE[p.team === G.atk ? 0 : 1]) return false;
+  const C = G.ctl.T[p.team].dirt, L = tilesNear(p, RULES.stepRadius), slack = 1 - discOf(p) / 100;
+  let n = 0; for (const i of L) n += C[i];
+  return n > L.length * HUSH_DIRT * (1 + 2 * slack) || contactsFor(p, 5).some(c => D(c, p) < RULES.stepRadius); // 纪律差的人要更可疑才想得起来
+}
+function hushOK(p, t) {
+  const h = p.hush;
+  if (h && h.k === t && G.time - h.t < 0.25) return h.on;
+  const on = hushWhy(p, t);
+  if (on && !(h && h.k === t && h.on) && walkDist(p, t.pos) > 1.5) G.v172.hush[p.team === G.atk ? 0 : 1]++;
+  p.hush = { k: t, t: G.time, on };
+  return on;
+}
 const GUN_SAME = 1;        // 同一种枪在这么久以内都在响，才听得出是两把
 const DIR_KEEP = 4;        // 听出来的方向多久以后不再相信
 const DIR_WIN = 2.2;       // 用最近这么久的脚步判断方向
@@ -2982,13 +3006,19 @@ function minHeads(team, I) {
   return { n: Math.min(N, Math.max(seen, nodes.length - m)), real: new Set(nodes.map(q => q.tid)).size, raw: Math.max(seen, nodes.length - m) };
 }
 
-// ---- 转点判断（守方）----
+// ---- 转点判断（v17.2 起双方都用：守方判断进攻方转点，攻方判断守方有没有人离开一个点）----
 // lv 1 怀疑 → 2 很可能 → 3 确定；0 = 没有判断
-const ROT_KEEP = 18, ROT_DEEP = 4, ROT_LATE = 7;
+const ROT_KEEP = 18, ROT_DEEP = 4, ROT_LATE = 7, ROT_OPEN = 15;
 const ROT_TXT = { 1: '可能在转', 2: '多半在转', 3: '确定转' };
+const ROT_TXT_A = { 1: '可能有人转去', 2: '多半有人转去', 3: '确定转去' };
 const rotHalf = z => z < 0 ? null : dirSide(z);
 function rotEnd(team, why, say, k) {
   const T = G.trail[team], R = T.rot;
+  if (team === G.atk) {
+    T.rot = null; T.off = G.time;
+    if (say) { voiceCall(team, `${R.from}还有人守着`); log(`指挥 ${byId(G.igl[team]).name}：不再认为守方离开了${R.from}（${why}）`, 'call', team); }
+    return;
+  }
   if (k) rotChk(k, R.to);
   T.rot = null; T.off = G.time; G.v171.rotEnd[why] = (G.v171.rotEnd[why] || 0) + 1;
   if (say) { voiceCall(team, say); log(`指挥 ${byId(G.igl[team]).name}：不再认为他们在转${R.to}（${why}）`, 'call', team); }
@@ -2998,6 +3028,12 @@ const sideNow = q => walkDist(q, SITES.A.center) < walkDist(q, SITES.B.center) ?
 const rotChk = (lv, to) => { G.v171.rot[lv][0]++; G.v171.chk.push({ lv, to, t: G.time, r: G.round, was: mostAt(to) }); }; // 仅统计
 function rotUp(team, R, lv, why, brief) {
   R.lv = lv; R.t = G.time; R.why = why;
+  if (team === G.atk) {
+    G.v172.rot[lv][0]++; G.v172.chk.push({ lv, from: R.from, t: G.time, r: G.round });
+    voiceCall(team, `${ROT_TXT_A[lv]}${R.to}，${brief}`);
+    log(`指挥 ${byId(G.igl[team]).name}：${lv === 1 ? '怀疑守方有人' : lv === 2 ? '守方很可能有人' : '确定守方'}从 ${R.from} 转去 ${R.to}（${why}）`, 'call', team);
+    return;
+  }
   rotChk(lv, R.to);
   voiceCall(team, `${ROT_TXT[lv]}${R.to}，${brief}`);
   log(`指挥 ${byId(G.igl[team]).name}：${lv === 1 ? '怀疑对面在转' : lv === 2 ? '对面很可能在转' : '确定对面转'} ${R.to}（${why}）`, 'call', team);
@@ -3011,15 +3047,16 @@ function routeNear(a, to, dt, p) {
 function rotRead(team) {
   const T = G.trail[team], igl = byId(G.igl[team]), I = infoOf(team, igl);
   { const h = minHeads(team, I); T.heads = h.n; G.v171.hd.n++; if (h.raw > h.real) G.v171.hd.over++; G.v171.hd.sum += h.n; }
-  if (team === G.atk) return;
+  const atk = team === G.atk;
   let R = T.rot;
+  if (atk && !['control', 'gather'].includes(G.brains[team].phase)) { if (R) rotEnd(team, '已经开打'); return; }
   if (G.spike.state === 'planted' || G.spike.state === 'dropped') { if (R) rotEnd(team, '包已经不在路上'); return; }
   const got = T.list.filter(t => t.to && G.time - t.b.t < 6 && gotIt({ by: t.by, t: t.t1 }, igl));
   if (!R) {
     if (G.time - (T.off || -99) < 6) return;
     // 怀疑：听到有人离开一边、往另一边或中路去；在中路听到往某一边去的，要之前在另一边有过动静
     for (const t of got) {
-      if (t.used) continue;
+      if (t.used || atk && G.t - (G.time - t.a.t) < ROT_OPEN) continue; // 攻方：开局守方还在赶去站位，不算转点
       const z = zIdx(t.a), s = rotHalf(z), to = s === 'A' || s === 'B' ? other(s) : t.to;
       if (z < 0 || to === 'mid' || (s === t.to)) continue;
       if (s !== 'A' && s !== 'B' && !I.reps.some(r => r.n && siteOfZone(r.z) === other(to) && t.a.t - r.t < 14)) continue;
@@ -3034,11 +3071,15 @@ function rotRead(team) {
   if (R.lv < 3) {
     const N = alive(1 - team).length, there = I.ids.filter(c => byId(c.id).alive && G.time - c.t < 5 && siteOfZone(c.z) === R.to);
     if (there.length >= Math.max(2, Math.ceil(N * 0.6))) return rotUp(team, R, 3, `在${R.to}这边看到 ${there.length} 个人，对面还剩 ${N} 人`, `看到${cnN(there.length)}个`);
-    const vs = rotSeen(team, R);
+    if (atk) { // 攻方：亲眼看清这个点没人守
+      const z = ZONES.findIndex(q => q.k === SITES[R.from].zone), e = I.reps.find(r => r.z === z && r.exact && r.n === 0 && r.t > R.t0 && G.time - r.t < 6);
+      if (e && !siteEvidence(I, R.from, G.time - 4).v) return rotUp(team, R, 3, `${byId(e.by).name} 看到${ZONES[z].n}没人`, `${R.from}没人守`);
+    }
+    const vs = !atk && rotSeen(team, R);
     if (vs && !siteEvidence(I, R.from, G.time - 4).v) { G.v171.act.pushOK++; return rotUp(team, R, 3, `${byId(vs.by).name} ${vs.w}`, `${R.from}那边没人了`); }
     const E = SITES[R.from].entries, zs = [...new Set([zIdx(E.main.staging), zIdx(E.main.choke)])].filter(z => z >= 0 && siteOfZone(z) === R.from);
     const e = zs.map(z => I.reps.find(r => r.z === z && r.exact && r.n === 0 && r.t > R.t0 && G.time - r.t < 6)), here = siteEvidence(I, R.from, G.time - 4);
-    if (zs.length && e.every(Boolean) && !here.v) return rotUp(team, R, 3, `${byId(e[0].by).name} 看到${zs.map(z => ZONES[z].n).join('、')}没人`, `${R.from}那边没人了`);
+    if (!atk && zs.length && e.every(Boolean) && !here.v) return rotUp(team, R, 3, `${byId(e[0].by).name} 看到${zs.map(z => ZONES[z].n).join('、')}没人`, `${R.from}那边没人了`);
   }
   // 推翻：原来那边又有两个人以上的动静
   const back = siteEvidence(I, R.from, Math.max(R.t, R.last.b.t) + 1);
@@ -3058,13 +3099,20 @@ function rotRead(team) {
     if (dt > 0 && !siteEvidence(I, R.to, R.last.b.t + 0.5).v) {
       const m = alive(team).find(p => p.id !== R.last.by && !earOf(p).i && routeNear(R.last.b, R.to, dt, p) < 11);
       // 静步走过去也没有声音，所以不撤回，只是还不能更相信
-      if (m && !R.doubt && (R.quiet += 0.25) >= 2.5) { R.doubt = true; rotChk('q', R.to); voiceCall(team, `${vName(m, G.igl[team])}那边没动静，先别当真`); log(`指挥 ${igl.name}：${m.name} 那里该听到了，却一直没动静 → 转${R.to}还不能当真`, 'call', team); }
+      if (m && !R.doubt && (R.quiet += 0.25) >= 2.5) { R.doubt = true; if (!atk) rotChk('q', R.to); voiceCall(team, `${vName(m, G.igl[team])}那边没动静，先别当真`); log(`指挥 ${igl.name}：${m.name} 那里该听到了，却一直没动静 → 转${R.to}还不能当真`, 'call', team); }
     }
   }
   if (G.time - R.last.b.t > ROT_KEEP) rotEnd(team, '太久没有新消息');
 }
 // 仅统计：说出来以后 15 秒内，包或者大部队是不是真到了那一边
 function rotStat() {
+  G.v172.chk = G.v172.chk.filter(c => { // 攻方：5 秒后，那个点的守方是不是真的比另一边少
+    if (c.r !== G.round) return false;
+    if (G.time - c.t < 5 && G.phase === 'live') return true;
+    const L = alive(1 - G.atk), n = L.filter(p => sideNow(p.up ? p.up.foot : p) === c.from).length, q = G.v172.rot[c.lv];
+    if (L.length) { q[1]++; if (n * 2 < L.length) q[2]++; }
+    return false;
+  });
   const V = G.v171;
   V.chk = V.chk.filter(c => {
     if (c.r !== G.round) return false;
@@ -3453,6 +3501,7 @@ function moveSpeed(p, mode) {
 // 跑还是静步：靠近已知敌人、敌人可能在的区域、或任务要求安静时静步；纪律差的人偶尔忍不住跑起来
 function moveMode(p, t) {
   if (pushing(p)) return 'run'; // v15.1 跟进去补枪，不摸着走
+  if (t.mode !== 'walk' && hushOK(p, t)) return 'walk'; // v17.2 不赶时间就别出声
   let quiet;
   if (t.mode === 'walk') quiet = true;
   else if (t.mode === 'run') quiet = false;
@@ -3948,7 +3997,9 @@ function playerUpdate(p) {
     p.stepT += DT;
     if (p.stepT > 0.33) {
       p.stepT = 0; p.ringN = (p.ringN || 0) + 1;
-      if (noise(p, RULES.stepRadius, 'heard', p.ringN % 2 === 0) && now < p.impatientUntil) p.stats.loud++;
+      const heard = noise(p, RULES.stepRadius, 'heard', p.ringN % 2 === 0);
+      if (heard && now < p.impatientUntil) p.stats.loud++;
+      if (heard && G.phase === 'live' && G.spike.state !== 'planted' && G.brains[G.atk].phase !== 'exec' && !G.players.some(q => now - q.lastShotT < 4)) G.v172.loud[p.team === G.atk ? 0 : 1]++; // 没交火时被听到的脚步
     }
   }
   // 卡住检测
@@ -4296,12 +4347,9 @@ function attackTick(br, team) {
     // 控图推进：选一路，闪光开路拿图权
     // v14.2 这一路没拿下来、时间还够：换一路再试（最多三次）
     if (br.space ? br.space.n < 3 && G.time - br.space.t > 12 && G.t < br.decideBy - 8 && !cmdOf(br) && ps.length >= defAlive && !owns(team, 'mid') : G.t > br.spaceAt) takeSpace(br, team, ps);
-    // 情报：两个点方向各估计有几个防守；每秒记一次，用来听转点
+    // 情报：两个点方向各估计有几个防守
     const hA = heatSum(team, ['Asite', 'Aback', 'Alink']), hB = heatSum(team, ['Bsite', 'Bback', 'Blink']);
     const loc = G.located[team];
-    if (!br.hHist) br.hHist = [];
-    if (!br.hHist.length || G.t - br.hHist[br.hHist.length - 1].t >= 1) br.hHist.push({ t: G.t, hA, hB });
-    const old = br.hHist.find(h => G.t - h.t <= 6 && G.t - h.t >= 3.5);
     let site = br.callSite ? br.callSite.site : null, why = br.callSite ? br.callSite.why : null; // v13.6 指挥对上了所有人，直接定点
     const dirA = (hB - hA) * 0.7 + ctlLean(team) * 0.25, sk = G.mem[team].siteLoss;
     // ① 控图阶段拿到人头：打少了人的那个点
@@ -4311,11 +4359,9 @@ function attackTick(br, team) {
       site = v.x < 32 ? 'A' : 'B';
       why = `控图拿下 ${v.name}，人数 ${ps.length}v${defAlive} → 立即打 ${site}`;
     }
-    // ② 听到转点：一侧明显变空、另一侧变多
-    else if (!site && old && G.t > 15 && contactsIn(team, ['midtop', 'dspawn', 'Alink', 'Blink', 'Aback', 'Bback'], 3) >= 1) {
-      if (old.hA - hA > 1 && hB - old.hB > 0.7) { site = 'A'; why = `听到 A 点有人转去 B → 打空出来的 A`; }
-      else if (old.hB - hB > 1 && hA - old.hA > 0.7) { site = 'B'; why = `听到 B 点有人转去 A → 打空出来的 B`; }
-    }
+    // ② v17.2 守方转点：只听到脚步不算数，确定那个点空了才打（怀疑时派人去看试过：判断几乎都出在定点以后，轮不到）
+    const RT = G.trail[team].rot;
+    if (!site && RT && RT.lv === 3) { site = RT.from; why = `确定守方离开了 ${RT.from}（${RT.why}）→ 打空出来的 ${RT.from}`; G.v172.go++; }
     // ③ 信息够了：定位 ≥2 人、两边人数差明显
     if (!site && G.t > 14 && loc >= 2 && Math.abs(hA - hB) > 1.2) {
       site = hA < hB ? 'A' : 'B';
@@ -10490,7 +10536,7 @@ function newMatch(seed) {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
-    log: [], voice: [[], []], feed: [], history: [], rs: [], v171: { dfNo: 0, utNo: 0, ear: [0, 0, 0, 0], sayDim: 0, rot: { 1: [0, 0, 0, 0, 0], 2: [0, 0, 0, 0, 0], 3: [0, 0, 0, 0, 0], q: [0, 0, 0, 0, 0], b: [0, 0, 0, 0, 0] }, rotEnd: {}, hd: { n: 0, over: 0, sum: 0 }, bl: { n: 0, done: 0, cut: 0, bit: 0 }, act: { push: 0, pushOK: 0, near: 0, far: 0 }, chk: [] }, v170: { gun: 0, dir: 0, dirN: 0, dirOK: 0, up: 0, down: 0, say: { gun: 0, sn: 0, dir: 0 }, chk: [] }, v166: { duck: 0, r: 0, no: 0, pl: {} }, v164: { n: {}, none: 0, drop: 0, alt: 0, f: {}, fBack: 0, fIdle: 0 }, v163: { mid: 0, scr: 0, midT: 0, back: 0, fill: 0, rk: 0, rkUp: 0 }, v162: { util: {} }, v161: { up: 0, rd: {}, down: {}, k: 0, d: {}, hs: 0, box: 0, t: 0 }, stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v16: { ct: { atk: 0, def: 0 }, ctW: { atk: 0, def: 0 }, ctMet: 0, ctU: 0, ctLook: 0, ctInfo: 0, ctQ: {}, ctR: { atkW: [0, 0], atkL: [0, 0], defW: [0, 0], defL: [0, 0] }, fb: 0, fbNo: 0, fbR: [0, 0], fbSw: 0, fbRet: 0, fbJoin: 0 }, v15: { fk: 0, fkSolo: 0, fkOut: 0, fkNone: 0, fkKill: 0, fkDie: 0, fkPl: 0, fkRush: 0, hdK: 0, hdD: 0, fkNo: {}, pass: 0, passOK: 0, spClean: 0, spOpen: 0, spMove: 0, goalUp: 0, bkHid: 0, bkSee: 0, cvN: 0, cvY: 0, cvD: 0, spN: 0, spB: 0, spHit: 0, spStop: 0, spKill: 0, pkIn: 0, pkPl: 0, kpGo: {}, kpOK: 0, kpDie: 0, kpCut: 0, kpRe: 0, cvFill: 0, cutH: 0, midN: 0, midF: 0, hide: 0, hdEnd: {}, tapOut: 0, tapNum: 0, fkCut: 0, tapStay: 0, tapMet: 0, tapBack: 0, fo: 0, foIn: 0, foT: 0, foDie: 0, foTr: 0, fiGo: 0, dfOut: 0, fiBack: 0, smCar: 0, mvN: 0, mvNo: 0, fiMove: 0, fiWait: 0, fiStay: 0, smGo: 0, dfGo: 0, dfIn: 0, dfCut: 0, stop: 0, atN: 0, atY: 0, defLive: 0, defDead: 0, rtClr: 0, rtRush: 0, rtOK: 0, rtLate: 0, styIn: 0, styOut: 0, pre: 0, preN: 0, carryBack: 0, drop: 0, got: 0, grab: 0, prep: 0, team: 0, teamOK: 0, util: 0, late: 0, guard: 0, give: 0, stay: 0, burn: 0, gFull: 0, gFront: 0, okFull: 0, okFront: 0, swFront: 0, skip: 0, gate: 0, halt: 0, clr: 0, res: {} }, v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0, ready: 0, turn: 0, stop: 0, tap: 0, out: 0, greed: 0, cut: 0, chase: 0, hunt: 0, map: 0, hug: 0, peekA: 0, peekD: 0, peekSee: 0, pkBurn: 0, pkMove: 0, guard: 0, fireWait: 0, ctlN: 0, linkBlind: 0, flN: 0, flHit: 0, flAim: 0, flKeep: 0, rlStop: 0, unst: 0, dash: 0, offWall: 0, utilDrop: 0, tbFight: 0, tbCalm: 0, rtSplit: 0, giveUp: 0, giveTap: 0, giveHold: 0, lfGo: 0, lfBack: 0, noleak: 0, wave: 0, unsave: 0, unhunt: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
+    log: [], voice: [[], []], feed: [], history: [], rs: [], v172: { hush: [0, 0], loud: [0, 0], rot: { 1: [0, 0, 0], 2: [0, 0, 0], 3: [0, 0, 0] }, chk: [], go: 0 }, v171: { dfNo: 0, utNo: 0, ear: [0, 0, 0, 0], sayDim: 0, rot: { 1: [0, 0, 0, 0, 0], 2: [0, 0, 0, 0, 0], 3: [0, 0, 0, 0, 0], q: [0, 0, 0, 0, 0], b: [0, 0, 0, 0, 0] }, rotEnd: {}, hd: { n: 0, over: 0, sum: 0 }, bl: { n: 0, done: 0, cut: 0, bit: 0 }, act: { push: 0, pushOK: 0, near: 0, far: 0 }, chk: [] }, v170: { gun: 0, dir: 0, dirN: 0, dirOK: 0, up: 0, down: 0, say: { gun: 0, sn: 0, dir: 0 }, chk: [] }, v166: { duck: 0, r: 0, no: 0, pl: {} }, v164: { n: {}, none: 0, drop: 0, alt: 0, f: {}, fBack: 0, fIdle: 0 }, v163: { mid: 0, scr: 0, midT: 0, back: 0, fill: 0, rk: 0, rkUp: 0 }, v162: { util: {} }, v161: { up: 0, rd: {}, down: {}, k: 0, d: {}, hs: 0, box: 0, t: 0 }, stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v16: { ct: { atk: 0, def: 0 }, ctW: { atk: 0, def: 0 }, ctMet: 0, ctU: 0, ctLook: 0, ctInfo: 0, ctQ: {}, ctR: { atkW: [0, 0], atkL: [0, 0], defW: [0, 0], defL: [0, 0] }, fb: 0, fbNo: 0, fbR: [0, 0], fbSw: 0, fbRet: 0, fbJoin: 0 }, v15: { fk: 0, fkSolo: 0, fkOut: 0, fkNone: 0, fkKill: 0, fkDie: 0, fkPl: 0, fkRush: 0, hdK: 0, hdD: 0, fkNo: {}, pass: 0, passOK: 0, spClean: 0, spOpen: 0, spMove: 0, goalUp: 0, bkHid: 0, bkSee: 0, cvN: 0, cvY: 0, cvD: 0, spN: 0, spB: 0, spHit: 0, spStop: 0, spKill: 0, pkIn: 0, pkPl: 0, kpGo: {}, kpOK: 0, kpDie: 0, kpCut: 0, kpRe: 0, cvFill: 0, cutH: 0, midN: 0, midF: 0, hide: 0, hdEnd: {}, tapOut: 0, tapNum: 0, fkCut: 0, tapStay: 0, tapMet: 0, tapBack: 0, fo: 0, foIn: 0, foT: 0, foDie: 0, foTr: 0, fiGo: 0, dfOut: 0, fiBack: 0, smCar: 0, mvN: 0, mvNo: 0, fiMove: 0, fiWait: 0, fiStay: 0, smGo: 0, dfGo: 0, dfIn: 0, dfCut: 0, stop: 0, atN: 0, atY: 0, defLive: 0, defDead: 0, rtClr: 0, rtRush: 0, rtOK: 0, rtLate: 0, styIn: 0, styOut: 0, pre: 0, preN: 0, carryBack: 0, drop: 0, got: 0, grab: 0, prep: 0, team: 0, teamOK: 0, util: 0, late: 0, guard: 0, give: 0, stay: 0, burn: 0, gFull: 0, gFront: 0, okFull: 0, okFront: 0, swFront: 0, skip: 0, gate: 0, halt: 0, clr: 0, res: {} }, v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0, ready: 0, turn: 0, stop: 0, tap: 0, out: 0, greed: 0, cut: 0, chase: 0, hunt: 0, map: 0, hug: 0, peekA: 0, peekD: 0, peekSee: 0, pkBurn: 0, pkMove: 0, guard: 0, fireWait: 0, ctlN: 0, linkBlind: 0, flN: 0, flHit: 0, flAim: 0, flKeep: 0, rlStop: 0, unst: 0, dash: 0, offWall: 0, utilDrop: 0, tbFight: 0, tbCalm: 0, rtSplit: 0, giveUp: 0, giveTap: 0, giveHold: 0, lfGo: 0, lfBack: 0, noleak: 0, wave: 0, unsave: 0, unhunt: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
     lossStreak: [0, 0],
     mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0, ct: Object.fromEntries((MAP.contest || []).map(Z => [Z.k, { w: 0, l: 0 }])) })),
   };

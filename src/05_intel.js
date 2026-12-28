@@ -100,8 +100,3 @@ const heatSum = (team, keys) => keys.reduce((s, k) => s + G.heat[team][ZK[k]], 0
 function hotZones(team, n = 3) {
   return [...G.heat[team]].map((v, i) => ({ i, v })).filter(o => o.v >= 0.6).sort((a, b) => b.v - a.v).slice(0, n);
 }
-// 某些区域里最近 maxAge 秒内有情报的敌人数
-function contactsIn(team, keys, maxAge) {
-  const zs = keys.map(k => ZK[k]);
-  return contactsOf(team, maxAge).filter(c => zs.includes(zoneOf[(c.y | 0) * MW + (c.x | 0)])).length;
-}
