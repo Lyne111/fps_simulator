@@ -384,7 +384,7 @@ function kill(t, src, head, wname) {
     log(`${t.name} 阵亡，炸弹掉落在 ${zoneName(t.x, t.y)}`, 'spike');
     if (G.phase === 'live') onSpikeDrop(t);
   }
-  if (G.spike.defuser === t.id) G.spike.defuser = null;
+  if (G.spike.defuser === t.id) { defuseHalfHeard(); G.spike.defuser = null; }
 }
 
 // 补枪权衡：拉出补枪 / 架住出口 / 后撤

@@ -545,7 +545,7 @@ function playerUpdate(p) {
         // v15.7 拆包时烟里挨打：先躲开那条枪线
         if (D(p, p.dfDodge.q) > 0.3) { moveTo = p.dfDodge.q; mode = 'run'; }
         p.intent = '拆包挨打，先挪开';
-      } else if (p.bf && now < p.bf.until && !(p.bf.bomb && G.spike.defuser == null)) {
+      } else if (p.bf && now < p.bf.until && !(p.bf.bomb && dfKnow(p) == null)) {
         // 听声打烟：对着烟里脚步的位置扫一小串
         wantAim = ang(p, p.bf.c); p.intent = p.bf.bomb ? '对着烟里的包打' : '对烟里的脚步开枪';
         if (now >= (p.nextShot || 0) && (!p.bf.bomb || Math.abs(adiff(p.aim, wantAim)) < 0.16) && p.mag > 0 && !p.reloadUntil) fireBlind(p, p.bf.c);
@@ -742,9 +742,8 @@ function defuseCommit(p) {
   return G.spike.defProg >= 5.8 || left < need + 1.5;
 }
 function startDefuse(p) {
-  p.defusing = true; G.spike.defuser = p.id;
-  noise(p, 32, 'heard');
-  for (const e of alive(G.atk)) if (D(e, p) < 32) e.defuseHeard = G.time;
+  p.defusing = true; G.spike.defuser = p.id; G.spike.dfK = (G.spike.dfK || 0) + 1;
+  noise(p, DEFUSE_R, 'heard'); defuseEar();
   if (alive(p.team).length > 1) sayOnce(p.team, p, '在拆！', 'spike', 'defuse', 8);
   log(`${p.name} 开始拆包`, 'spike', p.team);
 }
@@ -752,7 +751,7 @@ function startDefuse(p) {
 const GUN_UP = 0.3;
 function gunUp(p) { p.nextShot = Math.max(p.nextShot || 0, G.time + GUN_UP); }
 function stopDefuse(p) {
-  p.defusing = false; gunUp(p);
+  defuseHalfHeard(); p.defusing = false; gunUp(p);
   if (G.spike.defuser === p.id) G.spike.defuser = null;
   G.spike.defProg = G.spike.defProg >= RULES.defuseHalf ? RULES.defuseHalf : 0;
 }

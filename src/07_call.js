@@ -102,7 +102,7 @@ function decideCmd(br, team, ps, k) {
 }
 // 进攻方下包后：够打就一起架，人少或者拖得死就别对
 function cmdPost(br, team, ps, k, zn) {
-  if (br.phase !== 'post' || G.spike.defuser != null || !br.post) return null;
+  if (br.phase !== 'post' || dfKnow(byId(G.igl[team])) !== null || !br.post) return null;
   const left = spikeLeft(), need = Math.min(...k.pts.map(q => runT(q, G.spike))) + RULES.defuseTime;
   if (left < 3) return null;
   if (ps.length < k.N || left < need + 8) {
@@ -339,7 +339,7 @@ function endCmd(br, team, ps) {
   const N = alive(1 - team).length;
   if (G.time >= c.until || !N) { br.cmd = null; return; }
   if (c.k !== 'stall') return;
-  if (team === G.atk) { if (G.spike.defuser != null || (ps.length > N && ps.length > 1 && spikeLeft() > 20)) br.cmd = null; }
+  if (team === G.atk) { if (dfKnow(byId(G.igl[team])) !== null || (ps.length > N && ps.length > 1 && spikeLeft() > 20)) br.cmd = null; }
   else if (G.spike.state === 'planted') br.cmd = null;
   else {
     const here = ps.filter(p => D(p, SITES[c.site].center) < 14).length;

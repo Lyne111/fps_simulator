@@ -32,6 +32,28 @@ function postStat(br, ps) {
   br.ppStatR = G.round;
   G.v15.atN += ps.length; G.v15.atY += ps.filter(p => p.task && p.task.hold && D(p, p.task.pos) < 1.2).length;
 }
+// v17.1 攻方怎么知道有人在拆：自己听到（32 格内）或看到；队友报的要等自己处理完。没人听到就不知道
+const DEFUSE_R = 32;
+function defuseEar() {
+  const sp = G.spike, d = sp.defuser != null ? byId(sp.defuser) : null;
+  if (!d || !d.defusing) return;
+  for (const e of alive(G.atk)) if (!(e.dfH && e.dfH.r === G.round && e.dfH.k === sp.dfK) && (D(e, d) < DEFUSE_R || (e.spot[d.id] && e.spot[d.id].vis))) e.dfH = { r: G.round, k: sp.dfK, t: G.time };
+}
+// p 知道有人在拆的话，返回队里最早从什么时候听到的；不知道返回 null
+function dfKnow(p) {
+  const sp = G.spike;
+  if (sp.defuser == null) return null;
+  let t0 = null;
+  for (const q of alive(G.atk)) { const h = q.dfH; if (h && h.r === G.round && h.k === sp.dfK && (q === p || G.time - h.t >= procDelay(p)) && (t0 === null || h.t < t0)) t0 = h.t; }
+  return t0;
+}
+// 拆到几成是按听到的时间估的：半路才听到会估少
+const dfEst = t0 => Math.min(RULES.defuseTime, (G.spike.dfHalf ? RULES.defuseHalf : 0) + G.time - t0);
+// 停手的那一刻：听着的人知道他有没有拆过半
+function defuseHalfHeard() {
+  const L = alive(G.atk).filter(q => q.dfH && q.dfH.r === G.round && q.dfH.k === G.spike.dfK).map(q => q.dfH.t);
+  if (G.spike.defuser != null && L.length && dfEst(Math.min(...L)) >= RULES.defuseHalf) G.spike.dfHalf = true;
+}
 // v15.7 听到烟里在拆、中间没有墙：对着包的位置打。只瞄包，不知道拆包的人蹲在哪一侧
 const SPAM_D = 16, SPAM_HIT = 0.35;
 function spamLine(p) {
@@ -40,9 +62,9 @@ function spamLine(p) {
     && !alive(p.team).some(q => q !== p && segDist(q.x, q.y, p.x, p.y, sp.x, sp.y) < 0.8);
 }
 // 返回这一拍负责打烟的人（最多两个）；一个人时拆过半就不打了，直接过去
-function spamTick(br, ps, list) {
-  const sp = G.spike, left = RULES.defuseTime - sp.defProg, k = sp.defuser + ':' + G.round;
-  if (ps.length === 1 && sp.defProg >= RULES.defuseHalf && runT(ps[0], sp) < left - 0.3) return [];
+function spamTick(br, ps, list, prog) {
+  const sp = G.spike, left = RULES.defuseTime - prog, k = sp.defuser + ':' + G.round;
+  if (ps.length === 1 && prog >= RULES.defuseHalf && runT(ps[0], sp) < left - 0.3) return [];
   const L = list.filter(spamLine).sort((a, b) => (b.task && b.task.stop === 'spam') - (a.task && a.task.stop === 'spam') || D(a, sp) - D(b, sp)).slice(0, 2);
   for (const p of L) {
     if (!(p.task && p.task.stop === 'spam')) setTask(p, goTask(P(p.x, p.y), sp, '对着烟里的包打', 'walk', { stop: 'spam', hold: true, noCover: true }));
@@ -68,11 +90,11 @@ function defuseHurt(p, src) {
   log(`${p.name} 拆包时烟里挨打，只剩 ${Math.round(p.hp)} 血、时间还够 → 先挪开，等枪声停了再拆`, 'call', p.team);
 }
 // 刚碰一下包就停手的（骗人）不追出去；拆到一半以前最多两个人动，其他人继续看着路口
-function stopDefuseTick(br, ps) {
-  const sp = G.spike, half = sp.defProg >= RULES.defuseHalf;
+function stopDefuseTick(br, ps, prog) {
+  const sp = G.spike, half = prog >= RULES.defuseHalf;
   const on = ps.filter(p => p.task && p.task.stop), used = on.map(p => p.task.pos);
-  const list = ps.filter(p => !p.blastEsc && !canSeeAnyEnemy(p) && G.time - (p.defuseHeard || -99) > 0.6).sort((a, b) => D(a, sp) - D(b, sp));
-  const sm = spamTick(br, ps, list);
+  const list = ps.filter(p => !p.blastEsc && !canSeeAnyEnemy(p) && dfKnow(p) != null && G.time - dfKnow(p) > 0.6).sort((a, b) => D(a, sp) - D(b, sp));
+  const sm = spamTick(br, ps, list, prog);
   let n = on.length;
   for (const p of list) {
     if (sm.includes(p)) continue;
@@ -84,7 +106,7 @@ function stopDefuseTick(br, ps) {
     if (!half && n >= 2) continue;
     const see = losGrid(p.x, p.y, sp.x, sp.y), q = stopSpot(p, used);
     if (!q && see && !half) { if (p.task) p.task.aim = P(sp.x, sp.y); continue; } // 包周围都看得到：把枪转过去就行
-    const left = RULES.defuseTime - sp.defProg, ok = q && runT(p, q) < left - 0.5;
+    const left = RULES.defuseTime - prog, ok = q && runT(p, q) < left - 0.5;
     p.stopT = 0; n++;
     setTask(p, goTask(ok ? q : sp, sp, '打断拆包', 'run', { stop: ok ? 'spot' : 'bomb', noCover: true }));
     if (ok) used.push(q);

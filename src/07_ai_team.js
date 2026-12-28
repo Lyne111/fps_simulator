@@ -628,14 +628,17 @@ function postPlantTick(br, team) {
     br.ppN = [nA, nD];
     if (m !== br.ppMode && ps.every(p => !canSeeAnyEnemy(p))) setupPostPlant(br, team, '人数变化：');
   }
-  const defuser = G.spike.defuser != null ? byId(G.spike.defuser) : null;
+  defuseEar();
+  const kn = ps.map(dfKnow).filter(t => t !== null), prog = kn.length ? dfEst(Math.min(...kn)) : 0; // v17.1 只凭听到、看到的
   postStat(br, ps);
-  const mustStop = defuser && (G.spike.defProg >= RULES.defuseHalf || RULES.defuseTime - G.spike.defProg < left - 0.5);
-  if (mustStop) stopDefuseTick(br, ps);
+  if (G.spike.defuser != null && !kn.length) G.v171.dfNo += 0.25;
+  const mustStop = kn.length && (prog >= RULES.defuseHalf || RULES.defuseTime - prog < left - 0.5);
+  if (mustStop) stopDefuseTick(br, ps, prog);
   for (const p of ps) {
     if (p.blastEsc) continue; // 包快炸了，正在撤出爆炸范围（见 07_blast.js）
+    const defuser = dfKnow(p) !== null;
     // 关键对枪：有人在拆包，而且拆完时间还够 → 必须去打断（谁去、去哪见 07_plant.js）
-    if (mustStop) {
+    if (mustStop && defuser) {
       if (p.util.molly && !p.utilReq.length && !br.ppMolly) { reqUtil(p, 'molly', G.spike, G.time); br.ppMolly = true; log(`${p.name} 听到拆包，燃烧封拆`, 'call', team); }
       continue;
     }
@@ -862,11 +865,16 @@ function readRush(br, team, ps) {
   }
 }
 
+// v17.1 对方的道具：队里有人看得到、或者 20 格内听得到才知道，记在 u.k（谁在什么时候知道的）
+function utilEar() {
+  for (const u of G.utilLog || []) if (!u.k && G.time - u.t < 1) { const m = alive(1 - u.team).find(p => D(p, u) < 20 || (D(p, u) < 40 && Math.abs(adiff(p.aim, ang(p, u))) < FOV_HALF && losGrid(p.x, p.y, u.x, u.y))); if (m) u.k = { by: m.id, t: G.time }; else if (u.type === 'smoke' || u.type === 'flash') G.v171.utNo += 0.25; }
+}
+const utilKnown = (u, p) => !!u.k && gotIt(u.k, p);
 function utilThreat(team, site) {
   const S = SITES[site];
   let v = 0;
   for (const u of G.utilLog || []) {
-    if (u.team === team || G.time - u.t > 6) continue;
+    if (u.team === team || G.time - u.t > 6 || !utilKnown(u, byId(G.igl[team]))) continue;
     const z = zoneAt(u.x, u.y);
     if (!z || !S.approach.includes(z.k)) continue;
     v += u.type === 'molly' ? 0.5 : u.type === 'smoke' || u.type === 'flash' ? 1 : 0;
@@ -1024,10 +1032,11 @@ function defenseTick(br, team) {
   for (const site of ['A', 'B']) {
     const S = SITES[site];
     if (br.defUtil[site + 'exec']) continue;
-    const enemyUtil = G.smokes.some(s => s.team !== team && G.time - s.t0 < 2 && inRect(s, S.rect)) || G.fx.some(f => f.k === 'flash' && G.time - f.t < 1 && inRect(f, S.rect));
-    if (!enemyUtil) continue;
+    const enemyUtil = (G.utilLog || []).filter(u => u.team !== team && (u.type === 'smoke' || u.type === 'flash') && G.time - u.t < 2.5 && inRect(u, S.rect));
+    const got = p => enemyUtil.some(u => utilKnown(u, p));
+    if (!ps.some(got)) continue;
     br.defUtil[site + 'exec'] = true;
-    const c = ps.find(p => p.util.smoke && D(p, S.entries.main.choke) < 32 && !p.utilReq.length);
+    const c = ps.find(p => got(p) && p.util.smoke && D(p, S.entries.main.choke) < 32 && !p.utilReq.length);
     if (c && !br.defUtil[site + 'main']) { reqUtil(c, 'smoke', S.entries.main.choke, G.time + 0.3); br.defUtil[site + 'main'] = true; }
   }
 
@@ -1369,7 +1378,7 @@ function supportTick(team) {
     if (engaged.includes(p) || stalled(p) || (p.task && p.task.cmd && cmdOf(G.brains[team])) || p.saving || p.planting || p.defusing || (p.trade && G.time < p.trade.until)) continue;
     // v14.3 正要去拆包、捡包、下包的人不叫走；刚叫过、刚就地架住的也不叫（有人在拆包除外）
     if (p.task && (p.task.drop || ['defuse', 'pickup', 'plant'].includes(p.task.kind))) continue;
-    const dfN = G.spike.defuser != null && byId(G.spike.defuser).alive && byId(G.spike.defuser).defusing;
+    const dfN = p.team === G.atk ? dfKnow(p) !== null : G.spike.defuser != null && byId(G.spike.defuser).alive && byId(G.spike.defuser).defusing;
     if (G.time - (p.suppT || -99) < 6 || (!dfN && G.time - (p.ppHoldT || -99) < 3)) continue;
     if (p.team === G.atk && G.spike.state === 'carried' && G.spike.carrier === p.id) continue;
     const cleared = !small && clearHere(p);

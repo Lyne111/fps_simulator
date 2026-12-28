@@ -151,7 +151,7 @@ function inferSavers(team) {
   let cond = false, why = '';
   const recent = contactsOf(team, 8);
   if (team === G.atk && G.spike.state === 'planted') {
-    cond = spikeLeft() < RULES.defuseTime + 6 && !recent.some(c => D(c, G.spike) < 15) && G.spike.defuser == null;
+    cond = spikeLeft() < RULES.defuseTime + 6 && !recent.some(c => D(c, G.spike) < 15) && dfKnow(byId(G.igl[team])) === null;
     why = `包只剩 ${Math.ceil(spikeLeft())} 秒还没人来拆`;
   } else if (team !== G.atk && G.spike.state !== 'planted') {
     cond = timeLeft() < 12 && !recent.some(c => D(c, SITES.A.center) < 15 || D(c, SITES.B.center) < 15);

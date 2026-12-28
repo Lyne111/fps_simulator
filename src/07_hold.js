@@ -62,7 +62,7 @@ function burnTrack(p) {
 function zxMustStay(p, b) {
   const team = p.team;
   if (G.players.some(m => m.alive && m.team === team && m !== p && m.trade && G.time < m.trade.until && m.trade.id === b.by)) return '队友在补';
-  if (team === G.atk) return G.spike.state === 'planted' && G.spike.defuser != null ? '有人在拆' : '';
+  if (team === G.atk) return G.spike.state === 'planted' && dfKnow(p) !== null ? '有人在拆' : '';
   if (G.spike.state !== 'planted' && tapKnown(team, p)) return '听到对方在下包';
   return '';
 }

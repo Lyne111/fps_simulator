@@ -125,7 +125,7 @@ function boardStep() {
     }
     for (const z of seen.keys()) if (!cov.has(z)) zonePush(p.team, z, p.id);
   }
-  dirStat();
+  utilEar(); dirStat();
   iglStep();
 }
 // 听到脚步：认不出是谁，只知道那个区域有人；听得出是几串不同的脚步

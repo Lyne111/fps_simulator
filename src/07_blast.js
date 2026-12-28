@@ -59,7 +59,8 @@ function blastTick(team) {
     if (p.blastEsc || D(p, G.spike) > RULES.blastR + 0.8) continue;
     const ex = blastExitTime(p), margin = 0.5 + p.st.disc / 100 * 1.0;
     if (team === G.atk) {
-      if (defCanFinish) continue; // 有人拆得完：留下来打断（原有逻辑）
+      const k = dfKnow(p);
+      if (k !== null && RULES.defuseTime - dfEst(k) <= left - 0.15) continue; // 有人拆得完：留下来打断（原有逻辑）
       if (left > ex + margin) continue;
       startBlastEscape(p, `包还剩 ${left.toFixed(1)} 秒，撤出爆炸范围`);
     } else {
