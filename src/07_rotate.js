@@ -16,10 +16,15 @@ function rotTick(br, team, ps) {
 // 核实的结果：原来那边确实没人，返回理由；还不知道返回空（rotRead 用）
 function rotSeen(team, R) {
   const br = G.brains[team], igl = byId(G.igl[team]), E = SITES[R.from].entries, F = br.fwd;
-  // 前压的人站到位、看了一会儿，一个人都没看到
+  // 前压的人站到位，把他们集合的地方看过八成以上，一个人都没看到。没看全不算（假脚步的时候人就藏在没看到的地方）
   if (F && F.rot === R && F.state === 'go') {
     const p = byId(F.id), t = p.task;
-    if (p.alive && t && t.fwdUntil && D(p, t.pos) < 1 && G.time >= p.blindUntil && !canSeeAnyEnemy(p)) { if (!R.pk) R.pk = { by: p.id, n: 0, t: 0 }; R.pk.n += 0.25; if (R.pk.n >= 1 && !R.pk.t) R.pk.t = G.time; }
+    if (p.alive && t && t.fwdUntil && D(p, t.pos) < 1 && G.time >= p.blindUntil && !canSeeAnyEnemy(p)) {
+      if (!R.pk) R.pk = { by: p.id, n: 0, t: 0, s: new Set() };
+      const st = E.main.staging, V = new Set(viewTiles(p)), T = tilesNear(st, 5).filter(i => walkDist(WALK[i], st) < 6);
+      for (const i of T) if (V.has(i)) R.pk.s.add(i);
+      R.pk.n += 0.25; if (R.pk.n >= 1 && !R.pk.t && R.pk.s.size >= T.length * 0.8) R.pk.t = G.time;
+    }
   }
   if (R.pk && R.pk.t && gotIt(R.pk, igl)) return { by: R.pk.by, w: `前压出去，${E.main.name}外面没人` };
   return null;

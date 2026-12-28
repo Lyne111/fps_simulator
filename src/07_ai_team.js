@@ -343,6 +343,7 @@ function attackTick(br, team) {
   }
 
   if (br.phase === 'gather') {
+    bluffTick(br, team, ps, tl); // v17.1
     br.gatherT += 0.25;
     const grpOf = id => br.groups.main.includes(id) ? 'main' : br.groups.link.includes(id) ? 'link' : null;
     const gm = ps.filter(p => grpOf(p.id) && !(br.lurker === p.id && br.plan === 'default'));
@@ -357,7 +358,7 @@ function attackTick(br, team) {
       });
     } else {
       const late = lateMates(gm, p => p.task && p.task.pos ? p.task.pos : S.entries[grpOf(p.id)].staging, boomOf(br) ? 20 : 14); // v16.4 爆弹要一起露头，远的人也等
-      groupsReady = late.length === 0;
+      groupsReady = late.length === 0 && !bluffOn(br);
       holdForMates(br, 'atk', gm, late, `进 ${br.site} 点`);
     }
     const anyArrived = ps.some(p => D(p, hidPos(p.id) || boomStage(br, p.id) || S.entries.main.staging) < 3.5 || D(p, S.entries.link.staging) < 3.5);
@@ -376,7 +377,7 @@ function attackTick(br, team) {
         startExecute(br, team); return;
       }
     }
-    const timeout = rush ? (br.firstArrive != null && G.t - br.firstArrive > waitMax) : G.t - br.gatherT0 > 22;
+    const timeout = rush ? (br.firstArrive != null && G.t - br.firstArrive > waitMax) : G.t - br.gatherT0 > 22 && !bluffOn(br);
     const need = attackNeed(br, team, ps);
     if (br.goNow) startExecute(br, team);
     else if (tl < need) {
@@ -941,7 +942,7 @@ function defenseTick(br, team) {
       const nm = fw.lane === 'mid' ? '中路' : SITES[fw.lane].entries.main.name;
       // 有队友能补枪才顶：另一名防守离前顶点不远；顶的位置往自己架点收一点，只看一眼就撤
       const fp = P(lerp(p.task.pos.x, F.pos.x, 0.8), lerp(p.task.pos.y, F.pos.y, 0.8));
-      const pos = walkP(fp.x, fp.y) && losGrid(fp.x, fp.y, F.aim.x, F.aim.y) ? fp : F.pos;
+      const pos = !fw.rot && walkP(fp.x, fp.y) && losGrid(fp.x, fp.y, F.aim.x, F.aim.y) ? fp : F.pos;
       // v12.3 有队友能补才顶：看的是角度（队友看得到前顶位置，或两步内能拉出看到它的角度），不是距离
       const cover = ps.some(q => q !== p && D(q, pos) < 18 && tradeAngle(q, pos) <= 2.5);
       if (!fw.num && !fw.rot && !(p.util.flash || p.util.recon)) { fw.state = 'done'; G.rinfo.fwdSkip = (G.rinfo.fwdSkip || 0) + 1; } // 没道具不干顶
