@@ -220,6 +220,7 @@ function postureTick(br, team, ps) {
   // v13.5 指挥刚下完命令，先让大家动起来，1.5 秒后再看要不要再调（不在一秒里连下几道互相矛盾的命令）
   const settled = G.time - (br.callT || -9) >= 1.5;
   if (settled) reinforceTick(br, team, ps);
+  rotTick(br, team, ps); // v17.1
   if (settled && G.time - (br.postT || -9) >= 1) {
     br.postT = G.time;
     const f = formOf(br, team), f0 = br.form && br.form.join() !== f.join() ? br.form : null;

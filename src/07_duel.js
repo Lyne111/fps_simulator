@@ -143,6 +143,15 @@ function appearAt(c, p) {
   }
   return null;
 }
+// v17.1 脚步朝我来还是走远了
+// 只看听到的位置：1 = 朝我来，-1 = 走远了，0 = 说不准
+function stepToward(p, c) {
+  if (c.src !== 'heard') return 0;
+  const t = G.trail[p.team].cur.get(c.by * 100 + c.id);
+  if (!t || G.time - t.b.t > 1.5 || t.b.t - t.a.t < 1) return 0;
+  const g = walkDist(t.a, p) - walkDist(t.b, p), m = Math.max(2, t.err * 1.5);
+  return g > m ? 1 : g < -m ? -1 : 0;
+}
 function threatOf(p) {
   const L = contactsFor(p, READY_AGE).filter(c => D(c, p) < 20).sort((a, b) => D(a, p) - D(b, p)).slice(0, 3);
   let best = null;
@@ -155,8 +164,11 @@ function threatOf(p) {
     } else {
       const a = appearAt(c, p);
       if (!a) continue;
+      const w = stepToward(p, c); // v17.1
+      if (w < 0) { G.v171.act.far++; continue; } // 走远了：不用一直绷着
       const v = c.src !== 'heard' && c.src !== 'climb' || c.run ? RULES.runSpeed : RULES.walkSpeed;
       t = { x: a.x, y: a.y, eta: Math.max(0, a.d / v - age * 0.5) * lerp(1.4, 1, p.st.sense / 100), open: false };
+      if (w > 0 && t.eta <= READY_ETA * 1.6) { if (t.eta > READY_ETA) G.v171.act.near++; t.eta = Math.min(t.eta, READY_ETA); } // 正朝我来：早一点架好
     }
     if (t.eta <= READY_ETA && (!best || t.eta < best.eta)) best = t;
   }

@@ -1,7 +1,7 @@
 // ======================= v17.1 把声音连起来想：至少几个人、对面是不是在转点 =======================
 // 声迹 = 一个人连续听到的一串脚步（起点、终点、往哪去）。换人听、或者中间断过，就是新的一条。
 // 几条声迹是不是同一个人，只按路程和时间推，不看真实身份（tid 仅统计用）。
-// 目前只说出来，不影响任何行动；所以这里不能用 rng，也不能用 travelDist（它的缓存会影响寻路结果）。
+// 怎么去核实写在 07_rotate.js。这里不能用 rng，也不能用 travelDist（它的缓存会影响寻路结果）。
 const TRAIL_AGE = 8, TRAIL_SLACK = 1.1; // 多久以内的声迹拿来数人；时间上留的余量（反应、起步、疾冲）
 const WD = new Map();
 // 只看地形的路程：从 b 出发一次算好整张图
@@ -116,6 +116,8 @@ function rotRead(team) {
   if (R.lv < 3) {
     const N = alive(1 - team).length, there = I.ids.filter(c => byId(c.id).alive && G.time - c.t < 5 && siteOfZone(c.z) === R.to);
     if (there.length >= Math.max(2, Math.ceil(N * 0.6))) return rotUp(team, R, 3, `在${R.to}这边看到 ${there.length} 个人，对面还剩 ${N} 人`, `看到${cnN(there.length)}个`);
+    const vs = rotSeen(team, R);
+    if (vs && !siteEvidence(I, R.from, G.time - 4).v) { G.v171.act.pushOK++; return rotUp(team, R, 3, `${byId(vs.by).name} ${vs.w}`, `${R.from}那边没人了`); }
     const E = SITES[R.from].entries, zs = [...new Set([zIdx(E.main.staging), zIdx(E.main.choke)])].filter(z => z >= 0 && siteOfZone(z) === R.from);
     const e = zs.map(z => I.reps.find(r => r.z === z && r.exact && r.n === 0 && r.t > R.t0 && G.time - r.t < 6)), here = siteEvidence(I, R.from, G.time - 4);
     if (zs.length && e.every(Boolean) && !here.v) return rotUp(team, R, 3, `${byId(e[0].by).name} 看到${zs.map(z => ZONES[z].n).join('、')}没人`, `${R.from}那边没人了`);
@@ -137,7 +139,8 @@ function rotRead(team) {
     const dt = G.time - R.last.b.t - 1.5;
     if (dt > 0 && !siteEvidence(I, R.to, R.last.b.t + 0.5).v) {
       const m = alive(team).find(p => p.id !== R.last.by && !earOf(p).i && routeNear(R.last.b, R.to, dt, p) < 11);
-      if (m && (R.quiet += 0.25) >= 2.5) return rotEnd(team, `${m.name} 那里该听到了，却一直没动静`, `${vName(m, G.igl[team])}那边没动静，先别当真`, 'q');
+      // 静步走过去也没有声音，所以不撤回，只是还不能更相信
+      if (m && !R.doubt && (R.quiet += 0.25) >= 2.5) { R.doubt = true; rotChk('q', R.to); voiceCall(team, `${vName(m, G.igl[team])}那边没动静，先别当真`); log(`指挥 ${igl.name}：${m.name} 那里该听到了，却一直没动静 → 转${R.to}还不能当真`, 'call', team); }
     }
   }
   if (G.time - R.last.b.t > ROT_KEEP) rotEnd(team, '太久没有新消息');
