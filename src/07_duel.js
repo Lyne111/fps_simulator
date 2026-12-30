@@ -243,6 +243,7 @@ function tuckSpot(p, eyes) {
 const canTrade = (p, e) => alive(p.team).some(q => q !== p && !q.saving && G.time >= q.blindUntil && D(q, e) < 22 && ((q.spot[e.id] && q.spot[e.id].vis) || (D(q, p) < 16 && tradeAngle(q, e) <= 2.5)));
 function mustFight(p, e) {
   const br = G.brains[p.team], planted = G.spike.state === 'planted';
+  if (planted && p.task && p.task.fin && G.phase === 'live') return '趁回防没到'; // v18
   if (G.phase !== 'live' || p.planting || p.defusing) return '下包拆包';
   if (p.task && (p.task.entry || p.task.kind === 'plant')) return '进点';
   if (p.task && p.task.grab) return '掩护捡包';
@@ -250,6 +251,21 @@ function mustFight(p, e) {
   else if (planted && (!br.retake || (br.retake.phase !== 'gather' && !(br.retake.clr && !br.retake.clr.done)) || spikeLeft() < 15)) return '抢时间拆包';
   if (!planted && timeLeft() < 15 && p.team === G.atk) return '没时间了';
   return zxMustStay(p, { by: e.id });
+}
+// v18.0 有多想打这一枪：分数高 = 打到底，低 = 提前收。只看人数、他身边有没有人、性格，都是自己知道的
+// 人少的一方找到落单的就想打（赢了能扳回人数）；人多的一方不躲，但没打死就早点收，等队友一起
+let WANT_ON = [true, true]; // 对照实验时可以关掉：[想打到底, 提前收]
+const WANT_HI = 0.45, WANT_LO = -0.25;
+function duelWant(p, e) {
+  const cs = contactsFor(p, 6), diff = alive(p.team).length - alive(1 - p.team).length;
+  const lone = isLone(cs, { id: e.id, x: e.x, y: e.y }, p.team), help = cs.some(c => c.id !== e.id && G.time - c.t < 3 && D(c, e) < 12);
+  let v = (p.st.aggr - 55) / 100 * 0.6 + (75 - discOf(p)) / 100 * 0.3, why = v > 0.15 ? '打法凶，想正面打掉他' : '';
+  if (anchoring(p)) return { v: v - 0.7, why: '拖到队友回防' };
+  if (lone) v += 0.15;
+  if (help) v -= 0.2;
+  if (diff < 0 && lone) { v += 0.55; why = `人数 ${alive(p.team).length}v${alive(1 - p.team).length} 落后，他身边没人`; }
+  else if (diff > 0) { v -= 0.2 * Math.min(diff, 2) + (discOf(p) - 60) / 100 * 0.4; if (v < WANT_LO) why = '人比他们多，不用赌'; }
+  return { v, why };
 }
 function duelCall(p, e) {
   const now = G.time, sp = p.spot[e.id];
@@ -264,8 +280,9 @@ function duelCall(p, e) {
   const edge = !onMe ? '他没看我' : now < e.blindUntil ? '他被闪了' : e.reloadUntil > now ? '他在换弹' : looksWeak(e) && !hurt ? '他残了' : '';
   // 已经决定收的，只有对方突然吃亏或必须打才改主意
   if (d.call !== 'fight' && !must && !(edge && ws.length < 2)) return d;
-  const trade = canTrade(p, e), long = now - d.t0 > LONG_DUEL;
-  const key = [Math.min(ws.length, 2), hurt, !!must, edge, trade, long].join();
+  const W = duelWant(p, e), hi = WANT_ON[0] && W.v >= WANT_HI, lo = WANT_ON[1] && W.v <= WANT_LO;
+  const trade = canTrade(p, e), long = now - d.t0 > (lo ? LONG_DUEL * 0.55 : LONG_DUEL);
+  const key = [Math.min(ws.length, 2), hurt, !!must, edge, trade, long, hi, lo].join();
   if (key === d.key) return d;
   d.key = key;
   const set = (call, why) => { d.call = call; d.why = why; return d; };
@@ -277,7 +294,12 @@ function duelCall(p, e) {
   const out = ws.length >= 2 && !trade ? '被两个人看着' : !edge && headOnly(p, e) ? '他踩在矮墙上只露头' : small ? '手枪打不过远处的长枪' : hurt && onMe && !looksWeak(e) ? '残血被盯住' : '';
   let call = 'fight', why = edge || (trade ? '队友能补' : '');
   if (out) { call = 'out'; why = out; }
-  else if (!edge && (!trade || long)) { call = 'tap'; why = trade ? '对了一阵没打死' : '没人能补'; }
+  else if (!edge && (!trade || long)) {
+    if (hi) { // v18 这个 1v1 值得打
+      why = W.why || '他落单，打得过'; G.v180.hi++;
+      if (now - (p.duelLogT || -99) > 8) { p.duelLogT = now; log(`${p.name} 对上 ${e.name}：${why} → 这个 1v1 打到底`, 'call', p.team); }
+    } else { call = 'tap'; why = lo && W.why ? W.why : trade ? '对了一阵没打死' : '没人能补'; if (lo) G.v180.lo++; }
+  }
   // v14.2 说好打一枪就走的
   if (call === 'fight' && p.give && p.give.r === G.round && p.give.k === 'tap') { call = 'tap'; why = '贪一枪就走'; }
   // 纪律差的人会高估自己：明明该收还是接着打（判断失误，不是随机乱动）
@@ -324,7 +346,12 @@ function chaseWhy(p) {
   if (p.chaseK === L.t || !e.alive) return '';
   p.chaseK = L.t;
   if (carryCare(p)) return ''; // v15 背包的人不追
-  if (isHurt(p) || p.st.aggr < 45 || alive(p.team).length < alive(1 - p.team).length) return '';
+  if (isHurt(p)) return '';
+  if (alive(p.team).length < alive(1 - p.team).length) { // v18 人少：他落单就换个角度再找他打，不等他回去
+    if (!WANT_ON[0] || duelWant(p, e).v < WANT_HI || !isLone(contactsFor(p, 6), { id: e.id, x: L.x, y: L.y }, p.team)) return '';
+    G.v180.again++; return '人少，抓他这个落单的';
+  }
+  if (p.st.aggr < 45) return '';
   const lone = isLone(contactsFor(p, 8), { id: e.id, x: L.x, y: L.y }, p.team);
   const mate = alive(p.team).some(q => q !== p && !q.saving && D(q, L) < 20 && tradeAngle(q, L) <= 4.2);
   const why = looksWeak(e) ? '残血' : lone ? '落单' : '';

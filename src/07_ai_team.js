@@ -628,6 +628,7 @@ function postPlantTick(br, team) {
   const kn = ps.map(dfKnow).filter(t => t !== null), prog = kn.length ? dfEst(Math.min(...kn)) : 0; // v17.1 只凭听到、看到的
   postStat(br, ps);
   if (G.spike.defuser != null && !kn.length) G.v171.dfNo += 0.25;
+  if (br.fin && br.fin.on && !kn.length) return; // v18 正一起抢后点
   const mustStop = kn.length && (prog >= RULES.defuseHalf || RULES.defuseTime - prog < left - 0.5);
   if (mustStop) stopDefuseTick(br, ps, prog);
   for (const p of ps) {
@@ -1309,6 +1310,7 @@ function retakeTick(br, team, site) {
     }
   }
   if (R.phase === 'gather') {
+    anchorTick(br, team, ps, site); // v18
     if (!R.split && G.time - (G.spike.plantT || 0) > 0.5) { R.split = true; splitRally(team, ps, site, G.spike, spikeLeft); }
     const travel = Math.max(...ps.map(p => travelDist(p, G.spike) / RULES.runSpeed));
     const critical = spikeLeft - travel - RULES.defuseTime - 4 < 0;

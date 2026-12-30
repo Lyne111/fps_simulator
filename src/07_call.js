@@ -46,6 +46,7 @@ function commandTick(team) {
   const br = G.brains[team], ps = alive(team).filter(p => !p.saving), igl = byId(G.igl[team]);
   if (G.phase !== 'live' || !br || br.saving || !ps.length) return;
   endCmd(br, team, ps);
+  if (finishTick(br, team, ps)) return; // v18
   stallTick(br, team, ps);
   if (ps.length === 1 && ps[0] === igl) return; // 只剩指挥自己：没人可以指挥
   const k = conclude(team);
