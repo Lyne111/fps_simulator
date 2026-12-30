@@ -1,10 +1,16 @@
-// 对枪场景表：node tools/duel2.js [每场景次数]
+// 对枪场景表：node tools/duel2.js [每场景次数]；场景分给 8 个进程同时跑，结果和一个进程跑的一样
 const fs = require('fs'), path = require('path'), run = require('./run');
 const dir = path.join(__dirname, '..', 'src');
 const code = fs.readdirSync(dir).filter(f => /^0[1-8]_.*\.js$/.test(f)).sort().map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
-const N = +process.argv[2] || 300;
-run(code + `
+const N = +process.argv[2] || 300, KN = 8, K = process.argv[3];
+if (K === undefined) {
+  const { spawn } = require('child_process');
+  Promise.all(Array.from({ length: KN }, (_, k) => new Promise(ok => { let s = ''; const c = spawn(process.execPath, [__filename, N, k]); c.stdout.on('data', d => s += d); c.stderr.pipe(process.stderr); c.on('close', () => ok(s)); })))
+    .then(r => { const L = r.flatMap(s => s.split('\n').filter(Boolean)).map(l => { const i = l.indexOf('\t'); return [+l.slice(0, i), l.slice(i + 1)]; }); console.log(L.sort((a, b) => a[0] - b[0]).map(l => l[1]).join('\n')); });
+} else run(code + `
 loadMap('port');
+let RN = 0;
+const row = (nm, f) => { const i = RN++; if (i % KN === K) console.log(i + '\t' + nm + (f ? ' ' + f() : '')); };
 const BASE = { aimS: 80, aimD: 80, stop: 80, reaction: 80, sense: 80, util: 70, comp: 80, aggr: 50, team: 50 };
 function scen(opt) {
   let dw = 0, aw = 0, none = 0;
@@ -51,31 +57,49 @@ function scen(opt) {
   const n = dw + aw;
   return '架枪方 ' + (100 * dw / Math.max(1, n)).toFixed(0) + '%  拉枪方 ' + (100 * aw / Math.max(1, n)).toFixed(0) + '%  (无结果 ' + none + ')' + (opt.double ? '  架枪方至少杀 1 人 ' + (100 * k1 / N).toFixed(0) + '%' : '');
 }
-console.log('同能力 干拉(跑)      ', scen({}));
-console.log('同能力 干拉(静步)    ', scen({ mode: 'walk' }));
-console.log('闪光拉              ', scen({ flash: true }));
-console.log('闪光拉(被闪找掩体)   ', scen({ flash: true, cover: true }));
-console.log('出烟 vs 架烟         ', scen({ smoke: true }));
-console.log('冲烟+一人跟进 vs 架烟', scen({ smoke: true, dash: true, double: true }));
-console.log('已知位置拉          ', scen({ known: true }));
-console.log('双人拉              ', scen({ double: true }));
-console.log('交叉位 vs 单人拉    ', scen({ cross: true }));
-console.log('交叉位 vs 双人拉    ', scen({ cross: true, double: true }));
-console.log('架枪 静瞄92 vs 拉枪 动瞄80', scen({ def: { aimS: 92 } }));
-console.log('架枪 静瞄68 vs 拉枪 动瞄80', scen({ def: { aimS: 68 } }));
-console.log('拉枪 动瞄95急停95   ', scen({ atk: { aimD: 95, stop: 95 } }));
-console.log('拉枪 动瞄65急停60   ', scen({ atk: { aimD: 65, stop: 60 } }));
-console.log('经济局 短铳无甲 干拉 ', scen({ aw: 'pistol', aa: 0 }));
-console.log('经济局 短铳无甲 已知 ', scen({ aw: 'pistol', aa: 0, known: true }));
-console.log('经济局 短铳 双人拉   ', scen({ aw: 'pistol', aa: 0, double: true }));
+row('同能力 干拉(跑)      ', () => scen({}));
+row('同能力 干拉(静步)    ', () => scen({ mode: 'walk' }));
+row('闪光拉              ', () => scen({ flash: true }));
+row('闪光拉(被闪找掩体)   ', () => scen({ flash: true, cover: true }));
+row('出烟 vs 架烟         ', () => scen({ smoke: true }));
+row('冲烟+一人跟进 vs 架烟', () => scen({ smoke: true, dash: true, double: true }));
+row('已知位置拉          ', () => scen({ known: true }));
+row('双人拉              ', () => scen({ double: true }));
+row('交叉位 vs 单人拉    ', () => scen({ cross: true }));
+row('交叉位 vs 双人拉    ', () => scen({ cross: true, double: true }));
+row('架枪 静瞄92 vs 拉枪 动瞄80', () => scen({ def: { aimS: 92 } }));
+row('架枪 静瞄68 vs 拉枪 动瞄80', () => scen({ def: { aimS: 68 } }));
+row('拉枪 动瞄95急停95   ', () => scen({ atk: { aimD: 95, stop: 95 } }));
+row('拉枪 动瞄65急停60   ', () => scen({ atk: { aimD: 65, stop: 60 } }));
+row('经济局 短铳无甲 干拉 ', () => scen({ aw: 'pistol', aa: 0 }));
+row('经济局 短铳无甲 已知 ', () => scen({ aw: 'pistol', aa: 0, known: true }));
+row('经济局 短铳 双人拉   ', () => scen({ aw: 'pistol', aa: 0, double: true }));
+// v18.0 两人面对面，都看得见，看多久分出胜负、打多少发
+function rangeDuel(d0, d1, wp) {
+  const T = [], S = []; let still = 0, none = 0;
+  for (let i = 0; i < N; i++) {
+    newMatch(700 + i); G.phase = 'live'; G.time = 10; for (const p of G.players) p.alive = false;
+    const a = G.players[0], b = G.players[5]; let x, y;
+    do { x = pick(WALK); y = pick(WALK); } while (D(x, y) < d0 || D(x, y) > d1 || !losGrid(x.x, x.y, y.x, y.y));
+    for (const [p, q, o] of [[a, x, y], [b, y, x]]) { p.st = { ...BASE }; p.weapon = wp; resetPlayer(p, P(q.x, q.y), ang(q, o)); p.armor = 50; p.stillT = 2; p.task = goTask(q, o, 'hold', 'run', { hold: true, hk: 'pre', noCover: true }); }
+    let t = 0, st = 0, mx = 0;
+    while (a.alive && b.alive && t < 12) { G.time += DT; t += DT; visionStep(); playerUpdate(a); if (b.alive) playerUpdate(b); if (canSeeAnyEnemy(a) && canSeeAnyEnemy(b) && a.speed < 0.1 && b.speed < 0.1) mx = Math.max(mx, st += DT); else st = 0; }
+    if (a.alive && b.alive) none++; else T.push(t);
+    S.push(a.shotN + b.shotN); if (mx > 1.5) still++;
+  }
+  T.sort((p, q) => p - q); S.sort((p, q) => p - q);
+  const q = (L, k) => L[Math.floor(L.length * k)] || 0;
+  return '打死用时 中位 ' + q(T, 0.5).toFixed(2) + ' 90分位 ' + q(T, 0.9).toFixed(2) + ' 秒  两人共 ' + q(S, 0.5) + ' 发（90分位 ' + q(S, 0.9) + '）  都不动超过 1.5 秒 ' + (100 * still / N).toFixed(1) + '%  (无结果 ' + none + ')';
+}
+for (const [nm, wp] of [['步枪', 'falcon'], ['冲锋', 'viper'], ['手枪', 'pistol']]) for (const [r, a, b] of [['近', 4, 8], ['中', 9, 13], ['远', 17, 24]]) row('v18.0 面对面 ' + nm + r, () => rangeDuel(a, b, wp));
 loadMap('mist');
-console.log('v12（雾林站 B 主道）');
-console.log('v12 预瞄位 vs 单人拉 ', scen({ pre: true, site: 'B' }));
-console.log('v12 非预瞄位 vs 单人拉', scen({ off: true, site: 'B' }));
-console.log('v12 预瞄位 vs 双人拉 ', scen({ pre: true, double: true, site: 'B' }));
-console.log('v12 非预瞄位 vs 双人拉', scen({ off: true, double: true, site: 'B' }));
+row('v12（雾林站 B 主道）');
+row('v12 预瞄位 vs 单人拉 ', () => scen({ pre: true, site: 'B' }));
+row('v12 非预瞄位 vs 单人拉', () => scen({ off: true, site: 'B' }));
+row('v12 预瞄位 vs 双人拉 ', () => scen({ pre: true, double: true, site: 'B' }));
+row('v12 非预瞄位 vs 双人拉', () => scen({ off: true, double: true, site: 'B' }));
 // v16.1 站在矮墙上：正面隔着箱子只露头 / 同一个人站在平地上 / 侧面打全身
-console.log('v16.1（雾林站的矮墙位）');
+row('v16.1（雾林站的矮墙位）');
 loadMap('mist');
 function perchDuel(side, ground) {
   let dw = 0, aw = 0, none = 0;
@@ -103,7 +127,7 @@ function perchDuel(side, ground) {
   const n = dw + aw; return '架枪方 ' + (100 * dw / Math.max(1, n)).toFixed(0) + '%  拉枪方 ' + (100 * aw / Math.max(1, n)).toFixed(0) + '%  (无结果 ' + none + ')';
 }
 let GROUND = false; { const h0 = headOnly; headOnly = (s, t) => !GROUND && h0(s, t); }
-console.log('隔着箱子只露头      ', perchDuel(false));
-console.log('同样位置当全身打    ', perchDuel(false, true));
-console.log('从露全身的一侧拉    ', perchDuel(true));
-`, { N });
+row('隔着箱子只露头      ', () => perchDuel(false));
+row('同样位置当全身打    ', () => perchDuel(false, true));
+row('从露全身的一侧拉    ', () => perchDuel(true));
+`, { N, K: +K, KN });

@@ -1,5 +1,5 @@
 // 无头批量测试：node tools/test.js [场数] [起始种子] [地图 port|mist]
-const fs = require('fs'), path = require('path'), run = require('./run');
+const fs = require('fs'), path = require('path'), run = require('./run'), duelrec = require('./duelrec');
 const dir = path.join(__dirname, '..', 'src');
 const files = fs.readdirSync(dir).filter(f => /^0[1-8]_.*\.js$/.test(f)).sort();
 const code = files.map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
@@ -20,7 +20,7 @@ for (let s = S0; s < S0 + N; s++) {
   for (const p of G.players) for (const k of ['dive', 'bf', 'bfk', 'exitD']) out.smoke[k] = (out.smoke[k] || 0) + (p.stats[k] || 0);
   for (const k in G.v7) out.v7[k] = (out.v7[k] || 0) + G.v7[k];
   { const v = out.v9 || (out.v9 = { dry: 0, better: 0, pdry: 0, pref: 0, pickK: 0, kills: 0, xs: 0 }); v.dry += G.v9.dry; v.better += G.v9.pick.better; v.pdry += G.v9.pick.dry; v.pref += G.v9.pick.pref; v.swap = (v.swap || 0) + G.v9.pick.swap; v.pdie = (v.pdie || 0) + G.v9.pickDie; v.pickK += G.v9.pickK; v.kills += G.players.reduce((a, p) => a + p.stats.k, 0); v.xs += G.v9.xsite || 0; }
-  { const add = (o, x) => { for (const k in x) { if (typeof x[k] === 'object') add(o[k] = o[k] || (Array.isArray(x[k]) ? [] : {}), x[k]); else o[k] = (o[k] || 0) + x[k]; } }; add(out.v11 = out.v11 || {}, G.v11); add(out.v12 = out.v12 || {}, G.v12); add(out.v13 = out.v13 || {}, G.v13); add(out.v14 = out.v14 || {}, G.v14); add(out.v15 = out.v15 || {}, G.v15); add(out.v16 = out.v16 || {}, G.v16); add(out.v161 = out.v161 || {}, G.v161); add(out.v162 = out.v162 || {}, G.v162); add(out.v163 = out.v163 || {}, G.v163); add(out.v164 = out.v164 || {}, G.v164); add(out.v166 = out.v166 || {}, G.v166); G.v171.chk = []; add(out.v171 = out.v171 || {}, G.v171);  add(out.v172 = out.v172 || {}, { ...G.v172, chk: [] }); G.v170.chk = []; add(out.v170 = out.v170 || {}, G.v170); out.v164.nm = Object.fromEntries((KNOW[MAP_ID].booms || []).concat(KNOW[MAP_ID].forms || []).map(b => [b.k, b.n])); }
+  { const add = (o, x) => { for (const k in x) { if (typeof x[k] === 'object') add(o[k] = o[k] || (Array.isArray(x[k]) ? [] : {}), x[k]); else o[k] = (o[k] || 0) + x[k]; } }; add(out.v11 = out.v11 || {}, G.v11); add(out.v12 = out.v12 || {}, G.v12); add(out.v13 = out.v13 || {}, G.v13); add(out.v14 = out.v14 || {}, G.v14); add(out.v15 = out.v15 || {}, G.v15); add(out.v16 = out.v16 || {}, G.v16); add(out.v161 = out.v161 || {}, G.v161); add(out.v162 = out.v162 || {}, G.v162); add(out.v163 = out.v163 || {}, G.v163); add(out.v164 = out.v164 || {}, G.v164); add(out.v166 = out.v166 || {}, G.v166); G.v171.chk = []; add(out.v171 = out.v171 || {}, G.v171); add(out.v180 = out.v180 || {}, G.v180); add(out.v172 = out.v172 || {}, { ...G.v172, chk: [] }); G.v170.chk = []; add(out.v170 = out.v170 || {}, G.v170); out.v164.nm = Object.fromEntries((KNOW[MAP_ID].booms || []).concat(KNOW[MAP_ID].forms || []).map(b => [b.k, b.n])); }
   { const v = out.v10 || (out.v10 = {}); for (const k in G.v10) { const x = G.v10[k]; if (Array.isArray(x)) { v[k] = v[k] || x.map(() => 0); x.forEach((y, i) => v[k][i] += y); } else v[k] = (v[k] || 0) + x; } }
   out.stuck += G.stuck; out.turn = (out.turn || 0) + (G.turnBack || 0); out.duel.n += G.duel.n; out.duel.hw += G.duel.hw;
   for (const l of G.log) if (l.kind === 'trade') { const k = l.msg.split(' ').slice(1).join(' ').replace(/[ →].*$/, '').slice(0, 8); out.tradeLog[k] = (out.tradeLog[k] || 0) + 1; }
@@ -30,10 +30,10 @@ for (let s = S0; s < S0 + N; s++) {
     o.k += p.stats.k; o.d += p.stats.d; o.a += p.stats.a; o.dmg += p.stats.dmg; o.r += p.stats.rounds; o.hs += p.stats.hs; o.hits += p.stats.hits; o.fk += p.stats.fk;
   }
 }
-out.ms = Date.now() - t0;
+out.ms = Date.now() - t0; out.dr = [DR.out, DR.sp];
 return out;
 `;
-const res = run(code + '\n' + harness, { S0, N, MAPID });
+const res = run(code + '\n' + duelrec.code + harness, { S0, N, MAPID });
 const R = res.rounds;
 const pct = (n, d) => (100 * n / Math.max(1, d)).toFixed(1) + '%';
 console.log('比赛', res.matches.map(m => `#${m.seed} ${m.score.join(':')}`).join('  '));
@@ -161,3 +161,5 @@ console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回�
 { const v = res.v10, M = res.matches.length, ex = v.expo, en = ex.reduce((a, b) => a + b, 0);
   console.log(`v10 首次看到敌人准星在位 移动方 ${pct(v.movOn, v.movN)}（${v.movN}） 站定方 ${pct(v.holdOn, v.holdN)}（${v.holdN}）  阵亡时枪线 0:${pct(ex[0], en)} 1:${pct(ex[1], en)} 2:${pct(ex[2], en)} 3+:${pct(ex[3], en)}  一打多 击杀 ${v.multiK} 阵亡 ${v.multiD}`);
   console.log(`v10 预瞄 平滑 ${v.smooth} 分段 ${v.seg}（停顿 ${v.segStop}） 大拉补枪 ${v.swing}  拆枪线 ${v.split}（拆开 ${v.splitOK}）  每场耗时 ${(res.ms / M / 1000).toFixed(1)}s`); }
+console.log(duelrec.show(...res.dr));
+{ const v = res.v180; console.log(`v18.0 点射 ${v.tap} 发、压枪 ${v.spray} 发，横移 ${v.strafe} 次（没地方横移 ${v.noStr}）`); }

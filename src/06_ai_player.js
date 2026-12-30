@@ -460,6 +460,7 @@ function playerUpdate(p) {
     }
     if (p.defusing && !defuseCommit(p)) stopDefuse(p);
     const nVis = visibleEnemyCount(p);
+    let gp = null; // v18 这一下是点射、横移还是压枪
     // v14.3 换到一半看见人：弹匣里还有子弹就切回来先打，枪要重新端稳
     if (p.reloadUntil && !p.dry && p.mag >= (w.type === 'sniper' ? 1 : 5) && p.reloadUntil - now > 0.4) { p.reloadUntil = 0; p.nextShot = Math.max(p.nextShot, now + 0.25); G.v14.rlStop++; }
     const reloading = p.reloadUntil > 0 || p.dry;
@@ -505,17 +506,14 @@ function playerUpdate(p) {
           }
         }
         if (p.split && !p.split.done) { moveTo = p.split.q; mode = 'run'; p.intent = p.split.out ? '退出枪线，准备单拉' : `拆枪线 · 单打 ${tgt.name}`; }
-        else p.intent = `交火 ${tgt.name}`;
+        else { gp = gunPlan(p, tgt); if (gp.move) { moveTo = gp.move; mode = 'run'; } p.intent = `${gp.say} ${tgt.name}`; }
       }
     }
     const sp = p.spot[tgt.id];
     // v15.7 正在下包、拆包：两只手都占着，想开枪先停手
     if (!p.planting && !p.defusing && !reloading && now >= sp.ready && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
       Math.abs(adiff(p.aim, wantAim)) < 0.16 && !(moveTo && w.type === 'sniper')) {
-      const d = D(p, tgt);
-      const burstPause = (w.type === 'rifle' && d > 16 && p.spray >= 3 && now - p.lastShotT < 0.32) ||
-        (w.type === 'smg' && d > 12 && p.spray >= 5 && now - p.lastShotT < 0.3);
-      if (!burstPause) fire(p, tgt);
+      if (!gp || !gp.wait) { fire(p, tgt); gunShot(p); }
     }
   } else {
     // ---- 非交火 ----
@@ -704,7 +702,7 @@ function playerUpdate(p) {
     G.v7.covN++; if (coverScore(p.x | 0, p.y | 0) >= 1) G.v7.covY++;
   }
   // 脚步声：跑动有声，静步无声
-  if (p.speed > RULES.walkSpeed + 0.3 && !p.jig) { // 掩体边横移一两步不算脚步声
+  if (p.speed > RULES.walkSpeed + 0.3 && !p.jig && !strafing(p)) { // 掩体边横移一两步不算脚步声
     p.stepT += DT;
     if (p.stepT > 0.33) {
       p.stepT = 0; p.ringN = (p.ringN || 0) + 1;

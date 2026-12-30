@@ -25,7 +25,7 @@ function resetPlayer(p, pos, facing) {
     utilReq: [], planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, dashUntil: 0,
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, putW: null, putT: -99, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
-    stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, hush: null, jiggle: null, pkBurn: null, nextJig: 0, impatientUntil: 0, quiet: false,
+    stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, hush: null, jiggle: null, gun: null, pkBurn: null, nextJig: 0, impatientUntil: 0, quiet: false,
     split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false, waitGrp: 0, dealt: 0, duel: null, up: null, climb: null, z: 0, upT: -9, pcT: -9, tuck: null, shotN: 0, cutT: 0, chaseK: null, burn: null, zxN: 0, zxT: -9, pairUntil: 0, hkT: -9, hkK: null,
   });
 }
@@ -180,15 +180,17 @@ function aimSkill(p, t) {
   let ws = 0;
   if (p.speed < 0.3) ws = !sp ? 0.45 : sp.kind === 'hold' ? 1 : sp.kind === 'peek' ? 0.15 : 0.45;
   if (t.speed > 1.5) ws *= 0.5;
+  if (p.gun && p.gun.cyc && G.time - p.gun.last < 1.2) ws = Math.min(ws, 0.35); // v18 摆射过了，就不再是架好的枪
   return (p.st.aimS * ws + p.st.aimD * (1 - ws)) / 100;
 }
 function hitChance(p, t, d, w) {
   const a = aimSkill(p, t);
   let pc = w.acc * (0.3 + 0.7 * a);
   pc *= 1 / (1 + Math.pow(d / (w.eff * (0.75 + 0.5 * a)), 2));
-  if (p.spray > 0) pc /= 1 + p.spray * w.recoil * (1.25 - a);
+  if (p.spray > 0) pc /= 1 + sprayUp(p.spray, a) * w.recoil * (1.25 - a) * clamp(d / 16, 0.9, 1.25); // v18 远了更难压
   if (p.speed > 2.4) pc *= w.runPen; else if (p.speed > 0.6) pc *= 0.55 + 0.45 * w.runPen;
-  if (t.speed > 2.4) pc *= 0.9;
+  if (strafing(t)) pc *= 0.5 + 0.35 * p.st.aimD / 100; // v18 横移急停的人难打，动态瞄准好的跟得上
+  else if (t.speed > 2.4) pc *= 0.9;
   if (t.jiggle && G.time < t.jiggle.until) pc *= 0.45; // 小拉：一闪而过很难打中
   if (t.dashUntil > G.time) pc *= 0.6;
   if (coverBetween(p, t)) pc *= 0.8; // v14 软掩体：只是稍微难打一点
