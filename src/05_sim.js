@@ -542,6 +542,9 @@ function inMolly(p) {
   for (const m of G.mollies) if (D(p, m) < m.r) return m;
   return null;
 }
+// v18.5 自己队的伤害道具打自己人只有一半伤害（用户定的）。火每秒烧多少血只看这里
+const FF_UTIL = 0.5;
+const burnDps = (m, team) => UTIL.molly.dps * (m.team === team ? FF_UTIL : 1);
 function utilStep() {
   // 投掷物落地
   for (let i = G.projs.length - 1; i >= 0; i--) {
@@ -559,8 +562,10 @@ function utilStep() {
     if (G.phase !== 'live') continue; // v18.2 回合打完大家都不动了，不再烧人
     for (const p of G.players) {
       if (!p.alive || D(p, m) >= m.r) continue;
-      if (p.team === m.team) { const V = G.v182; V.dmg += UTIL.molly.dps * DT; if (p.ffM !== m) { p.ffM = m; V.n++; } if (p.hp + p.armor <= UTIL.molly.dps * DT) { V.die++; log(`${p.name} 被${p.id === m.owner ? '自己' : '队友 ' + byId(m.owner).name + ' '}的燃烧弹烧死`, 'kill', p.team); } }
-      damage(p, UTIL.molly.dps * DT, byId(m.owner), false, '燃烧');
+      const hp = burnDps(m, p.team) * DT;
+      if (p.mollyOut && p.mollyOut.esc && G.time - p.mollyOut.l < 0.2) { G.v185.dmg += hp; if (p.hp + p.armor <= hp) G.v185.die++; }
+      if (p.team === m.team) { const V = G.v182; V.dmg += hp; if (p.ffM !== m) { p.ffM = m; V.n++; } if (p.hp + p.armor <= hp) { V.die++; log(`${p.name} 被${p.id === m.owner ? '自己' : '队友 ' + byId(m.owner).name + ' '}的燃烧弹烧死`, 'kill', p.team); } }
+      damage(p, hp, byId(m.owner), false, '燃烧');
     }
   }
   if (ch) { G.mollies = G.mollies.filter(m => !m.dead); updatePenalty(); }

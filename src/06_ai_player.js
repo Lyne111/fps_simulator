@@ -141,11 +141,11 @@ function stepMove(p, pos, speed) {
     const m = dn < 0.7 && p.path[1], dm = m ? Math.max(0.01, D(n, m)) : 0, k = m ? Math.min(1, (0.7 - dn) / dm) : 0;
     const ahead = m ? P(lerp(n.x, m.x, k), lerp(n.y, m.y, k)) : P(p.x + (n.x - p.x) * Math.min(1, 0.7 / dn), p.y + (n.y - p.y) * Math.min(1, 0.7 / dn));
     // v13.6 刚从这团火里躲出来：烧完之前边上半格也不再踩，免得一进一退
-    const mo = p.mollyOut && G.mollies.includes(p.mollyOut.m) ? p.mollyOut.m : null;
+    const mo = p.mollyOut && p.mollyOut.ms.filter(o => G.mollies.includes(o)).sort((a, b) => D(a, p) - a.r - D(b, p) + b.r)[0];
     if (inMolly({ x: ahead.x, y: ahead.y, team: p.team }) || inMolly({ x: n.x, y: n.y, team: p.team }) && dn < 0.7 || mo && D(ahead, mo) < mo.r + 0.4 && D(ahead, mo) < D(p, mo)) { p.waitSmokeT = G.time; p.intent = '等燃烧烧完'; return true; }
   }
   // 尊重烟：路线要进敌方烟、又没理由穿烟 → 在烟边停下等
-  if (!smokeOK(p) && !enemySmokeAt(p.x, p.y, p.team)) {
+  if (!smokeOK(p) && !enemySmokeAt(p.x, p.y, p.team) && !(inMolly(p) && !mollyUrgent(p))) { // v18.5 正从火里往外跑的，不停在火里等烟散
     const n = p.path[0];
     const ahead = P(p.x + (n.x - p.x) * Math.min(1, 0.8 / Math.max(0.01, D(p, n))), p.y + (n.y - p.y) * Math.min(1, 0.8 / Math.max(0.01, D(p, n))));
     if (enemySmokeAt(ahead.x, ahead.y, p.team)) { p.waitSmokeT = G.time; p.intent = '等烟散'; return true; }
@@ -535,12 +535,7 @@ function playerUpdate(p) {
     if (p.defusing && molly && !defuseCommit(p)) stopDefuse(p);
     if (!p.planting && !p.defusing) {
       if (molly && !mollyUrgent(p)) { // 时间来不及了：血够就直接踩过去
-        const a = ang(molly, p);
-        let q = P(molly.x + Math.cos(a) * (molly.r + 1.2), molly.y + Math.sin(a) * (molly.r + 1.2));
-        if (!walkP(q.x, q.y)) q = p.trail.length ? p.trail[0] : q;
-        // 选好往哪边躲就躲到底，不左右摇摆
-        if (p.mollyOut && p.mollyOut.m === molly && G.time - p.mollyOut.t < 2) q = p.mollyOut.q; else p.mollyOut = { m: molly, q, t: G.time };
-        moveTo = q; mode = 'run'; p.intent = '躲避燃烧';
+        moveTo = escapeFire(p, molly); mode = 'run'; p.intent = '躲避燃烧';
       } else if (blind) {
         p.intent = '被闪，往掩体挪';
         const c = p.blindCover;

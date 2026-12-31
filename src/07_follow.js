@@ -58,12 +58,65 @@ const FIRE_STOP = 1.5;     // 点里还没有队友时，在火边最多停这�
 const FIRE_CLIP = 1;       // 换下包点时，路上最多擦这么长的火边
 const fireGoing = p => G.time < (p.fireGo || 0);
 const pushing = p => following(p) || fireGoing(p) || goingIn(p); // 正在往里冲：不停下来备战、不分段、不静步
-// 直着走过去要掉多少血
+// 直着走过去要掉多少血（hp）、在火里待多久（t）
 function fireCost(p, pos) {
   const t = NAV_TEAM; NAV_FIRE = false; NAV_TEAM = -1;
   const path = findPath(p, pos) || [];
   NAV_FIRE = true; NAV_TEAM = t;
-  return fireLen(p, path) / RULES.runSpeed * UTIL.molly.dps;
+  return fireBurn(p, path);
+}
+// v18.5 沿这条路跑：几团火叠着就一起烧，自己队的火只烧一半，跑到时已经灭了的不算
+function fireBurn(p, path) {
+  let hp = 0, t = 0, run = 0, c = p;
+  for (const q of path) {
+    const k = Math.max(1, Math.ceil(D(c, q) / 0.3)), l = D(c, q) / k / RULES.runSpeed;
+    for (let i = 1; i <= k; i++) {
+      const x = lerp(c.x, q.x, i / k), y = lerp(c.y, q.y, i / k); run += l;
+      let d = 0; for (const m of G.mollies) if (G.time + run < m.t1 && D2(x, y, m.x, m.y) < m.r) d += burnDps(m, p.team);
+      if (d) { hp += d * l; t += l; }
+    }
+    c = q;
+  }
+  return { hp, t };
+}
+// ---- v18.5 从火里跑出去：所有的火一起看，走最短的、能活着出去的路，选好就不换（来了新的火才重算）----
+// （以前只看脚下这一团，两团火挨着时会在中间来回掉头，直到烧死）
+const FIRE_EDGE = 0.6; // 出口离每团火的边至少这么远
+function escapeFire(p, m) {
+  const o = p.mollyOut;
+  if (o && o.esc && G.time - o.l < 0.5 && G.mollies.every(f => o.all.includes(f)) && G.time - o.t < 4 && D(p, o.q) > 0.15) { o.l = G.time; return o.q; }
+  const e = fireExit(p), ms = G.mollies.filter(f => D(f, p) < f.r + 1.5);
+  const q = e ? e.path[e.path.length - 1] : p.trail.length ? p.trail[0] : P(p.x, p.y);
+  if (!(o && o.esc && G.time - o.l < 0.5)) { G.v185.n++; if (ms.length > 1) { G.v185.two++; log(`${p.name} 被 ${ms.length} 团火夹住 → 挑最近的出口跑出去`, 'util', p.team); } }
+  if (!e) G.v185.stuck++;
+  p.mollyOut = { m, ms, all: G.mollies.slice(), q, t: G.time, l: G.time, esc: true };
+  if (e) { p.path = e.path.slice(); p.pathGoal = P(q.x, q.y); p.pathT = G.time; } // 就走算好的这条，不再重新找路
+  return q;
+}
+function fireExit(p) {
+  const [sx, sy] = nearestWalk(p.x, p.y), s = sy * MW + sx, dist = new Map([[s, 0]]), par = new Map(), Q = [[s]], C = [];
+  for (let b = 0; b < Q.length && b < 26 && C.length < 16; b++) for (const u of Q[b] || []) { // 按路程分桶，每桶 0.5 格
+    const d = dist.get(u), x = u % MW, y = (u / MW) | 0;
+    if (((d * 2) | 0) !== b) continue;
+    if (G.mollies.every(f => D2(x + 0.5, y + 0.5, f.x, f.y) >= f.r + FIRE_EDGE)) { C.push(u); continue; }
+    for (const [dx, dy, c] of N8) {
+      if (!walk(x + dx, y + dy) || dx && dy && !(walk(x + dx, y) && walk(x, y + dy))) continue;
+      const v = u + dy * MW + dx, nd = d + c;
+      if (nd < (dist.has(v) ? dist.get(v) : 1e9) - 1e-6) { dist.set(v, nd); par.set(v, u); const j = (nd * 2) | 0; (Q[j] = Q[j] || []).push(v); }
+    }
+  }
+  let best = null;
+  for (const u of new Set(C)) {
+    const L = []; for (let i = u; i !== undefined && i !== s; i = par.get(i)) L.push(P(i % MW + 0.5, ((i / MW) | 0) + 0.5));
+    if (!L.length) L.push(P(sx + 0.5, sy + 0.5));
+    L.reverse();
+    const path = []; let c = p;
+    for (let i = 0; i < L.length;) { let j = L.length - 1; while (j > i && !bodyFits(c, L[j])) j--; path.push(L[j]); c = L[j]; i = j + 1; } // 拉直
+    const b = fireBurn(p, path), q = path[path.length - 1], live = b.hp < p.hp + p.armor;
+    const len = pathLen(p, path) + (enemySmokeAt(q.x, q.y, p.team) ? 2 : 0), sc = live ? len : 1000 + b.hp; // 怎么走都活不成：挑掉血最少的
+    if (!best || sc < best.sc) best = { path, sc };
+  }
+  return best;
 }
 function fireLen(p, path) {
   let n = 0, c = p;
@@ -125,11 +178,11 @@ function fireTick(br, team, ps) {
       if (now - w.t0 < FIRE_STOP) continue;
     }
     // v15.2 每次重新算：火越烧越短，要掉的血越来越少（踩到一半就灭了的只算到灭）
-    const goal = bk ? bk.pos : T.pos, c = Math.min(fireCost(p, goal), left * UTIL.molly.dps);
-    if (!isCarrier(p) && !watched && p.hp > 40 && p.hp + p.armor - c >= FIRE_LEFT) { // 背包的人不为抢节奏踩火
+    const goal = bk ? bk.pos : T.pos, c = fireCost(p, goal);
+    if (!isCarrier(p) && !watched && p.hp > 40 && p.hp + p.armor - c.hp >= FIRE_LEFT) { // 背包的人不为抢节奏踩火
       if (bk) fireBack(br, team, p);
       m.goT = now; G.v15.fiGo++;
-      p.fireGo = now + c / UTIL.molly.dps + 1; p.mollyOut = null; p.pathT = -9;
+      p.fireGo = now + c.t + 1; p.mollyOut = null; p.pathT = -9;
       if (!m.log) { m.log = true; log(`${p.name} 前面的火还要烧 ${Math.ceil(left)} 秒，${pick ? '附近没人看着包' : mate ? '队友已经在点里了' : '不能一直等'}，血够，直接踩过去`, 'call', team); sayOnce(team, p, pick ? '我踩火去捡' : '我踩火进', 'self', 'fire', 6); }
       continue;
     }
