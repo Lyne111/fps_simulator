@@ -83,7 +83,8 @@ function nextHoldSpot(p, b) {
   const mates = G.players.filter(m => m.alive && m.team === team && m !== p && m.task).map(m => m.task.pos);
   const ok = cands.filter(c => walkP(c.x, c.y) && D(c, p) > 2.5 && D(c, b.at) > 2.5 && !isBurnedSpot(team, c) && mates.every(u => D(u, c) > 2)
     && losGrid(c.x, c.y, obj.x, obj.y) && (!losGrid(c.x, c.y, e.x, e.y) || Math.abs(adiff(ang(e, c), ang(e, b.at))) >= 0.6));
-  const sc = c => Math.min(D(c, e), 20) * 0.12 + Math.min(coverScore(c.x | 0, c.y | 0), 3) * 0.35 - travelDist(p, c) * 0.1 + (c.kind === 'off' ? 0 : 0.2);
+  const low = lowFar(p, b.by, LOW_FAR); // v18.3 拿短枪、对面是长枪：换到离他要来的地方近一点的
+  const sc = c => (low ? -Math.abs(D(c, e) - 8) : Math.min(D(c, e), 20)) * 0.12 + Math.min(coverScore(c.x | 0, c.y | 0), 3) * 0.35 - travelDist(p, c) * 0.1 + (c.kind === 'off' ? 0 : 0.2);
   ok.sort((a, b2) => sc(b2) - sc(a));
   const foes = contactsOf(team, 4);
   for (const c of ok.slice(0, 5)) {
@@ -113,7 +114,7 @@ function holdTick(team) {
     if (!r) { G.v12.zxFail++; p.zxT = G.time; continue; }
     const { c, e, site } = r;
     (G.burned[team] = G.burned[team] || []).push({ x: b.at.x, y: b.at.y, t: G.time });
-    p.zxN = (p.zxN || 0) + 1; p.zxT = G.time; p.burn = null; G.v12.zx++;
+    p.zxN = (p.zxN || 0) + 1; p.zxT = G.time; p.burn = null; G.v12.zx++; if (lowFar(p, b.by, LOW_FAR)) G.v183.lowMv++;
     const near = D(p, e) < 12;
     setTask(p, goTask(c, e, team === G.atk ? '周旋 · 换枪位（守包）' : '周旋 · 换枪位', near ? 'walk' : 'run', { hold: true, ent: c.ent, quiet: near, quietR: 12 }));
     log(`${p.name} 位置暴露了，不再原地拉，${near ? '静步' : ''}换到 ${zoneName(c.x, c.y)} 的${c.kind === 'off' ? '非预瞄位' : '预瞄位'}继续架`, 'call', team);

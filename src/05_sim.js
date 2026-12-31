@@ -22,7 +22,7 @@ function resetPlayer(p, pos, facing) {
   Object.assign(p, {
     x: pos.x, y: pos.y, aim: facing, alive: true, hp: 100, util: { ...ROLES[p.role].util },
     task: null, path: null, pathGoal: null, pathT: -9, spot: {}, tgtId: -1, lastEnemy: null, trade: null, chase: null,
-    utilReq: [], planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, dashUntil: 0,
+    utilReq: [], planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, tagT: 0, dashUntil: 0,
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, putW: null, putT: -99, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
     stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, hush: null, jiggle: null, gun: null, pkBurn: null, nextJig: 0, impatientUntil: 0, quiet: false,
@@ -188,7 +188,8 @@ function hitChance(p, t, d, w) {
   let pc = w.acc * (0.3 + 0.7 * a);
   pc *= 1 / (1 + Math.pow(d / (w.eff * (0.75 + 0.5 * a)), 2));
   if (p.spray > 0) pc /= 1 + sprayUp(p.spray, a) * w.recoil * (1.25 - a) * clamp(d / 16, 0.9, 1.25); // v18 远了更难压
-  if (p.speed > 2.4) pc *= w.runPen; else if (p.speed > 0.6) pc *= 0.55 + 0.45 * w.runPen;
+  const sp = p.speed / tagMul(p); // v18.3 挨枪变慢的人还是在跑，不能因为慢了反而打得准
+  if (sp > 2.4) pc *= w.runPen; else if (sp > 0.6) pc *= 0.55 + 0.45 * w.runPen;
   if (strafing(t)) pc *= 0.5 + 0.35 * p.st.aimD / 100; // v18 横移急停的人难打，动态瞄准好的跟得上
   else if (t.speed > 2.4) pc *= 0.9;
   if (t.jiggle && G.time < t.jiggle.until) pc *= 0.45; // 小拉：一闪而过很难打中
@@ -235,7 +236,7 @@ function fire(p, t) {
     let dmg = head ? w.head : ho ? Math.round(w.body * PIERCE[w.type]) : w.body;
     if (ho) { G.v161[head ? 'hs' : 'box']++; t.hoHit = head ? '爆头' : '穿箱子'; } else if (t.up) t.hoHit = '全身';
     if (d > w.eff * 1.2) dmg = Math.round(dmg * w.falloff);
-    p.stats.hits++; if (head) p.stats.hs++;
+    p.stats.hits++; if (head) p.stats.hs++; tagged(t);
     damage(t, dmg, p, head, w.name);
   } else {
     const off = rr(0.6, 1.8) * (rng() < 0.5 ? -1 : 1), a = ang(p, t) + Math.PI / 2;
@@ -274,7 +275,7 @@ function fireBlind(p, c) {
     const d = D(p, e);
     hit = rng() < hitChance(p, e, d, w) * (bomb ? SPAM_HIT : 0.2); // 包的位置是确定的，比听脚步猜的准
     const body = headOnly(p, e) ? Math.round(w.body * PIERCE[w.type]) : w.body;
-    if (hit) { e.smokeShotT = G.time; p.stats.hits++; damage(e, d > w.eff * 1.2 ? Math.round(body * w.falloff) : body, p, false, w.name); }
+    if (hit) { e.smokeShotT = G.time; p.stats.hits++; tagged(e); damage(e, d > w.eff * 1.2 ? Math.round(body * w.falloff) : body, p, false, w.name); }
     if (hit && bomb) { G.v15.spHit++; if (!e.alive) G.v15.spKill++; else if (e.defusing) defuseHurt(e, P(p.x, p.y)); }
   }
   const off = rr(-1.2, 1.2), a = ang(p, c) + Math.PI / 2;

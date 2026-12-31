@@ -173,7 +173,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
 <div id="app">
   <header>
     <div class="ts" id="tsL"></div>
-    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v18.2</div></div>
+    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v18.3</div></div>
     <div class="ts r" id="tsR"></div>
   </header>
   <main>
@@ -2199,7 +2199,7 @@ function resetPlayer(p, pos, facing) {
   Object.assign(p, {
     x: pos.x, y: pos.y, aim: facing, alive: true, hp: 100, util: { ...ROLES[p.role].util },
     task: null, path: null, pathGoal: null, pathT: -9, spot: {}, tgtId: -1, lastEnemy: null, trade: null, chase: null,
-    utilReq: [], planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, dashUntil: 0,
+    utilReq: [], planting: false, plantProg: 0, defusing: false, blindUntil: 0, slowUntil: 0, tagT: 0, dashUntil: 0,
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, putW: null, putT: -99, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
     stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, hush: null, jiggle: null, gun: null, pkBurn: null, nextJig: 0, impatientUntil: 0, quiet: false,
@@ -2365,7 +2365,8 @@ function hitChance(p, t, d, w) {
   let pc = w.acc * (0.3 + 0.7 * a);
   pc *= 1 / (1 + Math.pow(d / (w.eff * (0.75 + 0.5 * a)), 2));
   if (p.spray > 0) pc /= 1 + sprayUp(p.spray, a) * w.recoil * (1.25 - a) * clamp(d / 16, 0.9, 1.25); // v18 远了更难压
-  if (p.speed > 2.4) pc *= w.runPen; else if (p.speed > 0.6) pc *= 0.55 + 0.45 * w.runPen;
+  const sp = p.speed / tagMul(p); // v18.3 挨枪变慢的人还是在跑，不能因为慢了反而打得准
+  if (sp > 2.4) pc *= w.runPen; else if (sp > 0.6) pc *= 0.55 + 0.45 * w.runPen;
   if (strafing(t)) pc *= 0.5 + 0.35 * p.st.aimD / 100; // v18 横移急停的人难打，动态瞄准好的跟得上
   else if (t.speed > 2.4) pc *= 0.9;
   if (t.jiggle && G.time < t.jiggle.until) pc *= 0.45; // 小拉：一闪而过很难打中
@@ -2412,7 +2413,7 @@ function fire(p, t) {
     let dmg = head ? w.head : ho ? Math.round(w.body * PIERCE[w.type]) : w.body;
     if (ho) { G.v161[head ? 'hs' : 'box']++; t.hoHit = head ? '爆头' : '穿箱子'; } else if (t.up) t.hoHit = '全身';
     if (d > w.eff * 1.2) dmg = Math.round(dmg * w.falloff);
-    p.stats.hits++; if (head) p.stats.hs++;
+    p.stats.hits++; if (head) p.stats.hs++; tagged(t);
     damage(t, dmg, p, head, w.name);
   } else {
     const off = rr(0.6, 1.8) * (rng() < 0.5 ? -1 : 1), a = ang(p, t) + Math.PI / 2;
@@ -2451,7 +2452,7 @@ function fireBlind(p, c) {
     const d = D(p, e);
     hit = rng() < hitChance(p, e, d, w) * (bomb ? SPAM_HIT : 0.2); // 包的位置是确定的，比听脚步猜的准
     const body = headOnly(p, e) ? Math.round(w.body * PIERCE[w.type]) : w.body;
-    if (hit) { e.smokeShotT = G.time; p.stats.hits++; damage(e, d > w.eff * 1.2 ? Math.round(body * w.falloff) : body, p, false, w.name); }
+    if (hit) { e.smokeShotT = G.time; p.stats.hits++; tagged(e); damage(e, d > w.eff * 1.2 ? Math.round(body * w.falloff) : body, p, false, w.name); }
     if (hit && bomb) { G.v15.spHit++; if (!e.alive) G.v15.spKill++; else if (e.defusing) defuseHurt(e, P(p.x, p.y)); }
   }
   const off = rr(-1.2, 1.2), a = ang(p, c) + Math.PI / 2;
@@ -3358,7 +3359,8 @@ function fireOnPath(p, path) {
   return mo;
 }
 function ensurePath(p, pos) {
-  if (!p.pathGoal || D(p.pathGoal, pos) > 0.6 || G.time - p.pathT > 5 || !p.path) {
+  // v18.3 上一个目的地走到了、新的又离得很近（退回掩体常常只挪半格）：也要重新找路，不然会站着不动
+  if (!p.pathGoal || D(p.pathGoal, pos) > 0.6 || G.time - p.pathT > 5 || !p.path || (!p.path.length && D(p, pos) > 0.12 && D(p.pathGoal, pos) > 0.05)) {
     const expW = p.team !== G.atk && G.spike.state !== 'planted' ? 2.5 : 0;
     const same = p.path && p.path.length && p.pathGoal && D(p.pathGoal, pos) <= 0.6 ? p.path : null; // 目标没变，只是定时重算
     NAV_TEAM = smokeOK(p) ? -1 : p.team;
@@ -3499,7 +3501,7 @@ function retreatPoint(p, tgt) {
 function moveSpeed(p, mode) {
   let s = mode === 'walk' ? RULES.walkSpeed : RULES.runSpeed;
   if (G.time < p.dashUntil) s *= UTIL.dash.mult;
-  if (G.time < p.slowUntil) s *= 0.45;
+  s *= Math.min(G.time < p.slowUntil ? 0.45 : 1, tagMul(p)); // v18.3 挨枪变慢
   if (p.weapon === 'longbow') s *= 0.92;
   if (G.time < p.throwUntil) s *= 0.5;
   return s;
@@ -3756,6 +3758,7 @@ function playerUpdate(p) {
     if (p.defusing && !defuseCommit(p)) stopDefuse(p);
     const nVis = visibleEnemyCount(p);
     let gp = null; // v18 这一下是点射、横移还是压枪
+    let back = false; // v18.3 这一下是在往后退
     // v14.3 换到一半看见人：弹匣里还有子弹就切回来先打，枪要重新端稳
     if (p.reloadUntil && !p.dry && p.mag >= (w.type === 'sniper' ? 1 : 5) && p.reloadUntil - now > 0.4) { p.reloadUntil = 0; p.nextShot = Math.max(p.nextShot, now + 0.25); G.v14.rlStop++; }
     const reloading = p.reloadUntil > 0 || p.dry;
@@ -3766,16 +3769,16 @@ function playerUpdate(p) {
       } else if (reloading || (p.hp < 35 && nVis >= 2)) {
         moveTo = stallBack(p, tgt) || retreatPoint(p, tgt); mode = 'run';
         if (p.stall) p.stall.mv = -99; // 退出来以后马上另选看不到的位置，不再走回原来的地方
-        p.intent = p.dry ? '没子弹撤退' : reloading ? '换弹撤退' : '残血撤退';
+        back = !reloading; p.intent = p.dry ? '没子弹撤退' : reloading ? '换弹撤退' : '残血撤退';
       } else if (stallBack(p, tgt)) {
-        moveTo = p.stall.back; mode = 'run'; p.intent = '别对，退出视线';
+        moveTo = p.stall.back; mode = 'run'; back = true; p.intent = '别对，退出视线';
       } else if (p.jig && peekHides(p, tgt)) {
         moveTo = peekSeen(p, tgt); mode = 'run'; // 报点然后缩回，不硬对枪
       } else if (now < p.dashUntil && p.task && p.task.entry) {
         moveTo = p.task.pos; mode = 'run';
         p.intent = '疾冲进点';
       } else if (dm) {
-        moveTo = dm; mode = 'run'; p.split = null;
+        moveTo = dm; mode = 'run'; p.split = null; back = true;
         p.intent = p.duel.call === 'out' ? `脱离 · ${p.duel.why}` : '打一下就收，回掩体';
       } else {
         // 一打多：能看到我的枪线 ≥ 2 条 → 挪到只剩当前目标能看到我的位置（或先退出所有枪线）
@@ -3804,11 +3807,12 @@ function playerUpdate(p) {
         else { gp = gunPlan(p, tgt); if (gp.move) { moveTo = gp.move; mode = 'run'; } p.intent = `${gp.say} ${tgt.name}`; }
       }
     }
+    if (back && moveTo && standFight(p, tgt, moveTo)) { gp = gunPlan(p, tgt); moveTo = gp.move || null; p.intent = `退不掉，急停还手 ${tgt.name}`; }
     const sp = p.spot[tgt.id];
     // v15.7 正在下包、拆包：两只手都占着，想开枪先停手
     if (!p.planting && !p.defusing && !reloading && now >= sp.ready && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
       Math.abs(adiff(p.aim, wantAim)) < 0.16 && !(moveTo && w.type === 'sniper')) {
-      if (!gp || !gp.wait) { fire(p, tgt); gunShot(p); }
+      if ((!gp || !gp.wait) && (moveTo && D(p, moveTo) > 0.15 || p.speed > 0.6 ? runGun(p, tgt) : true)) { fire(p, tgt); gunShot(p); } // v18.3 停稳了才打
     }
   } else {
     // ---- 非交火 ----
@@ -7105,6 +7109,10 @@ const mateHolds = (p, site) => alive(p.team).filter(q => q !== p && G.brains[p.t
 const coversSpot = (q, h) => D(q, h) < 18 && tradeAngle(q, h) <= 2.5;
 
 // 现在该站前点还是后点；返回 [类别, 原因]
+// v18.3 短枪（手枪、冲锋枪）隔着 LOW_FAR 格以上打不过长枪。敌人拿什么枪只凭看到过的
+const LOW_FAR = 14;
+const isLow = w => ['pistol', 'smg'].includes(WEAPONS[w].type);
+const lowFar = (p, id, d) => { const w = G.seenW[p.team][id]; return d >= LOW_FAR && isLow(p.weapon) && !!w && !isLow(w); };
 function wantTier(p, site) {
   const team = p.team, nA = alive(team).length, nE = alive(1 - team).length;
   const mates = site === 'mid' ? [] : alive(team).filter(q => q !== p && G.brains[team].area[q.id] === site);
@@ -7124,6 +7132,10 @@ function tierList(p, site, list) {
   const ok = list.filter(h => !isBurnedSpot(p.team, h)), L = ok.length ? ok : list;
   const of = t => L.filter(h => h.tier === t), want = wantTier(p, site)[0];
   let out = of(want);
+  if (isLow(p.weapon) && G.round % RULES.halfRounds !== 1 && site !== 'mid') { // v18.3 拿短枪的站离入口近的（手枪局大家都是短枪，不用）
+    const c = out.filter(h => h.ent && D(h, SITES[site].entries[h.ent].choke) < LOW_FAR - 2);
+    if (c.length) out = c;
+  }
   if (want === 'front' && site !== 'mid') { // 前点必须补得到：队友都定了位置就看他们，没定就看有没有后点能补
     const ms = alive(p.team).filter(q => q !== p && G.brains[p.team].area[q.id] === site), th = mateHolds(p, site).filter(q => taskHold(q, site));
     const eyes = th.length === ms.length ? th.map(q => q.task.pos) : allOf(site).filter(h => h.tier === 'back');
@@ -7321,7 +7333,7 @@ const watchersOf = p => G.players.filter(e => e.alive && e.team !== p.team && p.
 function tuckSpot(p, eyes) {
   if (p.up) return eyes.some(e => losGrid(p.up.foot.x, p.up.foot.y, e.x, e.y)) ? null : p.up.foot; // v16.1 往下一蹲就在箱子后面
   for (const r of [0.6, 0.9, 1.3, 1.7, 2.1]) {
-    if (r > OUT_T * RULES.runSpeed + 0.1) break;
+    if (r > runReach(p, OUT_T) + 0.1) break; // v18.3 刚挨枪的人跑不快
     let best = null, bs = -9;
     for (let i = 0; i < 16; i++) {
       const a = i / 16 * Math.PI * 2, q = P(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r);
@@ -7382,13 +7394,14 @@ function duelCall(p, e) {
   d.key = key;
   const set = (call, why) => { d.call = call; d.why = why; return d; };
   if (must) return set('fight', must);
-  const far = D(p, e), mine = WEAPONS[p.weapon].type, his = WEAPONS[e.weapon].type;
+  const far = D(p, e);
   const cov = far > 4 ? tuckSpot(p, [e, ...lineEnemies(p)]) : null;
   if (!cov) return set('fight', '缩不回去');
-  const small = mine === 'pistol' && (his === 'rifle' || his === 'sniper') && far > 18;
-  const out = ws.length >= 2 && !trade ? '被两个人看着' : !edge && headOnly(p, e) ? '他踩在矮墙上只露头' : small ? '手枪打不过远处的长枪' : hurt && onMe && !looksWeak(e) ? '残血被盯住' : '';
+  const small = !edge && lowFar(p, e.id, far); // v18.3
+  const out = ws.length >= 2 && !trade ? '被两个人看着' : small ? `手里是${WEAPONS[p.weapon].name}，他在 ${Math.round(far)} 格外拿${WEAPONS[e.weapon].name}` : hurt && onMe && !looksWeak(e) ? '残血被盯住' : '';
   let call = 'fight', why = edge || (trade ? '队友能补' : '');
   if (out) { call = 'out'; why = out; }
+  else if (!edge && headOnly(p, e)) { call = 'tap'; why = '他踩在矮墙上只露头'; } // v18.3 停下来打一下再收：光退不还手是白送
   else if (!edge && (!trade || long)) {
     if (hi) { // v18 这个 1v1 值得打
       why = W.why || '他落单，打得过'; G.v180.hi++;
@@ -7399,10 +7412,10 @@ function duelCall(p, e) {
   if (call === 'fight' && p.give && p.give.r === G.round && p.give.k === 'tap') { call = 'tap'; why = '贪一枪就走'; }
   // 纪律差的人会高估自己：明明该收还是接着打（判断失误，不是随机乱动）
   if (call !== 'fight' && rng() < (1 - discOf(p) / 100) * 0.4) { G.v14.greed++; return set('fight', '觉得自己打得过'); }
-  set(call, why); d.cov = cov;
+  set(call, why); d.cov = cov; d.low = small && call === 'out'; if (d.low) G.v183.low++;
   if (call === 'fight') return d;
   G.v14[call]++;
-  if (now - (p.duelLogT || -99) > 8) { p.duelLogT = now; log(`${p.name} 对上 ${e.name}：${why} → ${call === 'out' ? '先退回掩体，不硬打' : '打一下就收，不站着对射'}`, 'call', p.team); }
+  if (now - (p.duelLogT || -99) > 8) { p.duelLogT = now; log(`${p.name} 对上 ${e.name}：${why} → ${d.low ? '不接，退回掩体等他靠近' : call === 'out' ? '先退回掩体，不硬打' : '打一下就收，不站着对射'}`, 'call', p.team); }
   return d;
 }
 // 现在该不该往掩体里退；返回位置
@@ -7414,7 +7427,7 @@ function duelMove(p, e) {
   if (!d.cov || eyes.some(f => losGrid(d.cov.x, d.cov.y, f.x, f.y))) d.cov = tuckSpot(p, eyes);
   if (!d.cov) { d.call = 'fight'; d.why = '缩不回去'; return null; }
   // 缩回去以后停一会儿：架枪的人等周旋逻辑换枪位，不原地再拉
-  p.tuck = { q: d.cov, e: P(e.x, e.y), id: e.id, call: d.call, until: G.time + (p.task && p.task.hold ? 2 : 1.3), cut: false };
+  p.tuck = { q: d.cov, e: P(e.x, e.y), id: e.id, call: d.call, until: G.time + (d.low ? 3 : p.task && p.task.hold ? 2 : 1.3), cut: false };
   return d.cov;
 }
 // 缩回掩体以后：对方可能追过来，用自己的道具断后（一次）
@@ -7442,6 +7455,7 @@ function chaseWhy(p) {
   p.chaseK = L.t;
   if (carryCare(p)) return ''; // v15 背包的人不追
   if (isHurt(p)) return '';
+  if (lowFar(p, L.id, D(p, L))) return ''; // v18.3 短枪不追远处的长枪
   if (alive(p.team).length < alive(1 - p.team).length) { // v18 人少：他落单就换个角度再找他打，不等他回去
     if (!WANT_ON[0] || duelWant(p, e).v < WANT_HI || !isLone(contactsFor(p, 6), { id: e.id, x: L.x, y: L.y }, p.team)) return '';
     G.v180.again++; return '人少，抓他这个落单的';
@@ -8418,6 +8432,12 @@ const freeShot = (p, t, lead = 0) => {
 const CALM_T = 0.25;       // 第一枪时他至少还要这么久才能还手，才算明显先开枪；只快一点点不算，不然架枪的人占太多便宜
 const calmShot = (p, t) => !!(p.gun && p.gun.id === t.id && p.gun.calm) && freeShot(p, t); // 瞄得稳，直到他能还手
 const CALM = [0.3, 0.3]; // 瞄稳了打：没打中的那部分能补回几成 = 前一个 + 后一个 × 心态
+// v18.3 挨枪减速：被子弹打中后有一小会儿走得慢，再挨枪只重新计时、不叠加；疾冲时不受影响。准星不受影响（用户定的）
+const TAG_T = 0.4, TAG_SLOW = 0.5;
+const tagged = p => { p.tagT = G.time + TAG_T; G.v183.tag++; };
+const tagMul = p => G.time < (p.tagT || 0) && G.time >= p.dashUntil ? TAG_SLOW : 1;
+// 接下来 t 秒最多能跑多远
+const runReach = (p, t) => { const k = clamp((p.tagT || 0) - G.time, 0, t); return RULES.runSpeed * (k * TAG_SLOW + t - k); };
 // 连发第 s 发的枪口上抬：前 3 发越来越飘，之后被压回来，压得多稳看瞄准
 function sprayUp(s, a) {
   if (s <= 3) return s;
@@ -8461,6 +8481,25 @@ function gunPlan(p, e) {
   if (!q) { G.v180.noStr++; g.n = 0; g.cyc++; return { say }; } // 两边都没地方：接着压枪
   G.v180.strafe++; g.st = 'move'; g.q = q; g.until = now + 0.4; g.cyc++;
   return { move: q, wait: true, say: '横移 · 摆射' };
+}
+// v18.3 全速跑着不开枪，停稳了再打；只有贴得很近的冲锋枪、手枪可以边跑边打
+const RUN_GUN = { smg: 8, pistol: 5 };
+const runGun = (p, e) => { const ok = D(p, e) < (RUN_GUN[WEAPONS[p.weapon].type] || 0); if (ok) G.v183.run++; return ok; };
+// 正往掩体退的人：还要跑很久才躲得开、他又正看着我 → 急停还手，不背着身挨打。定了就打一阵，不来回转身
+const STAND_T = 0.5;
+function standFight(p, e, to) {
+  const now = G.time;
+  if (now < (p.standT || 0)) return true;
+  // 被墙角、队友挡住，退了 0.3 秒还在原地：别背着身站着（看位置，不看速度：每帧走一步又被推回来时速度不是 0）
+  const b = p.backP;
+  if (!b || now - b.l > 0.1 || D(p, b) > 0.3) p.backP = { x: p.x, y: p.y, t: now, l: now }; else b.l = now;
+  if (now - p.backP.t > 0.3) { p.backP = null; p.standT = now + 0.8; G.v183.turn++; return true; }
+  if (!(e.spot[p.id] && e.spot[p.id].vis) || now < e.blindUntil || e.reloadUntil > now || now < p.dashUntil) return false;
+  const d = D(p, to), far = runReach(p, STAND_T), n = Math.ceil(d / 0.3);
+  for (let i = 1; i <= n; i++) { const l = d * i / n; if (l > far) break; if (!losGrid(lerp(p.x, to.x, i / n), lerp(p.y, to.y, i / n), e.x, e.y)) return false; }
+  if (d <= far) return false;
+  p.standT = now + 0.8; G.v183.turn++;
+  return true;
 }
 function gunShot(p) {
   const g = p.gun; if (!g) return;
@@ -8552,7 +8591,8 @@ function nextHoldSpot(p, b) {
   const mates = G.players.filter(m => m.alive && m.team === team && m !== p && m.task).map(m => m.task.pos);
   const ok = cands.filter(c => walkP(c.x, c.y) && D(c, p) > 2.5 && D(c, b.at) > 2.5 && !isBurnedSpot(team, c) && mates.every(u => D(u, c) > 2)
     && losGrid(c.x, c.y, obj.x, obj.y) && (!losGrid(c.x, c.y, e.x, e.y) || Math.abs(adiff(ang(e, c), ang(e, b.at))) >= 0.6));
-  const sc = c => Math.min(D(c, e), 20) * 0.12 + Math.min(coverScore(c.x | 0, c.y | 0), 3) * 0.35 - travelDist(p, c) * 0.1 + (c.kind === 'off' ? 0 : 0.2);
+  const low = lowFar(p, b.by, LOW_FAR); // v18.3 拿短枪、对面是长枪：换到离他要来的地方近一点的
+  const sc = c => (low ? -Math.abs(D(c, e) - 8) : Math.min(D(c, e), 20)) * 0.12 + Math.min(coverScore(c.x | 0, c.y | 0), 3) * 0.35 - travelDist(p, c) * 0.1 + (c.kind === 'off' ? 0 : 0.2);
   ok.sort((a, b2) => sc(b2) - sc(a));
   const foes = contactsOf(team, 4);
   for (const c of ok.slice(0, 5)) {
@@ -8582,7 +8622,7 @@ function holdTick(team) {
     if (!r) { G.v12.zxFail++; p.zxT = G.time; continue; }
     const { c, e, site } = r;
     (G.burned[team] = G.burned[team] || []).push({ x: b.at.x, y: b.at.y, t: G.time });
-    p.zxN = (p.zxN || 0) + 1; p.zxT = G.time; p.burn = null; G.v12.zx++;
+    p.zxN = (p.zxN || 0) + 1; p.zxT = G.time; p.burn = null; G.v12.zx++; if (lowFar(p, b.by, LOW_FAR)) G.v183.lowMv++;
     const near = D(p, e) < 12;
     setTask(p, goTask(c, e, team === G.atk ? '周旋 · 换枪位（守包）' : '周旋 · 换枪位', near ? 'walk' : 'run', { hold: true, ent: c.ent, quiet: near, quietR: 12 }));
     log(`${p.name} 位置暴露了，不再原地拉，${near ? '静步' : ''}换到 ${zoneName(c.x, c.y)} 的${c.kind === 'off' ? '非预瞄位' : '预瞄位'}继续架`, 'call', team);
@@ -10753,7 +10793,7 @@ function newMatch(seed) {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
     spike: { state: 'none' }, intel: [mkIntel(), mkIntel()], brains: [{}, {}], clearPts: [[], []],
-    log: [], voice: [[], []], feed: [], history: [], rs: [], v182: { n: 0, dmg: 0, die: 0 }, v180: { seek: 0, tap: 0, strafe: 0, spray: 0, noStr: 0, hi: 0, lo: 0, again: 0, fin: 0, finK: 0, finLate: 0, finSeen: 0, finR: [0, 0], anc: 0, ancR: [0, 0] }, v172: { hush: [0, 0], loud: [0, 0], rot: { 1: [0, 0, 0], 2: [0, 0, 0], 3: [0, 0, 0] }, chk: [], go: 0 }, v171: { dfNo: 0, utNo: 0, ear: [0, 0, 0, 0], sayDim: 0, rot: { 1: [0, 0, 0, 0, 0], 2: [0, 0, 0, 0, 0], 3: [0, 0, 0, 0, 0], q: [0, 0, 0, 0, 0], b: [0, 0, 0, 0, 0] }, rotEnd: {}, hd: { n: 0, over: 0, sum: 0 }, bl: { n: 0, done: 0, cut: 0, bit: 0 }, act: { push: 0, pushOK: 0, near: 0, far: 0 }, chk: [] }, v170: { gun: 0, dir: 0, dirN: 0, dirOK: 0, up: 0, down: 0, say: { gun: 0, sn: 0, dir: 0 }, chk: [] }, v166: { duck: 0, r: 0, no: 0, pl: {} }, v164: { n: {}, none: 0, drop: 0, alt: 0, f: {}, fBack: 0, fIdle: 0 }, v163: { mid: 0, scr: 0, midT: 0, back: 0, fill: 0, rk: 0, rkUp: 0 }, v162: { util: {} }, v161: { up: 0, rd: {}, down: {}, k: 0, d: {}, hs: 0, box: 0, t: 0 }, stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v16: { ct: { atk: 0, def: 0 }, ctW: { atk: 0, def: 0 }, ctMet: 0, ctU: 0, ctLook: 0, ctInfo: 0, ctQ: {}, ctR: { atkW: [0, 0], atkL: [0, 0], defW: [0, 0], defL: [0, 0] }, fb: 0, fbNo: 0, fbR: [0, 0], fbSw: 0, fbRet: 0, fbJoin: 0 }, v15: { fk: 0, fkSolo: 0, fkOut: 0, fkNone: 0, fkKill: 0, fkDie: 0, fkPl: 0, fkRush: 0, hdK: 0, hdD: 0, fkNo: {}, pass: 0, passOK: 0, spClean: 0, spOpen: 0, spMove: 0, goalUp: 0, bkHid: 0, bkSee: 0, cvN: 0, cvY: 0, cvD: 0, spN: 0, spB: 0, spHit: 0, spStop: 0, spKill: 0, pkIn: 0, pkPl: 0, kpGo: {}, kpOK: 0, kpDie: 0, kpCut: 0, kpRe: 0, cvFill: 0, cutH: 0, midN: 0, midF: 0, hide: 0, hdEnd: {}, tapOut: 0, tapNum: 0, fkCut: 0, tapStay: 0, tapMet: 0, tapBack: 0, fo: 0, foIn: 0, foT: 0, foDie: 0, foTr: 0, fiGo: 0, dfOut: 0, fiBack: 0, smCar: 0, mvN: 0, mvNo: 0, fiMove: 0, fiWait: 0, fiStay: 0, smGo: 0, dfGo: 0, dfIn: 0, dfCut: 0, stop: 0, atN: 0, atY: 0, defLive: 0, defDead: 0, rtClr: 0, rtRush: 0, rtOK: 0, rtLate: 0, styIn: 0, styOut: 0, pre: 0, preN: 0, carryBack: 0, drop: 0, got: 0, grab: 0, prep: 0, team: 0, teamOK: 0, util: 0, late: 0, guard: 0, give: 0, stay: 0, burn: 0, gFull: 0, gFront: 0, okFull: 0, okFront: 0, swFront: 0, skip: 0, gate: 0, halt: 0, clr: 0, res: {} }, v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0, ready: 0, turn: 0, stop: 0, tap: 0, out: 0, greed: 0, cut: 0, chase: 0, hunt: 0, map: 0, hug: 0, peekA: 0, peekD: 0, peekSee: 0, pkBurn: 0, pkMove: 0, guard: 0, fireWait: 0, ctlN: 0, linkBlind: 0, flN: 0, flHit: 0, flAim: 0, flKeep: 0, rlStop: 0, unst: 0, dash: 0, offWall: 0, utilDrop: 0, tbFight: 0, tbCalm: 0, rtSplit: 0, giveUp: 0, giveTap: 0, giveHold: 0, lfGo: 0, lfBack: 0, noleak: 0, wave: 0, unsave: 0, unhunt: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
+    log: [], voice: [[], []], feed: [], history: [], rs: [], v183: { tag: 0, run: 0, turn: 0, low: 0, lowMv: 0 }, v182: { n: 0, dmg: 0, die: 0 }, v180: { seek: 0, tap: 0, strafe: 0, spray: 0, noStr: 0, hi: 0, lo: 0, again: 0, fin: 0, finK: 0, finLate: 0, finSeen: 0, finR: [0, 0], anc: 0, ancR: [0, 0] }, v172: { hush: [0, 0], loud: [0, 0], rot: { 1: [0, 0, 0], 2: [0, 0, 0], 3: [0, 0, 0] }, chk: [], go: 0 }, v171: { dfNo: 0, utNo: 0, ear: [0, 0, 0, 0], sayDim: 0, rot: { 1: [0, 0, 0, 0, 0], 2: [0, 0, 0, 0, 0], 3: [0, 0, 0, 0, 0], q: [0, 0, 0, 0, 0], b: [0, 0, 0, 0, 0] }, rotEnd: {}, hd: { n: 0, over: 0, sum: 0 }, bl: { n: 0, done: 0, cut: 0, bit: 0 }, act: { push: 0, pushOK: 0, near: 0, far: 0 }, chk: [] }, v170: { gun: 0, dir: 0, dirN: 0, dirOK: 0, up: 0, down: 0, say: { gun: 0, sn: 0, dir: 0 }, chk: [] }, v166: { duck: 0, r: 0, no: 0, pl: {} }, v164: { n: {}, none: 0, drop: 0, alt: 0, f: {}, fBack: 0, fIdle: 0 }, v163: { mid: 0, scr: 0, midT: 0, back: 0, fill: 0, rk: 0, rkUp: 0 }, v162: { util: {} }, v161: { up: 0, rd: {}, down: {}, k: 0, d: {}, hs: 0, box: 0, t: 0 }, stuck: 0, turnBack: 0, v7: { covN: 0, covY: 0, smkT: 0, smkN: 0 }, v12: { hold: { pre: 0, off: 0 }, hk: { pre: 0, off: 0 }, hd: { pre: 0, off: 0 }, tr: { pre: 0, off: 0 }, zx: 0, zxFail: 0, repeekD: 0, burnLost: 0, pair: { cross: 0, split: 0, push: 0, fall: 0 }, pairR: { cross: [0, 0], split: [0, 0], push: [0, 0], fall: [0, 0] } }, v11: { blastEsc: [0, 0], blastD: [0, 0], blastOK: [0, 0], saveN: [0, 0], saveOK: [0, 0], relocate: 0, det: { seen: 0, heard: 0, infer: 0 }, huntDec: 0, huntN: 0, huntKill: 0, huntDeath: 0, conf: 0, confW: {}, skip: 0 }, v9: { dry: 0, pick: { better: 0, dry: 0, pref: 0, swap: 0 }, pickK: 0, pickDie: 0 }, v10: { movN: 0, movOn: 0, holdN: 0, holdOn: 0, expo: [0, 0, 0, 0], multiK: 0, multiD: 0, smooth: 0, seg: 0, segStop: 0, swing: 0, split: 0, splitOK: 0 }, drops: [], dropSeq: 0, duel: { n: 0, hw: 0 }, kills: [], v16: { ct: { atk: 0, def: 0 }, ctW: { atk: 0, def: 0 }, ctMet: 0, ctU: 0, ctLook: 0, ctInfo: 0, ctQ: {}, ctR: { atkW: [0, 0], atkL: [0, 0], defW: [0, 0], defL: [0, 0] }, fb: 0, fbNo: 0, fbR: [0, 0], fbSw: 0, fbRet: 0, fbJoin: 0 }, v15: { fk: 0, fkSolo: 0, fkOut: 0, fkNone: 0, fkKill: 0, fkDie: 0, fkPl: 0, fkRush: 0, hdK: 0, hdD: 0, fkNo: {}, pass: 0, passOK: 0, spClean: 0, spOpen: 0, spMove: 0, goalUp: 0, bkHid: 0, bkSee: 0, cvN: 0, cvY: 0, cvD: 0, spN: 0, spB: 0, spHit: 0, spStop: 0, spKill: 0, pkIn: 0, pkPl: 0, kpGo: {}, kpOK: 0, kpDie: 0, kpCut: 0, kpRe: 0, cvFill: 0, cutH: 0, midN: 0, midF: 0, hide: 0, hdEnd: {}, tapOut: 0, tapNum: 0, fkCut: 0, tapStay: 0, tapMet: 0, tapBack: 0, fo: 0, foIn: 0, foT: 0, foDie: 0, foTr: 0, fiGo: 0, dfOut: 0, fiBack: 0, smCar: 0, mvN: 0, mvNo: 0, fiMove: 0, fiWait: 0, fiStay: 0, smGo: 0, dfGo: 0, dfIn: 0, dfCut: 0, stop: 0, atN: 0, atY: 0, defLive: 0, defDead: 0, rtClr: 0, rtRush: 0, rtOK: 0, rtLate: 0, styIn: 0, styOut: 0, pre: 0, preN: 0, carryBack: 0, drop: 0, got: 0, grab: 0, prep: 0, team: 0, teamOK: 0, util: 0, late: 0, guard: 0, give: 0, stay: 0, burn: 0, gFull: 0, gFront: 0, okFull: 0, okFront: 0, swFront: 0, skip: 0, gate: 0, halt: 0, clr: 0, res: {} }, v14: { fall: 0, stay: 0, soloTurn: 0, hurtPass: 0, hurtBack: 0, ready: 0, turn: 0, stop: 0, tap: 0, out: 0, greed: 0, cut: 0, chase: 0, hunt: 0, map: 0, hug: 0, peekA: 0, peekD: 0, peekSee: 0, pkBurn: 0, pkMove: 0, guard: 0, fireWait: 0, ctlN: 0, linkBlind: 0, flN: 0, flHit: 0, flAim: 0, flKeep: 0, rlStop: 0, unst: 0, dash: 0, offWall: 0, utilDrop: 0, tbFight: 0, tbCalm: 0, rtSplit: 0, giveUp: 0, giveTap: 0, giveHold: 0, lfGo: 0, lfBack: 0, noleak: 0, wave: 0, unsave: 0, unhunt: 0 }, v13: { rep: { least: 0, exact: 0, empty: 0 }, igl: 0, acc: 0, self: 0, selfSup: 0, selfRot: 0, held: 0, turn: 0, add: 0, back: 0, sure: 0, post: 0, cross: 0, keepPath: 0, late: 0, carBack: 0, reset: { n: 0, turn: 0, again: 0, save: 0, plant: 0 }, entry: { n: 0, seen: 0, traded: 0 }, defy: 0, holdN: 0, stallN: 0, con: { sure: 0, sureOK: 0, guess: 0, guessOK: 0, miss: 0, fix: 0 }, cmd: { hold: 0, stall: 0, turn: 0, retake: 0, free: 0 }, voice: { rounds: 0, rep: 0, ack: 0, call: 0, reply: 0, self: 0, order: 0, spike: 0, info: 0, trade: 0, save: 0, hunt: 0, util: 0, eco: 0, drop: 0 } }, teamInfo: [0, 1].map(() => ({ fwd: 0, fwdKill: 0, fwdDeath: 0, fwdInfo: 0, space: 0, jigInfo: 0, shift: 0, heard: 0, supp: 0, suppK: 0 })), thinkT: 0, firstBlood: false, planted: false,
     lossStreak: [0, 0],
     mem: [0, 1].map(() => ({ lastPlan: null, lastResult: null, siteLoss: { A: 0, B: 0 }, defStack: { A: 0, B: 0 }, atkSite: { A: 0, B: 0 }, slow: 0.4, fwdLoss: 0, fakeBit: 0, ct: Object.fromEntries((MAP.contest || []).map(Z => [Z.k, { w: 0, l: 0 }])) })),
   };

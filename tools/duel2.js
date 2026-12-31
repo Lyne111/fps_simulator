@@ -75,23 +75,24 @@ row('经济局 短铳无甲 干拉 ', () => scen({ aw: 'pistol', aa: 0 }));
 row('经济局 短铳无甲 已知 ', () => scen({ aw: 'pistol', aa: 0, known: true }));
 row('经济局 短铳 双人拉   ', () => scen({ aw: 'pistol', aa: 0, double: true }));
 // v18.0 两人面对面，都看得见，看多久分出胜负、打多少发
-function rangeDuel(d0, d1, wp) {
-  const T = [], S = []; let still = 0, none = 0;
+function rangeDuel(d0, d1, wp, wp2 = wp) {
+  const T = [], S = []; let still = 0, none = 0, won = 0;
   for (let i = 0; i < N; i++) {
     newMatch(700 + i); G.phase = 'live'; G.time = 10; for (const p of G.players) p.alive = false;
     const a = G.players[0], b = G.players[5]; let x, y;
     do { x = pick(WALK); y = pick(WALK); } while (D(x, y) < d0 || D(x, y) > d1 || !losGrid(x.x, x.y, y.x, y.y));
-    for (const [p, q, o] of [[a, x, y], [b, y, x]]) { p.st = { ...BASE }; p.weapon = wp; resetPlayer(p, P(q.x, q.y), ang(q, o)); p.armor = 50; p.stillT = 2; p.task = goTask(q, o, 'hold', 'run', { hold: true, hk: 'pre', noCover: true }); }
+    for (const [p, q, o] of [[a, x, y], [b, y, x]]) { p.st = { ...BASE }; p.weapon = p === a ? wp : wp2; p.mag = WEAPONS[p.weapon].mag; resetPlayer(p, P(q.x, q.y), ang(q, o)); p.armor = 50; p.stillT = 2; p.task = goTask(q, o, 'hold', 'run', { hold: true, hk: 'pre', noCover: true }); }
     let t = 0, st = 0, mx = 0;
     while (a.alive && b.alive && t < 12) { G.time += DT; t += DT; visionStep(); playerUpdate(a); if (b.alive) playerUpdate(b); if (canSeeAnyEnemy(a) && canSeeAnyEnemy(b) && a.speed < 0.1 && b.speed < 0.1) mx = Math.max(mx, st += DT); else st = 0; }
-    if (a.alive && b.alive) none++; else T.push(t);
+    if (a.alive && b.alive) none++; else { T.push(t); if (a.alive) won++; }
     S.push(a.shotN + b.shotN); if (mx > 1.5) still++;
   }
   T.sort((p, q) => p - q); S.sort((p, q) => p - q);
   const q = (L, k) => L[Math.floor(L.length * k)] || 0;
-  return '打死用时 中位 ' + q(T, 0.5).toFixed(2) + ' 90分位 ' + q(T, 0.9).toFixed(2) + ' 秒  两人共 ' + q(S, 0.5) + ' 发（90分位 ' + q(S, 0.9) + '）  都不动超过 1.5 秒 ' + (100 * still / N).toFixed(1) + '%  (无结果 ' + none + ')';
+  return (wp2 === wp ? '' : '前者赢 ' + (100 * won / N).toFixed(0) + '% 后者赢 ' + (100 * (T.length - won) / N).toFixed(0) + '%  ') + '打死用时 中位 ' + q(T, 0.5).toFixed(2) + ' 90分位 ' + q(T, 0.9).toFixed(2) + ' 秒  两人共 ' + q(S, 0.5) + ' 发（90分位 ' + q(S, 0.9) + '）  都不动超过 1.5 秒 ' + (100 * still / N).toFixed(1) + '%  (无结果 ' + none + ')';
 }
 for (const [nm, wp] of [['步枪', 'falcon'], ['冲锋', 'viper'], ['手枪', 'pistol']]) for (const [r, a, b] of [['近', 4, 8], ['中', 9, 13], ['远', 17, 24]]) row('v18.0 面对面 ' + nm + r, () => rangeDuel(a, b, wp));
+for (const [nm, wp] of [['冲锋对步枪', 'viper'], ['手枪对步枪', 'sentry']]) for (const [r, a, b] of [['近', 4, 8], ['中', 9, 13], ['远', 17, 24]]) row('v18.3 面对面 ' + nm + r, () => rangeDuel(a, b, wp, 'falcon'));
 loadMap('mist');
 row('v12（雾林站 B 主道）');
 row('v12 预瞄位 vs 单人拉 ', () => scen({ pre: true, site: 'B' }));

@@ -50,7 +50,33 @@ const AD = { L: new Map(), last: new Map(), out: [] };
     for (const [k, e] of [...AD.L]) if (e.seed !== G.seed || e.round !== G.round) AD.L.delete(k); else if (G.time - AD.last.get(k) > 1.5) end(k, e, 'gone');
   };
 }
+// v18.3 每次交火：谁先打中（没打死）、谁赢；全速跑着开了多少枪；短枪（手枪、冲锋枪）隔 14 格以上和长枪对射
+const HD = { L: new Map(), out: [], run: {}, shots: 0 };
+{
+  const f0 = fire, v0 = visionStep, k0 = kill, ty = p => WEAPONS[p.weapon].type, low = w => w === 'pistol' || w === 'smg';
+  const end = (k, e, how) => { HD.L.delete(k); e.how = how; e.dur = e.last - e.t0; HD.out.push(e); };
+  fire = function (p, t) {
+    const k = Math.min(p.id, t.id) * 100 + Math.max(p.id, t.id), h = p.stats.hits, d = D(p, t);
+    let e = HD.L.get(k);
+    if (!e) HD.L.set(k, e = { seed: G.seed, round: G.round, rt: +G.t.toFixed(1), t0: G.time, a: p.id, b: t.id, name: [p.name, t.name], w: [ty(p), ty(t)], d, fh: null, odd: low(ty(p)) !== low(ty(t)) && d >= 14 ? (low(ty(p)) ? 'a' : 'b') : '' });
+    e.last = G.time; HD.shots++;
+    const c = p.speed > 2.4 ? ty(p) + (d < 8 ? '近' : '远') : '';
+    f0(p, t);
+    const hit = p.stats.hits - h;
+    if (c) { const r = HD.run[c] = HD.run[c] || [0, 0]; r[0]++; r[1] += hit; }
+    if (e.fh === null && hit && t.alive) e.fh = p.id === e.a ? 'a' : 'b';
+  };
+  kill = function (t, src, head, w) { k0(t, src, head, w); for (const [k, e] of [...HD.L]) if (e.a === t.id || e.b === t.id) end(k, e, !src || src.id !== e.a && src.id !== e.b ? 'third' : src.id === e.a ? 'a' : 'b'); };
+  visionStep = function () { v0(); for (const [k, e] of [...HD.L]) if (e.seed !== G.seed || e.round !== G.round) HD.L.delete(k); else if (G.time - e.last > 1.5) end(k, e, 'gone'); };
+}
 `;
+// v18.3 先打中的人赢几成、跑着开枪、短枪接远枪
+exports.tag = h => {
+  const pc = (a, b) => (100 * a / Math.max(1, b)).toFixed(0) + '%', F = h.out.filter(e => e.fh && e.how !== 'third'), R = Object.entries(h.run), sum = f => R.filter(f).reduce((a, [, v]) => [a[0] + v[0], a[1] + v[1]], [0, 0]);
+  const rf = sum(([k]) => /rifle|远/.test(k)), nr = sum(([k]) => !/rifle|远/.test(k));
+  const odd = o => { const S = h.out.filter(e => e.odd === o), n = f => pc(S.filter(f).length, S.length); return `${S.length} 次（短枪赢 ${n(e => e.how === o)}、输 ${n(e => 'ab'.includes(e.how) && e.how !== o)}、没结果 ${n(e => e.how === 'gone')}）`; };
+  return `v18.3 先打中（没打死）的人 ${F.length} 次：最后赢 ${pc(F.filter(e => e.how === e.fh).length, F.length)}、输 ${pc(F.filter(e => e.how !== e.fh && e.how !== 'gone').length, F.length)}、让他跑掉 ${pc(F.filter(e => e.how === 'gone').length, F.length)}；跑着开枪 ${rf[0] + nr[0]}/${h.shots} 发（步枪和远处的短枪 ${rf[0]} 发，中 ${pc(rf[1], rf[0])}；近处短枪 ${nr[0]} 发，中 ${pc(nr[1], nr[0])}）；隔 14 格以上短枪对长枪：短枪先开枪 ${odd('a')}，长枪先开枪 ${odd('b')}`;
+};
 // 马枪比例：旁人插手的（队友打掉、被别人打死）不算
 exports.whiff = out => {
   const A = out.filter(e => e.how !== 'third'), n = (L, h) => L.filter(e => e.how === h).length, pc = (a, b) => (100 * a / Math.max(1, b)).toFixed(0) + '%';

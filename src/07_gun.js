@@ -15,6 +15,12 @@ const freeShot = (p, t, lead = 0) => {
 const CALM_T = 0.25;       // 第一枪时他至少还要这么久才能还手，才算明显先开枪；只快一点点不算，不然架枪的人占太多便宜
 const calmShot = (p, t) => !!(p.gun && p.gun.id === t.id && p.gun.calm) && freeShot(p, t); // 瞄得稳，直到他能还手
 const CALM = [0.3, 0.3]; // 瞄稳了打：没打中的那部分能补回几成 = 前一个 + 后一个 × 心态
+// v18.3 挨枪减速：被子弹打中后有一小会儿走得慢，再挨枪只重新计时、不叠加；疾冲时不受影响。准星不受影响（用户定的）
+const TAG_T = 0.4, TAG_SLOW = 0.5;
+const tagged = p => { p.tagT = G.time + TAG_T; G.v183.tag++; };
+const tagMul = p => G.time < (p.tagT || 0) && G.time >= p.dashUntil ? TAG_SLOW : 1;
+// 接下来 t 秒最多能跑多远
+const runReach = (p, t) => { const k = clamp((p.tagT || 0) - G.time, 0, t); return RULES.runSpeed * (k * TAG_SLOW + t - k); };
 // 连发第 s 发的枪口上抬：前 3 发越来越飘，之后被压回来，压得多稳看瞄准
 function sprayUp(s, a) {
   if (s <= 3) return s;
@@ -58,6 +64,25 @@ function gunPlan(p, e) {
   if (!q) { G.v180.noStr++; g.n = 0; g.cyc++; return { say }; } // 两边都没地方：接着压枪
   G.v180.strafe++; g.st = 'move'; g.q = q; g.until = now + 0.4; g.cyc++;
   return { move: q, wait: true, say: '横移 · 摆射' };
+}
+// v18.3 全速跑着不开枪，停稳了再打；只有贴得很近的冲锋枪、手枪可以边跑边打
+const RUN_GUN = { smg: 8, pistol: 5 };
+const runGun = (p, e) => { const ok = D(p, e) < (RUN_GUN[WEAPONS[p.weapon].type] || 0); if (ok) G.v183.run++; return ok; };
+// 正往掩体退的人：还要跑很久才躲得开、他又正看着我 → 急停还手，不背着身挨打。定了就打一阵，不来回转身
+const STAND_T = 0.5;
+function standFight(p, e, to) {
+  const now = G.time;
+  if (now < (p.standT || 0)) return true;
+  // 被墙角、队友挡住，退了 0.3 秒还在原地：别背着身站着（看位置，不看速度：每帧走一步又被推回来时速度不是 0）
+  const b = p.backP;
+  if (!b || now - b.l > 0.1 || D(p, b) > 0.3) p.backP = { x: p.x, y: p.y, t: now, l: now }; else b.l = now;
+  if (now - p.backP.t > 0.3) { p.backP = null; p.standT = now + 0.8; G.v183.turn++; return true; }
+  if (!(e.spot[p.id] && e.spot[p.id].vis) || now < e.blindUntil || e.reloadUntil > now || now < p.dashUntil) return false;
+  const d = D(p, to), far = runReach(p, STAND_T), n = Math.ceil(d / 0.3);
+  for (let i = 1; i <= n; i++) { const l = d * i / n; if (l > far) break; if (!losGrid(lerp(p.x, to.x, i / n), lerp(p.y, to.y, i / n), e.x, e.y)) return false; }
+  if (d <= far) return false;
+  p.standT = now + 0.8; G.v183.turn++;
+  return true;
 }
 function gunShot(p) {
   const g = p.gun; if (!g) return;

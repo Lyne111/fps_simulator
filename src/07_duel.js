@@ -10,6 +10,10 @@ const mateHolds = (p, site) => alive(p.team).filter(q => q !== p && G.brains[p.t
 const coversSpot = (q, h) => D(q, h) < 18 && tradeAngle(q, h) <= 2.5;
 
 // 现在该站前点还是后点；返回 [类别, 原因]
+// v18.3 短枪（手枪、冲锋枪）隔着 LOW_FAR 格以上打不过长枪。敌人拿什么枪只凭看到过的
+const LOW_FAR = 14;
+const isLow = w => ['pistol', 'smg'].includes(WEAPONS[w].type);
+const lowFar = (p, id, d) => { const w = G.seenW[p.team][id]; return d >= LOW_FAR && isLow(p.weapon) && !!w && !isLow(w); };
 function wantTier(p, site) {
   const team = p.team, nA = alive(team).length, nE = alive(1 - team).length;
   const mates = site === 'mid' ? [] : alive(team).filter(q => q !== p && G.brains[team].area[q.id] === site);
@@ -29,6 +33,10 @@ function tierList(p, site, list) {
   const ok = list.filter(h => !isBurnedSpot(p.team, h)), L = ok.length ? ok : list;
   const of = t => L.filter(h => h.tier === t), want = wantTier(p, site)[0];
   let out = of(want);
+  if (isLow(p.weapon) && G.round % RULES.halfRounds !== 1 && site !== 'mid') { // v18.3 拿短枪的站离入口近的（手枪局大家都是短枪，不用）
+    const c = out.filter(h => h.ent && D(h, SITES[site].entries[h.ent].choke) < LOW_FAR - 2);
+    if (c.length) out = c;
+  }
   if (want === 'front' && site !== 'mid') { // 前点必须补得到：队友都定了位置就看他们，没定就看有没有后点能补
     const ms = alive(p.team).filter(q => q !== p && G.brains[p.team].area[q.id] === site), th = mateHolds(p, site).filter(q => taskHold(q, site));
     const eyes = th.length === ms.length ? th.map(q => q.task.pos) : allOf(site).filter(h => h.tier === 'back');
@@ -226,7 +234,7 @@ const watchersOf = p => G.players.filter(e => e.alive && e.team !== p.team && p.
 function tuckSpot(p, eyes) {
   if (p.up) return eyes.some(e => losGrid(p.up.foot.x, p.up.foot.y, e.x, e.y)) ? null : p.up.foot; // v16.1 往下一蹲就在箱子后面
   for (const r of [0.6, 0.9, 1.3, 1.7, 2.1]) {
-    if (r > OUT_T * RULES.runSpeed + 0.1) break;
+    if (r > runReach(p, OUT_T) + 0.1) break; // v18.3 刚挨枪的人跑不快
     let best = null, bs = -9;
     for (let i = 0; i < 16; i++) {
       const a = i / 16 * Math.PI * 2, q = P(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r);
@@ -287,13 +295,14 @@ function duelCall(p, e) {
   d.key = key;
   const set = (call, why) => { d.call = call; d.why = why; return d; };
   if (must) return set('fight', must);
-  const far = D(p, e), mine = WEAPONS[p.weapon].type, his = WEAPONS[e.weapon].type;
+  const far = D(p, e);
   const cov = far > 4 ? tuckSpot(p, [e, ...lineEnemies(p)]) : null;
   if (!cov) return set('fight', '缩不回去');
-  const small = mine === 'pistol' && (his === 'rifle' || his === 'sniper') && far > 18;
-  const out = ws.length >= 2 && !trade ? '被两个人看着' : !edge && headOnly(p, e) ? '他踩在矮墙上只露头' : small ? '手枪打不过远处的长枪' : hurt && onMe && !looksWeak(e) ? '残血被盯住' : '';
+  const small = !edge && lowFar(p, e.id, far); // v18.3
+  const out = ws.length >= 2 && !trade ? '被两个人看着' : small ? `手里是${WEAPONS[p.weapon].name}，他在 ${Math.round(far)} 格外拿${WEAPONS[e.weapon].name}` : hurt && onMe && !looksWeak(e) ? '残血被盯住' : '';
   let call = 'fight', why = edge || (trade ? '队友能补' : '');
   if (out) { call = 'out'; why = out; }
+  else if (!edge && headOnly(p, e)) { call = 'tap'; why = '他踩在矮墙上只露头'; } // v18.3 停下来打一下再收：光退不还手是白送
   else if (!edge && (!trade || long)) {
     if (hi) { // v18 这个 1v1 值得打
       why = W.why || '他落单，打得过'; G.v180.hi++;
@@ -304,10 +313,10 @@ function duelCall(p, e) {
   if (call === 'fight' && p.give && p.give.r === G.round && p.give.k === 'tap') { call = 'tap'; why = '贪一枪就走'; }
   // 纪律差的人会高估自己：明明该收还是接着打（判断失误，不是随机乱动）
   if (call !== 'fight' && rng() < (1 - discOf(p) / 100) * 0.4) { G.v14.greed++; return set('fight', '觉得自己打得过'); }
-  set(call, why); d.cov = cov;
+  set(call, why); d.cov = cov; d.low = small && call === 'out'; if (d.low) G.v183.low++;
   if (call === 'fight') return d;
   G.v14[call]++;
-  if (now - (p.duelLogT || -99) > 8) { p.duelLogT = now; log(`${p.name} 对上 ${e.name}：${why} → ${call === 'out' ? '先退回掩体，不硬打' : '打一下就收，不站着对射'}`, 'call', p.team); }
+  if (now - (p.duelLogT || -99) > 8) { p.duelLogT = now; log(`${p.name} 对上 ${e.name}：${why} → ${d.low ? '不接，退回掩体等他靠近' : call === 'out' ? '先退回掩体，不硬打' : '打一下就收，不站着对射'}`, 'call', p.team); }
   return d;
 }
 // 现在该不该往掩体里退；返回位置
@@ -319,7 +328,7 @@ function duelMove(p, e) {
   if (!d.cov || eyes.some(f => losGrid(d.cov.x, d.cov.y, f.x, f.y))) d.cov = tuckSpot(p, eyes);
   if (!d.cov) { d.call = 'fight'; d.why = '缩不回去'; return null; }
   // 缩回去以后停一会儿：架枪的人等周旋逻辑换枪位，不原地再拉
-  p.tuck = { q: d.cov, e: P(e.x, e.y), id: e.id, call: d.call, until: G.time + (p.task && p.task.hold ? 2 : 1.3), cut: false };
+  p.tuck = { q: d.cov, e: P(e.x, e.y), id: e.id, call: d.call, until: G.time + (d.low ? 3 : p.task && p.task.hold ? 2 : 1.3), cut: false };
   return d.cov;
 }
 // 缩回掩体以后：对方可能追过来，用自己的道具断后（一次）
@@ -347,6 +356,7 @@ function chaseWhy(p) {
   p.chaseK = L.t;
   if (carryCare(p)) return ''; // v15 背包的人不追
   if (isHurt(p)) return '';
+  if (lowFar(p, L.id, D(p, L))) return ''; // v18.3 短枪不追远处的长枪
   if (alive(p.team).length < alive(1 - p.team).length) { // v18 人少：他落单就换个角度再找他打，不等他回去
     if (!WANT_ON[0] || duelWant(p, e).v < WANT_HI || !isLone(contactsFor(p, 6), { id: e.id, x: L.x, y: L.y }, p.team)) return '';
     G.v180.again++; return '人少，抓他这个落单的';

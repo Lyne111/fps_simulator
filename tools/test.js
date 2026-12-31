@@ -30,7 +30,7 @@ for (let s = S0; s < S0 + N; s++) {
     o.k += p.stats.k; o.d += p.stats.d; o.a += p.stats.a; o.dmg += p.stats.dmg; o.r += p.stats.rounds; o.hs += p.stats.hs; o.hits += p.stats.hits; o.fk += p.stats.fk;
   }
 }
-out.ms = Date.now() - t0; out.dr = [DR.out, DR.sp]; out.ad = AD.out;
+out.ms = Date.now() - t0; out.dr = [DR.out, DR.sp]; out.ad = AD.out; out.hd = HD;
 return out;
 `;
 const res = run(code + '\n' + duelrec.code + harness, { S0, N, MAPID });
@@ -163,5 +163,5 @@ console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回�
   console.log(`v10 预瞄 平滑 ${v.smooth} 分段 ${v.seg}（停顿 ${v.segStop}） 大拉补枪 ${v.swing}  拆枪线 ${v.split}（拆开 ${v.splitOK}）  每场耗时 ${(res.ms / M / 1000).toFixed(1)}s`); }
 console.log(duelrec.show(...res.dr));
 { const v = res.v182; console.log(`v18.2 踩到自己队的火 ${v.n} 人次，共掉 ${Math.round(v.dmg)} 血（平均 ${(v.dmg / Math.max(1, v.n)).toFixed(0)}），烧死自己人 ${v.die}`); }
-console.log(duelrec.whiff(res.ad)); console.log(`v18.1 来不及下包去找人打，到了没人、换地方找 ${res.v180.seek} 次`);
+console.log(duelrec.tag(res.hd)); console.log(duelrec.whiff(res.ad)); console.log(`v18.1 来不及下包去找人打，到了没人、换地方找 ${res.v180.seek} 次`);
 { const v = res.v180; console.log(`v18.0 点射 ${v.tap} 发、压枪 ${v.spray} 发，横移 ${v.strafe} 次（没地方横移 ${v.noStr}）；1v1 值得打、打到底 ${v.hi}，人少时追落单的 ${v.again}，人多早点收 ${v.lo}；下包后人少抢后点 ${v.fin} 次（打掉 ${v.finK}、回防到了 ${v.finSeen}、没打掉 ${v.finLate}，这些回合攻方胜 ${v.finR[1]}/${v.finR[0]}）；守方独守拖延 ${v.anc} 次（守方胜 ${v.ancR[1]}/${v.ancR[0]}）`); }

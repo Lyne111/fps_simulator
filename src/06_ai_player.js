@@ -63,7 +63,8 @@ function fireOnPath(p, path) {
   return mo;
 }
 function ensurePath(p, pos) {
-  if (!p.pathGoal || D(p.pathGoal, pos) > 0.6 || G.time - p.pathT > 5 || !p.path) {
+  // v18.3 上一个目的地走到了、新的又离得很近（退回掩体常常只挪半格）：也要重新找路，不然会站着不动
+  if (!p.pathGoal || D(p.pathGoal, pos) > 0.6 || G.time - p.pathT > 5 || !p.path || (!p.path.length && D(p, pos) > 0.12 && D(p.pathGoal, pos) > 0.05)) {
     const expW = p.team !== G.atk && G.spike.state !== 'planted' ? 2.5 : 0;
     const same = p.path && p.path.length && p.pathGoal && D(p.pathGoal, pos) <= 0.6 ? p.path : null; // 目标没变，只是定时重算
     NAV_TEAM = smokeOK(p) ? -1 : p.team;
@@ -204,7 +205,7 @@ function retreatPoint(p, tgt) {
 function moveSpeed(p, mode) {
   let s = mode === 'walk' ? RULES.walkSpeed : RULES.runSpeed;
   if (G.time < p.dashUntil) s *= UTIL.dash.mult;
-  if (G.time < p.slowUntil) s *= 0.45;
+  s *= Math.min(G.time < p.slowUntil ? 0.45 : 1, tagMul(p)); // v18.3 挨枪变慢
   if (p.weapon === 'longbow') s *= 0.92;
   if (G.time < p.throwUntil) s *= 0.5;
   return s;
@@ -461,6 +462,7 @@ function playerUpdate(p) {
     if (p.defusing && !defuseCommit(p)) stopDefuse(p);
     const nVis = visibleEnemyCount(p);
     let gp = null; // v18 这一下是点射、横移还是压枪
+    let back = false; // v18.3 这一下是在往后退
     // v14.3 换到一半看见人：弹匣里还有子弹就切回来先打，枪要重新端稳
     if (p.reloadUntil && !p.dry && p.mag >= (w.type === 'sniper' ? 1 : 5) && p.reloadUntil - now > 0.4) { p.reloadUntil = 0; p.nextShot = Math.max(p.nextShot, now + 0.25); G.v14.rlStop++; }
     const reloading = p.reloadUntil > 0 || p.dry;
@@ -471,16 +473,16 @@ function playerUpdate(p) {
       } else if (reloading || (p.hp < 35 && nVis >= 2)) {
         moveTo = stallBack(p, tgt) || retreatPoint(p, tgt); mode = 'run';
         if (p.stall) p.stall.mv = -99; // 退出来以后马上另选看不到的位置，不再走回原来的地方
-        p.intent = p.dry ? '没子弹撤退' : reloading ? '换弹撤退' : '残血撤退';
+        back = !reloading; p.intent = p.dry ? '没子弹撤退' : reloading ? '换弹撤退' : '残血撤退';
       } else if (stallBack(p, tgt)) {
-        moveTo = p.stall.back; mode = 'run'; p.intent = '别对，退出视线';
+        moveTo = p.stall.back; mode = 'run'; back = true; p.intent = '别对，退出视线';
       } else if (p.jig && peekHides(p, tgt)) {
         moveTo = peekSeen(p, tgt); mode = 'run'; // 报点然后缩回，不硬对枪
       } else if (now < p.dashUntil && p.task && p.task.entry) {
         moveTo = p.task.pos; mode = 'run';
         p.intent = '疾冲进点';
       } else if (dm) {
-        moveTo = dm; mode = 'run'; p.split = null;
+        moveTo = dm; mode = 'run'; p.split = null; back = true;
         p.intent = p.duel.call === 'out' ? `脱离 · ${p.duel.why}` : '打一下就收，回掩体';
       } else {
         // 一打多：能看到我的枪线 ≥ 2 条 → 挪到只剩当前目标能看到我的位置（或先退出所有枪线）
@@ -509,11 +511,12 @@ function playerUpdate(p) {
         else { gp = gunPlan(p, tgt); if (gp.move) { moveTo = gp.move; mode = 'run'; } p.intent = `${gp.say} ${tgt.name}`; }
       }
     }
+    if (back && moveTo && standFight(p, tgt, moveTo)) { gp = gunPlan(p, tgt); moveTo = gp.move || null; p.intent = `退不掉，急停还手 ${tgt.name}`; }
     const sp = p.spot[tgt.id];
     // v15.7 正在下包、拆包：两只手都占着，想开枪先停手
     if (!p.planting && !p.defusing && !reloading && now >= sp.ready && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
       Math.abs(adiff(p.aim, wantAim)) < 0.16 && !(moveTo && w.type === 'sniper')) {
-      if (!gp || !gp.wait) { fire(p, tgt); gunShot(p); }
+      if ((!gp || !gp.wait) && (moveTo && D(p, moveTo) > 0.15 || p.speed > 0.6 ? runGun(p, tgt) : true)) { fire(p, tgt); gunShot(p); } // v18.3 停稳了才打
     }
   } else {
     // ---- 非交火 ----
