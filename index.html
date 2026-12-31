@@ -173,7 +173,7 @@ label.tg input{width:18px;height:18px;accent-color:var(--accent)}
 <div id="app">
   <header>
     <div class="ts" id="tsL"></div>
-    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v18.0</div></div>
+    <div id="mid"><div id="rnd">赤砂港 · 准备中</div><div id="clock">0:00</div><div id="ph"></div><div id="ver" title="当前版本">v18.1</div></div>
     <div class="ts r" id="tsR"></div>
   </header>
   <main>
@@ -2376,6 +2376,7 @@ function hitChance(p, t, d, w) {
   else if (p.stillT < 0.2) pc *= 0.7 + 0.28 * (p.st.stop / 100);  // 刚急停：急停越好越准
   const stress = (p.hp < 40 ? 1 : 0) + (alive(p.team).length === 1 ? 1 : 0);
   pc *= 1 - stress * 0.07 * (1 - p.st.comp / 100);
+  if (p.speed < 0.6 && calmShot(p, t)) pc += Math.max(0, 0.96 - pc) * (CALM[0] + CALM[1] * p.st.comp / 100); // v18.1 占了先手，瞄稳了打
   return clamp(pc, 0.02, 0.96);
 }
 // 换弹：从备弹里补；备弹打光就是"没子弹"
@@ -8389,6 +8390,14 @@ const GUN_WAY = { rifle: { far: 14, tap: 2, spray: 7 }, pistol: { far: 9, tap: 2
 const GUN_CYC = 2;          // 摆射几轮还没打死就改成压枪
 const STRAFE_R = [0.7, 0.95]; // 横移一步多远（格），约 0.2–0.3 秒
 const strafing = p => !!(p.gun && p.gun.st === 'move' && p.speed > 1.5);
+// v18.1 占了先手：他没看见我、被闪了，或者刚看见、至少还要 lead 秒才能还手
+const freeShot = (p, t, lead = 0) => {
+  const me = p.spot[t.id], s = t.spot[p.id];
+  return !!(me && me.vis) && (!(s && s.vis) || G.time + lead < s.ready || G.time < t.blindUntil);
+};
+const CALM_T = 0.25;       // 第一枪时他至少还要这么久才能还手，才算明显先开枪；只快一点点不算，不然架枪的人占太多便宜
+const calmShot = (p, t) => !!(p.gun && p.gun.id === t.id && p.gun.calm) && freeShot(p, t); // 瞄得稳，直到他能还手
+const CALM = [0.3, 0.3]; // 瞄稳了打：没打中的那部分能补回几成 = 前一个 + 后一个 × 心态
 // 连发第 s 发的枪口上抬：前 3 发越来越飘，之后被压回来，压得多稳看瞄准
 function sprayUp(s, a) {
   if (s <= 3) return s;
@@ -8414,6 +8423,7 @@ function gunPlan(p, e) {
   let g = p.gun;
   if (!g || g.id !== e.id || now - g.last > 1.2) g = p.gun = { id: e.id, n: 0, cyc: 0, st: 'fire', dir: rng() < 0.5 ? 1 : -1, o: P(p.x, p.y), far: d > W.far, last: now };
   g.last = now;
+  if (now >= p.spot[e.id].ready && freeShot(p, e, CALM_T)) g.calm = true;
   if (g.st === 'move') {
     if (D(p, g.q) > 0.12 && now < g.until) return { move: g.q, wait: true, say: '横移 · 摆射' };
     g.st = 'set'; g.until = now + lerp(0.12, 0.03, p.st.stop / 100);
@@ -8425,9 +8435,8 @@ function gunPlan(p, e) {
   const tap = g.far && g.cyc < GUN_CYC, snipe = WEAPONS[p.weapon].type === 'sniper';
   const say = tap ? '点射' : snipe ? '交火' : g.n > 3 ? '压枪' : '交火';
   if (g.n < (tap ? W.tap : W.spray)) return { say };
-  // 他没在看我、被闪了：站着打完就行
-  const s = e.spot[p.id];
-  if (!(s && s.vis) && now - p.lastHitT > 0.5 || now < e.blindUntil || p.up || p.climb) { if (p.up && g.far && g.n >= 4) { g.st = 'set'; g.until = now + 0.35; } return { say }; }
+  // 他没在看我、被闪了、还来不及还手（v18.1）：站着打完就行
+  if (freeShot(p, e) && now - p.lastHitT > 0.5 || now < e.blindUntil || p.up || p.climb) { if (p.up && g.far && g.n >= 4) { g.st = 'set'; g.until = now + 0.35; } return { say }; }
   const q = strafeSpot(p, e);
   if (!q) { G.v180.noStr++; g.n = 0; g.cyc++; return { say }; } // 两边都没地方：接着压枪
   G.v180.strafe++; g.st = 'move'; g.q = q; g.until = now + 0.4; g.cyc++;

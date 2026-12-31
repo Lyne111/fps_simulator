@@ -199,6 +199,7 @@ function hitChance(p, t, d, w) {
   else if (p.stillT < 0.2) pc *= 0.7 + 0.28 * (p.st.stop / 100);  // 刚急停：急停越好越准
   const stress = (p.hp < 40 ? 1 : 0) + (alive(p.team).length === 1 ? 1 : 0);
   pc *= 1 - stress * 0.07 * (1 - p.st.comp / 100);
+  if (p.speed < 0.6 && calmShot(p, t)) pc += Math.max(0, 0.96 - pc) * (CALM[0] + CALM[1] * p.st.comp / 100); // v18.1 占了先手，瞄稳了打
   return clamp(pc, 0.02, 0.96);
 }
 // 换弹：从备弹里补；备弹打光就是"没子弹"

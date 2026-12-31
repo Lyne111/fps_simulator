@@ -30,7 +30,7 @@ for (let s = S0; s < S0 + N; s++) {
     o.k += p.stats.k; o.d += p.stats.d; o.a += p.stats.a; o.dmg += p.stats.dmg; o.r += p.stats.rounds; o.hs += p.stats.hs; o.hits += p.stats.hits; o.fk += p.stats.fk;
   }
 }
-out.ms = Date.now() - t0; out.dr = [DR.out, DR.sp];
+out.ms = Date.now() - t0; out.dr = [DR.out, DR.sp]; out.ad = AD.out;
 return out;
 `;
 const res = run(code + '\n' + duelrec.code + harness, { S0, N, MAPID });
@@ -162,4 +162,5 @@ console.log(`v8 保枪 ${s('saveN')} 人  保成 ${s('saveOK')} 人  买得回�
   console.log(`v10 首次看到敌人准星在位 移动方 ${pct(v.movOn, v.movN)}（${v.movN}） 站定方 ${pct(v.holdOn, v.holdN)}（${v.holdN}）  阵亡时枪线 0:${pct(ex[0], en)} 1:${pct(ex[1], en)} 2:${pct(ex[2], en)} 3+:${pct(ex[3], en)}  一打多 击杀 ${v.multiK} 阵亡 ${v.multiD}`);
   console.log(`v10 预瞄 平滑 ${v.smooth} 分段 ${v.seg}（停顿 ${v.segStop}） 大拉补枪 ${v.swing}  拆枪线 ${v.split}（拆开 ${v.splitOK}）  每场耗时 ${(res.ms / M / 1000).toFixed(1)}s`); }
 console.log(duelrec.show(...res.dr));
+console.log(duelrec.whiff(res.ad));
 { const v = res.v180; console.log(`v18.0 点射 ${v.tap} 发、压枪 ${v.spray} 发，横移 ${v.strafe} 次（没地方横移 ${v.noStr}）；1v1 值得打、打到底 ${v.hi}，人少时追落单的 ${v.again}，人多早点收 ${v.lo}；下包后人少抢后点 ${v.fin} 次（打掉 ${v.finK}、回防到了 ${v.finSeen}、没打掉 ${v.finLate}，这些回合攻方胜 ${v.finR[1]}/${v.finR[0]}）；守方独守拖延 ${v.anc} 次（守方胜 ${v.ancR[1]}/${v.ancR[0]}）`); }

@@ -13,7 +13,7 @@ const DR = { E: new Map(), out: [], sp: {} };
     f0(p, t);
     const hit = p.stats.hits - h, q = W + (d > 14 ? '远' : '近'), o = DR.sp[q] = DR.sp[q] || {}, s = p.spray >= 10 ? '10+' : p.spray >= 6 ? '7-10' : p.spray >= 3 ? '4-6' : p.spray + 1, r = o[s] = o[s] || [0, 0];
     r[0]++; r[1] += hit; e.n[i]++; e.hit[i] += hit; e.last = G.time;
-    if (e.n[i] === 4) e.first[i] = e.hit[i] > 0; // 头 4 发一发没中 = 马枪
+    if (e.n[i] === 4) e.first[i] = e.hit[i] > 0; // 头 4 发一发没中
   };
   kill = function (t, src, head, w) { k0(t, src, head, w); for (const [k, e] of [...DR.E]) if (e.id.includes(t.id)) { e.last = G.time; close(k, e, src && e.id.includes(src.id) ? 'kill' : 'third'); } };
   visionStep = function () {
@@ -26,7 +26,36 @@ const DR = { E: new Map(), out: [], sp: {} };
     }
   };
 }
+// v18.1 马枪（用户定的）：第一枪那一刻占了大便宜（打背身、打侧身、对方被闪、对方还要 0.25 秒以上才能还手），却没赢下来
+const AD = { L: new Map(), last: new Map(), out: [] };
+{
+  const f0 = fire, v0 = visionStep, k0 = kill, pk = (a, b) => Math.min(a, b) * 100 + Math.max(a, b);
+  const end = (k, e, how) => { AD.L.delete(k); e.how = how; AD.out.push(e); };
+  fire = function (p, t) {
+    const q = pk(p.id, t.id), l = AD.last.get(q);
+    if (l === undefined || G.time - l > 1.5 || G.time < l) {
+      const da = Math.abs(adiff(t.aim, ang(t, p))) * 180 / Math.PI, s = t.spot[p.id];
+      const kind = G.time < t.blindUntil ? '被闪' : da > 120 ? '背身' : da > 55 ? '侧身' : !(s && s.vis) || s.ready - G.time > 0.25 ? '先手' : '';
+      if (kind) AD.L.set(q, { seed: G.seed, round: G.round, rt: +G.t.toFixed(1), p: p.id, t: t.id, name: [p.name, t.name], kind, d: D(p, t), w: WEAPONS[p.weapon].type });
+    }
+    AD.last.set(q, G.time);
+    f0(p, t);
+  };
+  kill = function (t, src, head, w) {
+    k0(t, src, head, w);
+    for (const [k, e] of [...AD.L]) if (e.t === t.id) end(k, e, src && src.id === e.p ? 'win' : 'third'); else if (e.p === t.id) end(k, e, src && src.id === e.t ? 'lose' : 'third');
+  };
+  visionStep = function () {
+    v0();
+    for (const [k, e] of [...AD.L]) if (e.seed !== G.seed || e.round !== G.round) AD.L.delete(k); else if (G.time - AD.last.get(k) > 1.5) end(k, e, 'gone');
+  };
+}
 `;
+// 马枪比例：旁人插手的（队友打掉、被别人打死）不算
+exports.whiff = out => {
+  const A = out.filter(e => e.how !== 'third'), n = (L, h) => L.filter(e => e.how === h).length, pc = (a, b) => (100 * a / Math.max(1, b)).toFixed(0) + '%';
+  return `v18.1 马枪：占了大便宜先开枪 ${A.length} 次，没赢 ${pc(A.length - n(A, 'win'), A.length)}（反被打死 ${pc(n(A, 'lose'), A.length)}，让人跑掉 ${pc(n(A, 'gone'), A.length)}）；` + ['背身', '侧身', '被闪', '先手'].map(k => { const L = A.filter(e => e.kind === k); return `${k} ${pc(L.length - n(L, 'win'), L.length)}(${L.length})`; }).join(' ');
+};
 exports.show = (out, sp) => {
   const q = (L, p) => { const a = L.slice().sort((x, y) => x - y); return a.length ? a[Math.min(a.length - 1, Math.floor(p * a.length))] : 0; };
   const pc = (a, b) => (100 * a / Math.max(1, b)).toFixed(1) + '%';
