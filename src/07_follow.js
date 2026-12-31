@@ -69,14 +69,14 @@ function fireLen(p, path) {
   let n = 0, c = p;
   for (const q of path) {
     const k = Math.max(1, Math.ceil(D(c, q) / 0.3)), l = D(c, q) / k;
-    for (let i = 1; i <= k; i++) if (inEnemyMolly({ x: lerp(c.x, q.x, i / k), y: lerp(c.y, q.y, i / k), team: p.team })) n += l;
+    for (let i = 1; i <= k; i++) if (inMolly({ x: lerp(c.x, q.x, i / k), y: lerp(c.y, q.y, i / k), team: p.team })) n += l;
     c = q;
   }
   return n;
 }
 // 没烧着、路上最多擦一下火边的下包点里最近的（人多半就站在火边，一格以内的擦边掉不到 10 血）
 function firePlant(br, c, left) {
-  return plantList(br.site).filter(q => !inEnemyMolly({ x: q.x, y: q.y, team: c.team }) && (br.goal !== 'front' || q.half === 'f')).sort((a, b) => D(a, c) + spotExp(c.team, a) * 0.25 - D(b, c) - spotExp(c.team, b) * 0.25).slice(0, 14).map(q => ({ q, path: findPath(c, q) }))
+  return plantList(br.site).filter(q => !inMolly({ x: q.x, y: q.y, team: c.team }) && (br.goal !== 'front' || q.half === 'f')).sort((a, b) => D(a, c) + spotExp(c.team, a) * 0.25 - D(b, c) - spotExp(c.team, b) * 0.25).slice(0, 14).map(q => ({ q, path: findPath(c, q) }))
     .filter(o => o.path && fireLen(c, o.path) < FIRE_CLIP && pathLen(c, o.path) / RULES.runSpeed < left).sort((a, b) => pathLen(c, a.path) - pathLen(c, b.path)).map(o => o.q)[0];
 }
 // v15.2 过不去的人在哪等：附近不在烟里、不挨着火、敌人看不到的掩体；能看着出口更好
@@ -85,14 +85,14 @@ function fireSpot(p, m) {
   let best = null;
   for (const i of tilesNear(p, 7)) {
     const w = WALK[i];
-    if (smokeCovers(w, p.team) || G.mollies.some(o => o.team !== p.team && D(o, w) < o.r + 0.8) || coverScore(w.x | 0, w.y | 0) < 1) continue;
+    if (smokeCovers(w, p.team) || G.mollies.some(o => D(o, w) < o.r + 0.8) || coverScore(w.x | 0, w.y | 0) < 1) continue;
     if (used.some(u => D(u, w) < 1.3) || foes.some(e => losGrid(e.x, e.y, w.x, w.y))) continue;
     const sc = travelDist(p, w) - Math.min(coverScore(w.x | 0, w.y | 0), 3) * 0.5 - (losGrid(w.x, w.y, m.x, m.y) ? 1.5 : 0);
     if (!best || sc < best.sc) best = { x: w.x, y: w.y, sc };
   }
   if (!best || travelDist(p, best) > 8) return null;
   const path = findPath(p, best);
-  return path && (inEnemyMolly(p) || fireLen(p, path) === 0) ? best : null;
+  return path && (inMolly(p) || fireLen(p, path) === 0) ? best : null;
 }
 // 火灭了、或者血够踩过去了：接着做原来的事
 function fireBack(br, team, p) {
@@ -109,12 +109,12 @@ function fireTick(br, team, ps) {
   const ex = br.exec, S = br.site && SITES[br.site], now = G.time;
   for (const p of ps) {
     const T = p.task, pick = !!T && (T.kind === 'pickup' || (T.fireBk && T.fireBk.kind === 'pickup'));
-    const inF = inEnemyMolly(p), bk = T && T.fireBk, m0 = bk && T.fireM;
+    const inF = inMolly(p), bk = T && T.fireBk, m0 = bk && T.fireM;
     const at = inF || m0 || (now - (p.waitSmokeT || -9) < 0.3 && (p.intent || '').includes('燃烧'));
     if (!at) { if (p.fireW && now - p.fireW.l > 1) p.fireW = null; continue; }
     if (m0 && !G.mollies.includes(m0)) { fireBack(br, team, p); continue; }
     if (fireGoing(p) || p.saving || stalled(p) || !T || !T.pos || !(pick || (ex && ex.order.some(o => o.id === p.id && o.sent)))) continue;
-    const m = m0 || inF || G.mollies.filter(q => q.team !== team).sort((a, b) => D(a, p) - D(b, p))[0];
+    const m = m0 || inF || G.mollies.slice().sort((a, b) => D(a, p) - D(b, p))[0];
     if (!m) continue;
     const w = p.fireW = p.fireW && p.fireW.m === m ? p.fireW : { m, t0: now };
     w.l = now;
@@ -233,7 +233,7 @@ const goingIn = p => !!p.goIn && G.time >= p.goIn.at && G.time < p.goIn.until;
 // 出烟以后站哪：优先和队友拉出交叉；拉不出就站离队友近的架位
 function inSpot(p, site, s, M) {
   const S = SITES[site], H = HOLDS[site], used = matesOf(p).filter(q => q.task && q.task.pos).map(q => q.task.pos);
-  const L = [...H.main, ...H.link, ...H.both.deep].filter(h => inRect(h, S.rect) && !smokeCovers(h, p.team) && !inEnemyMolly({ x: h.x, y: h.y, team: p.team }) && used.every(u => D(u, h) > 1.5)).map(h => ({ h, d: travelDist(p, h) })).filter(o => o.d < 16).sort((a, b) => a.d - b.d);
+  const L = [...H.main, ...H.link, ...H.both.deep].filter(h => inRect(h, S.rect) && !smokeCovers(h, p.team) && !inMolly({ x: h.x, y: h.y, team: p.team }) && used.every(u => D(u, h) > 1.5)).map(h => ({ h, d: travelDist(p, h) })).filter(o => o.d < 16).sort((a, b) => a.d - b.d);
   for (const m of M) {
     const a0 = ang(s, m), o = L.find(({ h }) => losGrid(h.x, h.y, s.x, s.y) && D(h, m) >= 4 && Math.abs(adiff(a0, ang(s, h))) >= 1.05);
     if (o) return { h: o.h, cross: m };

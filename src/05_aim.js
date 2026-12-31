@@ -161,7 +161,7 @@ function splitSpot(p, tgt, foes) {
   let best = null, bs = -1e9;
   for (const r of [0.6, 1.0, 1.4]) for (let i = 0; i < 14; i++) {
     const a = i / 14 * Math.PI * 2, q = P(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r);
-    if (!walkP(q.x, q.y) || !clearLine(p.x, p.y, q.x, q.y) || G.mollies.some(m => m.team !== p.team && D(q, m) < m.r)) continue;
+    if (!walkP(q.x, q.y) || !clearLine(p.x, p.y, q.x, q.y) || inMolly(q)) continue;
     let n = 0, seeT = false;
     for (const f of foes) if (losGrid(q.x, q.y, f.x, f.y) && !smokeBlocks(q.x, q.y, f.x, f.y)) { n++; if (f === tgt) seeT = true; }
     // 最好：只剩目标一个人；其次：谁都看不到（退回去再单拉）

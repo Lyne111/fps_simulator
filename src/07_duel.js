@@ -231,7 +231,7 @@ function tuckSpot(p, eyes) {
     for (let i = 0; i < 16; i++) {
       const a = i / 16 * Math.PI * 2, q = P(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r);
       if (!walkP(q.x, q.y) || !clearLine(p.x, p.y, q.x, q.y) || eyes.some(e => losGrid(q.x, q.y, e.x, e.y))) continue;
-      if (G.mollies.some(m => m.team !== p.team && D(q, m) < m.r)) continue;
+      if (inMolly(q)) continue;
       const s = Math.min(...eyes.map(e => D(q, e))); // 同样近的，选离他们远的一边
       if (s > bs) { bs = s; best = q; }
     }
@@ -330,7 +330,7 @@ function tuckUtil(p) {
   if (k.call !== 'out' || D(p, k.e) > 16 || !byId(k.id).alive) return;
   const atk = p.team === G.atk && G.spike.state !== 'planted';
   const mid = f => { const q = P(lerp(p.x, k.e.x, f), lerp(p.y, k.e.y, f)); return walkP(q.x, q.y) ? q : P(k.e.x, k.e.y); };
-  const u = p.util.flash > (atk ? 1 : 0) ? ['flash', mid(0.75)] : p.util.molly && !atk && D(p, mid(0.6)) > 3.5 ? ['molly', mid(0.6)] : p.util.smoke && !atk ? ['smoke', mid(0.6)] : null;
+  const u = p.util.flash > (atk ? 1 : 0) ? ['flash', mid(0.75)] : p.util.molly && !atk && !utilClash(p, { type: 'molly', at: mid(0.6) }) ? ['molly', mid(0.6)] : p.util.smoke && !atk ? ['smoke', mid(0.6)] : null;
   if (!u) return;
   p.cutT = G.time + 10; G.v14.cut++;
   if (throwUtil(p, u[0], u[1])) log(`${p.name} 退回来后用${UTIL[u[0]].name}断后，不让对方追`, 'util', p.team);

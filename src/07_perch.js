@@ -135,7 +135,7 @@ function perchPick(p) {
 function perchDown(p) {
   const pc = p.task.perch;
   if (G.spike.carrier === p.id) return '拿了包';
-  if (inEnemyMolly(p) || G.mollies.some(m => m.team !== p.team && D(m, pc) < m.r + 0.3)) return '脚下着火';
+  if (inMolly(p) || G.mollies.some(m => D(m, pc) < m.r + 0.3)) return '脚下着火';
   const h = p.lastHitBy != null && G.time - p.lastHitT < 1 ? byId(p.lastHitBy) : null;
   if (h && h.alive && perchFull(pc, h)) return '侧面挨枪';
   if ((p.task.rk || p.task.bmUp) && !p.up && !p.climb && D(p, pc.foot) > 3) return ''; // v16.3 回防去占枪位的人：走到跟前再看能不能上
@@ -155,7 +155,7 @@ function perchTick(team) {
   for (const p of alive(team)) {
     const t = p.task;
     if (p.up && G.players.some(e => e.alive && e.team !== team && e.spot[p.id] && e.spot[p.id].vis)) pcMem(team, p.up).r = G.round;
-    if (t && t.perch) { if (p.up) G.v161.t += 0.25; if (!(p.up && canSeeAnyEnemy(p)) || inEnemyMolly(p)) { const why = perchDown(p); if (why) perchLeave(p, why); } continue; }
+    if (t && t.perch) { if (p.up) G.v161.t += 0.25; if (!(p.up && canSeeAnyEnemy(p)) || inMolly(p)) { const why = perchDown(p); if (why) perchLeave(p, why); } continue; }
     const r = perchPick(p);
     if (!r) continue;
     const { pc, at, src, why } = r;

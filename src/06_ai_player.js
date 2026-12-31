@@ -52,12 +52,12 @@ function smokeOnPath(p, path) {
   }
   return null;
 }
-// 这条路线会穿过的敌方燃烧区里，最晚灭的那一团
+// 这条路线会穿过的燃烧区里，最晚灭的那一团
 function fireOnPath(p, path) {
   let c = p, mo = null;
   for (const n of path) {
     const k = Math.max(1, Math.ceil(D(c, n) / 0.5));
-    for (let i = 1; i <= k; i++) { const m = inEnemyMolly({ x: lerp(c.x, n.x, i / k), y: lerp(c.y, n.y, i / k), team: p.team }); if (m && (!mo || m.t1 > mo.t1)) mo = m; }
+    for (let i = 1; i <= k; i++) { const m = inMolly({ x: lerp(c.x, n.x, i / k), y: lerp(c.y, n.y, i / k), team: p.team }); if (m && (!mo || m.t1 > mo.t1)) mo = m; }
     c = n;
   }
   return mo;
@@ -73,7 +73,7 @@ function ensurePath(p, pos) {
     NAV_FIRE = true; NAV_EYE = null;
     // 路被敌方的烟或火封住：绕路要多跑很远、或者绕过去比等它散掉还久，就走原路，到边上等（stepMove 会停），不绕半张图再折回来
     // v14.1 烟和火一起判断：两样同时封路时，只看其中一样会以为没有原路可走
-    const bySmoke = NAV_TEAM >= 0 && G.smokes.some(sm => sm.on && sm.team !== p.team), byFire = G.mollies.some(m => m.team !== p.team) && !inEnemyMolly(p) && !mollyUrgent(p) && !(p.task && p.task.dry); // v15.2 换了下包点的：照绕开火的路走
+    const bySmoke = NAV_TEAM >= 0 && G.smokes.some(sm => sm.on && sm.team !== p.team), byFire = G.mollies.length > 0 && !inMolly(p) && !mollyUrgent(p) && !(p.task && p.task.dry); // v15.2 换了下包点的：照绕开火的路走
     if (p.path && (bySmoke || byFire)) {
       if (bySmoke) NAV_TEAM = -1;
       NAV_FIRE = !byFire;
@@ -107,7 +107,7 @@ function ensurePath(p, pos) {
   }
 }
 function pathLenP(path) { let l = 0; for (let i = 1; i < path.length; i++) l += D(path[i - 1], path[i]); return l; }
-// 前面这一步要不要踩进敌方燃烧区：不急就在边上等它烧完
+// 前面这一步要不要踩进燃烧区：不急就在边上等它烧完
 // v14.2 要不要踩火只在这里定：血够才踩，踩进去了就走到底（以前"踩"和"躲"各判各的，会在火边来回抖）
 function mollyUrgent(p) {
   if (fireGoing(p) || G.time < (p.fireClip || 0)) return true; // v15.1 开打后决定踩过去；v15.2 换下包点时擦过火边
@@ -123,14 +123,14 @@ function stepMove(p, pos, speed) {
   if (!walkP(pos.x, pos.y)) { const [wx, wy] = nearestWalk(pos.x, pos.y); pos = P(wx + 0.5, wy + 0.5); }
   ensurePath(p, pos);
   if (!p.path || !p.path.length) return false;
-  if (!inEnemyMolly(p) && !mollyUrgent(p)) {
+  if (!inMolly(p) && !mollyUrgent(p)) {
     const n = p.path[0], dn = Math.max(0.01, D(p, n));
     // 沿路线往前看 0.7 格；下一个路径点很近时接着看再下一个，免得走进火里又退出来，来回折腾
     const m = dn < 0.7 && p.path[1], dm = m ? Math.max(0.01, D(n, m)) : 0, k = m ? Math.min(1, (0.7 - dn) / dm) : 0;
     const ahead = m ? P(lerp(n.x, m.x, k), lerp(n.y, m.y, k)) : P(p.x + (n.x - p.x) * Math.min(1, 0.7 / dn), p.y + (n.y - p.y) * Math.min(1, 0.7 / dn));
     // v13.6 刚从这团火里躲出来：烧完之前边上半格也不再踩，免得一进一退
     const mo = p.mollyOut && G.mollies.includes(p.mollyOut.m) ? p.mollyOut.m : null;
-    if (inEnemyMolly({ x: ahead.x, y: ahead.y, team: p.team }) || inEnemyMolly({ x: n.x, y: n.y, team: p.team }) && dn < 0.7 || mo && D(ahead, mo) < mo.r + 0.4 && D(ahead, mo) < D(p, mo)) { p.waitSmokeT = G.time; p.intent = '等燃烧烧完'; return true; }
+    if (inMolly({ x: ahead.x, y: ahead.y, team: p.team }) || inMolly({ x: n.x, y: n.y, team: p.team }) && dn < 0.7 || mo && D(ahead, mo) < mo.r + 0.4 && D(ahead, mo) < D(p, mo)) { p.waitSmokeT = G.time; p.intent = '等燃烧烧完'; return true; }
   }
   // 尊重烟：路线要进敌方烟、又没理由穿烟 → 在烟边停下等
   if (!smokeOK(p) && !enemySmokeAt(p.x, p.y, p.team)) {
@@ -517,7 +517,7 @@ function playerUpdate(p) {
     }
   } else {
     // ---- 非交火 ----
-    const molly = inEnemyMolly(p);
+    const molly = inMolly(p);
     if (p.defusing && molly && !defuseCommit(p)) stopDefuse(p);
     if (!p.planting && !p.defusing) {
       if (molly && !mollyUrgent(p)) { // 时间来不及了：血够就直接踩过去
@@ -654,11 +654,11 @@ function playerUpdate(p) {
   }
 
   // 捡枪：不在交火、没被闪、不在燃烧里时，去锁定的那把枪
-  if (p.pick && !tgt && !blind && !p.planting && !p.defusing && !inEnemyMolly(p)) {
+  if (p.pick && !tgt && !blind && !p.planting && !p.defusing && !inMolly(p)) {
     const d = G.drops.find(q => q.id === p.pick.id);
     if (d) { moveTo = D(p, d) > 0.3 ? d : null; mode = 'run'; wantAim = wantAim === null && p.task && p.task.aim ? ang(p, p.task.aim) : wantAim; p.intent = `去捡${WEAPONS[d.w].name}`; }
   }
-  if (p.planting && inEnemyMolly(p)) { p.planting = false; p.plantProg = 0; gunUp(p); }
+  if (p.planting && inMolly(p)) { p.planting = false; p.plantProg = 0; gunUp(p); }
   if (p.planting) {
     p.intent = fakeOn(G.brains[p.team]) ? '假埋中' : '下包中';
     p.plantProg += DT;
@@ -687,7 +687,7 @@ function playerUpdate(p) {
   let moved = false;
   if (perchStep(p, moveTo, !!tgt || blind)) moveTo = null; // v16.1 上下矮墙
   // 闪光刚结束：先在掩体边稳住 0.8 秒，再按原任务走
-  if (moveTo && !tgt && !blind && now < (p.postBlindUntil || 0) && !inEnemyMolly(p) && p.blindCover) { moveTo = null; if (p.task && p.task.aim) wantAim = wantAim === null ? ang(p, p.task.aim) : wantAim; }
+  if (moveTo && !tgt && !blind && now < (p.postBlindUntil || 0) && !inMolly(p) && p.blindCover) { moveTo = null; if (p.task && p.task.aim) wantAim = wantAim === null ? ang(p, p.task.aim) : wantAim; }
   if (moveTo && !p.planting && !p.defusing) {
     if (p.path && p.path.length) moveDir = ang(p, p.path[0]);
     moveTo = offLow(moveTo);

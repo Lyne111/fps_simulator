@@ -287,7 +287,7 @@ function damage(t, dmg, src, head, wname) {
   if (t.armor > 0) { const ab = Math.min(t.armor, rem); t.armor -= ab; rem -= ab; }
   t.hp -= rem;
   if (src && src.team !== t.team) t.dealt = (t.dealt || 0) + real; // 对面打了他多少（对面自己知道）
-  if (src) {
+  if (src && src.team !== t.team) { // v18.2 烧到自己人不算伤害、不算助攻
     src.stats.dmg += Math.min(real, 150); src.roundDmg += Math.min(real, 150);
     t.damagedBy[src.id] = G.time;
     G.seenW[t.team][src.id] = src.weapon;
@@ -536,8 +536,9 @@ function smokeOK(p) {
   if (p.team !== G.atk && G.spike.state === 'planted' && RULES.spikeTime - (G.time - G.spike.plantT) < 16) return true;
   return false;
 }
-function inEnemyMolly(p) {
-  for (const m of G.mollies) if (m.team !== p.team && D(p, m) < m.r) return m;
+// v18.2 站在火里：不分是谁扔的，自己队的火一样烧自己人
+function inMolly(p) {
+  for (const m of G.mollies) if (D(p, m) < m.r) return m;
   return null;
 }
 function utilStep() {
@@ -554,9 +555,11 @@ function utilStep() {
   let ch = false;
   for (const m of G.mollies) {
     if (G.time >= m.t1) { m.dead = true; ch = true; continue; }
+    if (G.phase !== 'live') continue; // v18.2 回合打完大家都不动了，不再烧人
     for (const p of G.players) {
-      if (!p.alive || p.team === m.team) continue;
-      if (D(p, m) < m.r) damage(p, UTIL.molly.dps * DT, byId(m.owner), false, '燃烧');
+      if (!p.alive || D(p, m) >= m.r) continue;
+      if (p.team === m.team) { const V = G.v182; V.dmg += UTIL.molly.dps * DT; if (p.ffM !== m) { p.ffM = m; V.n++; } if (p.hp + p.armor <= UTIL.molly.dps * DT) { V.die++; log(`${p.name} 被${p.id === m.owner ? '自己' : '队友 ' + byId(m.owner).name + ' '}的燃烧弹烧死`, 'kill', p.team); } }
+      damage(p, UTIL.molly.dps * DT, byId(m.owner), false, '燃烧');
     }
   }
   if (ch) { G.mollies = G.mollies.filter(m => !m.dead); updatePenalty(); }

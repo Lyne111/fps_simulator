@@ -46,9 +46,9 @@ function utilClash(p, u) {
     const hit = q => q.type === 'flash' && q.team === p.team && D(q, u.at) < 8;
     return G.projs.some(hit) || (G.utilLog || []).some(q => hit(q) && G.time - q.t < 1) ? 3 : 0;
   }
-  if (u.type === 'molly') { // 不烧队友
+  if (u.type === 'molly') { // 不烧队友，v18.2 也不烧自己
     const r = UTIL.molly.r;
-    return matesOf(p).some(m => D(m, u.at) < r + 0.6 || (m.task && m.task.pos && D(m.task.pos, u.at) < r && D(m, u.at) < 7)) ? 2 : 0;
+    return [p, ...matesOf(p)].some(m => D(m, u.at) < r + 0.6 || (m.task && m.task.pos && D(m.task.pos, u.at) < r && D(m, u.at) < 7)) ? 2 : 0;
   }
   return 0;
 }

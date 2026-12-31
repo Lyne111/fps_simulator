@@ -43,7 +43,7 @@ function plantPick(br, team, c, any) {
   const site = br.site, recent = contactsOf(team, 4), near6 = contactsOf(team, 6), front = br.goal === 'front';
   const mates = alive(team).filter(p => p !== c), nA = mates.length + 1, nD = alive(1 - team).length;
   const safe = q => recent.every(e => !losGrid(e.x, e.y, q.x, q.y) || smokeBlocks(e.x, e.y, q.x, q.y));
-  const burn = q => { const m = inEnemyMolly({ x: q.x, y: q.y, team }); return m ? (m.t1 - G.time) * RULES.runSpeed : 0; };
+  const burn = q => { const m = inMolly({ x: q.x, y: q.y, team }); return m ? (m.t1 - G.time) * RULES.runSpeed : 0; };
   const minB = front ? Math.min(...plantList(site).filter(q => q.half === 'f').map(q => q.back)) : 0;
   const L = plantList(site).filter(q => (!front || q.half === 'f') && (any || safe(q))).map(q => {
     const exp = spotExp(team, q), back = front ? Math.max(0, q.back - BACK_OK) : 0;
