@@ -120,6 +120,17 @@ function mollyLate(p) {
   if (G.spike.state === 'planted') return p.team !== G.atk && RULES.spikeTime - (G.time - G.spike.plantT) < RULES.defuseTime + 3;
   return p.team === G.atk && RULES.roundTime - G.t < 18;
 }
+// v18.4 能不能不踩当前路径点、直接去下一个点。火和烟的格子只是寻路时绕着走，不算墙；从外面走进去才不行
+function canCut(p, n) {
+  if (clearLine(p.x, p.y, n.x, n.y)) return true;
+  if (!bodyFits(p, n)) return false;
+  const fire = !inMolly(p), smoke = !smokeOK(p) && !enemySmokeAt(p.x, p.y, p.team), d = D(p, n); // 已经在里面的，往外走不用管
+  for (let s = 0; s <= d + 0.2; s += 0.2) {
+    const k = Math.min(1, s / (d || 1)), x = lerp(p.x, n.x, k), y = lerp(p.y, n.y, k);
+    if (fire && inMolly({ x, y, team: p.team }) || smoke && enemySmokeAt(x, y, p.team)) return false;
+  }
+  return true;
+}
 function stepMove(p, pos, speed) {
   if (!walkP(pos.x, pos.y)) { const [wx, wy] = nearestWalk(pos.x, pos.y); pos = P(wx + 0.5, wy + 0.5); }
   ensurePath(p, pos);
@@ -140,7 +151,7 @@ function stepMove(p, pos, speed) {
     if (enemySmokeAt(ahead.x, ahead.y, p.team)) { p.waitSmokeT = G.time; p.intent = '等烟散'; return true; }
   }
   // 和队友挤在同一个路径点上：离它够近、又能直接走到下一个点，就算走过了（不然两人绕着这个点一直打转）
-  while (p.path.length > 1 && D(p, p.path[0]) < 0.6 && G.players.some(q => q !== p && q.alive && q.team === p.team && D(q, p) < 0.7) && clearLine(p.x, p.y, p.path[1].x, p.path[1].y)) p.path.shift();
+  while (p.path.length > 1 && D(p, p.path[0]) < 0.6 && G.players.some(q => q !== p && q.alive && q.team === p.team && D(q, p) < 0.7) && canCut(p, p.path[1])) p.path.shift();
   let rem = speed * DT;
   while (rem > 0 && p.path.length) {
     const n = p.path[0], d = D(p, n);

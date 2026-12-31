@@ -175,7 +175,7 @@ function step() {
         continue;
       }
       // v14.2 队友在下包 / 拆包不能动：走过来的人贴着他绕过去，不然正对着走会一直被顶回来
-      const w = a.team === b.team ? 1 : 0, wx = w ? ux * Math.cos(w) - uy * Math.sin(w) : ux, wy = w ? ux * Math.sin(w) + uy * Math.cos(w) : uy;
+      const w = a.team !== b.team ? 0 : fixA ? passSide(b, a) : passSide(a, b), wx = w ? ux * Math.cos(w) - uy * Math.sin(w) : ux, wy = w ? ux * Math.sin(w) + uy * Math.cos(w) : uy;
       if (!fixA) { a.x -= wx * k; a.y -= wy * k; pushOutWalls(a); }
       if (!fixB) { b.x += wx * k; b.y += wy * k; pushOutWalls(b); }
     }
@@ -185,6 +185,15 @@ function step() {
   checkEnd();
 }
 
+// v18.4 m 从不能动的队友 s 旁边绕过去走哪一侧：默认靠右，右边是墙就走左边；选好以后贴着他的这段时间不换边，免得来回摆
+function passSide(m, s) {
+  const o = m.side;
+  if (o && o.s === s && G.time - o.t < 0.5) { o.t = G.time; return o.w; }
+  const a = Math.atan2(m.y - s.y, m.x - s.x), open = w => [1, 1.8].every(k => walkP(s.x + Math.cos(a + w * k) * 0.55, s.y + Math.sin(a + w * k) * 0.55));
+  const w = !open(1) && open(-1) ? -1 : 1;
+  m.side = { s, w, t: G.time };
+  return w;
+}
 // 同队：站着的人给路过的队友让路（往路线侧面让开），走路的人不受影响
 function yieldTo(s, m) {
   if (s.up || s.climb || s.speed > 0.3 || m.speed < 0.3 || !m.path || !m.path.length) return false;
