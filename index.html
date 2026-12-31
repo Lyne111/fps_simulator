@@ -10797,9 +10797,16 @@ const REASON = { elim: '全歼', detonate: '引爆', defuse: '拆除', time: '�
 const ECON_NAMES = { pistol: '手枪局', eco: '经济局', force: '强起', full: '全起', bonus: '奖励局', anti: '反经济局' };
 const RIFLES = ['falcon', 'longbow'];
 
+// v18.4 开新比赛先清掉上一场算过的东西：这些结果和当时地上的火、攻守方、第一次来问的位置有关，
+// 留着的话，同一个种子接在别的比赛后面打会不一样。只和地形有关的缓存（视线等）不用清
+function clearMemo() {
+  pathCache.clear(); coverCache.clear(); DEF_RING.clear(); OUT_POST.clear(); clearObj(PLANTS);
+  HIDE_SPOTS = null; BLAST = null;
+  for (const pc of PERCHES) pc.mt = undefined;
+}
 function newMatch(seed) {
   rng = mulberry32(seed);
-  pathCache.clear();
+  clearMemo();
   G = {
     seed, time: 0, t: 0, phase: 'buy', phaseT: 0, round: 0, score: [0, 0], atk: 0, over: false, winner: -1,
     players: [], smokes: [], mollies: [], projs: [], recons: [], wires: [], fx: [], corpses: [],
