@@ -26,7 +26,7 @@ function resetPlayer(p, pos, facing) {
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, putW: null, putT: -99, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
     stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, hush: null, jiggle: null, gun: null, pkBurn: null, nextJig: 0, impatientUntil: 0, quiet: false,
-    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false, waitGrp: 0, dealt: 0, duel: null, up: null, climb: null, z: 0, upT: -9, pcT: -9, tuck: null, shotN: 0, cutT: 0, chaseK: null, burn: null, zxN: 0, zxT: -9, pairUntil: 0, hkT: -9, hkK: null,
+    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, pf: null, wf: null, swingT: -9, pfLog: null, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false, waitGrp: 0, dealt: 0, duel: null, up: null, climb: null, z: 0, upT: -9, pcT: -9, tuck: null, shotN: 0, cutT: 0, chaseK: null, burn: null, zxN: 0, zxT: -9, pairUntil: 0, hkT: -9, hkK: null,
   });
 }
 
@@ -164,12 +164,23 @@ function see(o, t, l, d) {
     G.seenW[o.team][t.id] = t.weapon;
   } else if (sp) sp.vis = false;
 }
+// v18.6 统计：墙角相遇时谁先看到谁、早多久
+function firstLook(a, b, la, lb) {
+  const k = a.id * 10 + b.id, V = G.v186, L = G.look; let q = L.get(k);
+  if (!la && !lb) { if (q) L.delete(k); return; }
+  if (!q) L.set(k, q = { n: 0, f: 0, done: false, near: 0 });
+  if (q.done) return;
+  if (la && lb) { q.done = true; V.met++; if (q.f) { V.one++; V.lead += q.n * DT; if (q.near) V[q.near === q.f ? 'near' : 'far']++; } return; }
+  if (!q.f) { q.f = la ? 1 : 2; const e = edgeOf(a, b); if (e.c) q.near = e.dp < e.dq ? 1 : 2; }
+  q.n++;
+}
 function visionStep() {
   const A = G.players.filter(p => p.alive && p.team === 0), B = G.players.filter(p => p.alive && p.team === 1);
   for (const a of A) for (const b of B) {
     const d = D(a, b);
-    const l = d < 60 && los(a, b);
-    see(a, b, l, d); see(b, a, l, d);
+    if (d >= 60) { see(a, b, false, d); see(b, a, false, d); continue; }
+    const la = bodySeen(a, b), lb = la === 2 && !a.up && !b.up ? 2 : bodySeen(b, a); // v18.6 两边分开算
+    see(a, b, la > 0, d); see(b, a, lb > 0, d); if (G.phase === 'live') firstLook(a, b, la, lb);
   }
 }
 
@@ -197,7 +208,7 @@ function hitChance(p, t, d, w) {
   if (coverBetween(p, t)) pc *= 0.8; // v14 软掩体：只是稍微难打一点
   if (G.time < p.blindUntil) pc *= 0.08;
   if (p.stillT > 0.8) pc *= 1.12;                                  // 站定架枪，准星更稳
-  else if (p.stillT < 0.2) pc *= 0.7 + 0.28 * (p.st.stop / 100);  // 刚急停：急停越好越准
+  else if (p.stillT < 0.2 && !p.pf) pc *= 0.7 + 0.28 * (p.st.stop / 100);  // 刚急停：急停越好越准
   const stress = (p.hp < 40 ? 1 : 0) + (alive(p.team).length === 1 ? 1 : 0);
   pc *= 1 - stress * 0.07 * (1 - p.st.comp / 100);
   if (p.speed < 0.6 && calmShot(p, t)) pc += Math.max(0, 0.96 - pc) * (CALM[0] + CALM[1] * p.st.comp / 100); // v18.1 占了先手，瞄稳了打
@@ -224,7 +235,7 @@ function fire(p, t) {
   if (p.mag <= 0) startReload(p);
   gunNoise(p);
   const d = D(p, t);
-  const hc = hitChance(p, t, d, w), ho = headOnly(p, t); // v16.1 只露头：要么打中头，要么打在箱子上穿过去
+  const hc = hitChance(p, t, d, w), ho = headOnly(p, t), part = bodySeen(p, t); // v16.1 只露头：要么打中头，要么打在箱子上穿过去
   const roll = rng(), hit = roll < (ho ? hc * (HO_HEAD + HO_BOX) : hc);
   let tx = t.x, ty = t.y, head = false;
   if (hit) {
@@ -232,7 +243,8 @@ function fire(p, t) {
     let hs = 0.1 + 0.32 * a;
     if (p.spray === 0) hs *= 1.25;
     if (p.spray > 3) hs *= 0.6;
-    head = ho ? roll < hc * HO_HEAD : rng() < clamp(hs, 0, 0.8);
+    head = ho ? roll < hc * HO_HEAD : rng() < clamp(hs, 0, 0.8) && part !== 1; // v18.6 只露肩膀：打得中身体，打不到头
+    if (part === 1) G.v186.shd++;
     let dmg = head ? w.head : ho ? Math.round(w.body * PIERCE[w.type]) : w.body;
     if (ho) { G.v161[head ? 'hs' : 'box']++; t.hoHit = head ? '爆头' : '穿箱子'; } else if (t.up) t.hoHit = '全身';
     if (d > w.eff * 1.2) dmg = Math.round(dmg * w.falloff);
@@ -257,7 +269,7 @@ function flashCover(p, from, thrower) {
   for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
     const x = Math.floor(p.x) + dx + 0.5, y = Math.floor(p.y) + dy + 0.5, d = Math.hypot(x - p.x, y - p.y);
     if (d > 3.6 || d >= bd || !walkP(x, y) || !clearLine(p.x, p.y, x, y)) continue;
-    if (th.some(t => losGrid(x, y, t.x, t.y))) continue;
+    if (th.some(t => bodyOut(t, P(x, y)))) continue;
     bd = d; best = P(x, y);
   }
   if (!best) { const a = ang(from, p); const q = P(p.x + Math.cos(a) * 2.5, p.y + Math.sin(a) * 2.5); if (walkP(q.x, q.y)) best = q; }

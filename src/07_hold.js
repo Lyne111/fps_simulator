@@ -22,7 +22,7 @@ function offChance(p, site, ent, lastLine) {
   return pr;
 }
 const holdLabel = (kind, site, ent) => `${{ off: '非预瞄位架', front: '前点架', back: '后点架' }[kind] || '预瞄位架'} ${ent === 'both' ? site + ' 点两个入口' : SITES[site].entries[ent].name}`;
-const isBurnedSpot = (team, h) => (G.burned[team] || []).some(b => G.time - b.t < 25 && D(b, h) < 2);
+const isBurnedSpot = (team, h) => (G.burned[team] || []).some(b => (b.all || G.time - b.t < 25) && D(b, h) < (b.all ? 1.5 : 2)); // v18.6 开过枪的枪位（all）这回合全队都不再用
 // 选一个架枪位：first 不为空时和他拉开交叉角度
 function chooseHold(p, site, ent, used, first, lastLine) {
   const offL = ((HOLDS[site].off || {})[ent] || []).filter(h => !isBurnedSpot(p.team, h));
@@ -48,16 +48,27 @@ function offPP(q, site) {
 
 // ---- 周旋 ----
 function holderOf(p) { return p.alive && p.task && p.task.hold && D(p, p.task.pos) < 1.5; }
+// v18.6 枪位只用一次：在架枪位开过枪，不管打没打中、有没有被看到，对方下次就会预瞄这里。攻方控图的 peek 位另有规则，不算
+function shotSpot(p) {
+  if (G.time - p.lastShotT > 0.3 || !holderOf(p) || p.jig || p.team === G.atk && G.spike.state !== 'planted') return;
+  const L = G.burned[p.team] = G.burned[p.team] || [], at = p.up || p;
+  if (L.some(b => b.all && b.who === p.id && D(b, at) < 1)) { if (p.burn) p.burn.shot = true; return; }
+  if (L.some(b => b.all && D(b, at) < 1.5)) G.v186.again++; // 已经用过的枪位又开了枪
+  L.push({ x: at.x, y: at.y, t: G.time, all: true, who: p.id }); G.v186.spot++;
+  const e = p.lastEnemy ? byId(p.lastEnemy.id) : null, x = p.lastEnemy || P(p.x + Math.cos(p.aim) * 12, p.y + Math.sin(p.aim) * 12);
+  p.burn = { at: P(p.x, p.y), by: e ? e.id : -1, ex: P(x.x, x.y), t: G.time, clear: 0, lost: false, shot: true };
+}
 function burnTrack(p) {
+  shotSpot(p);
   if (!holderOf(p) && !p.burn) return;
   let seenBy = null;
   for (const e of G.players) if (e.alive && e.team !== p.team && e.spot[p.id] && e.spot[p.id].vis) { seenBy = e; break; }
   if (!seenBy && p.lastHitBy != null && G.time - p.lastHitT < 0.3) { const e = byId(p.lastHitBy); if (e.alive && e.team !== p.team) seenBy = e; }
   if (seenBy && holderOf(p)) {
-    if (!p.burn || p.burn.by !== seenBy.id || D(p.burn.at, p) > 2) p.burn = { at: P(p.x, p.y), by: seenBy.id, ex: P(seenBy.x, seenBy.y), t: G.time, clear: 0, lost: false };
+    if (!p.burn || p.burn.by !== seenBy.id || D(p.burn.at, p) > 2) p.burn = { at: P(p.x, p.y), by: seenBy.id, ex: P(seenBy.x, seenBy.y), t: G.time, clear: 0, lost: false, shot: !!(p.burn && p.burn.shot && D(p.burn.at, p) < 1.5) };
     else { p.burn.ex = P(seenBy.x, seenBy.y); p.burn.clear = 0; }
   }
-  if (p.burn && !byId(p.burn.by).alive) p.burn = null;
+  if (p.burn && !p.burn.shot && !byId(p.burn.by).alive) p.burn = null; // 开过枪的：人打死了也要走
 }
 function zxMustStay(p, b) {
   const team = p.team;
@@ -66,7 +77,15 @@ function zxMustStay(p, b) {
   if (G.spike.state !== 'planted' && tapKnown(team, p)) return '听到对方在下包';
   return '';
 }
-function nextHoldSpot(p, b) {
+// v18.6 放掉开过枪的枪位以后去哪：对方人多、自己残血、没人能补 → 后面的枪位；有人能补、对方还要往里进 → 不直架了，改架过点
+function leaveWhy(p, b) {
+  const team = p.team, foes = contactsFor(p, 5).filter(c => D(c, b.at) < 22), near = alive(team).filter(m => D(m, p) < 16).length;
+  if (isHurt(p)) return ['back', '残血'];
+  if (foes.length > near) return ['back', '对方人多'];
+  if (near < 2) return ['back', '没人能补'];
+  return ['pass', '有人能补'];
+}
+function nextHoldSpot(p, b, way) {
   const team = p.team, br = G.brains[team];
   let site, obj, cands;
   if (team === G.atk) {
@@ -85,7 +104,15 @@ function nextHoldSpot(p, b) {
     && losGrid(c.x, c.y, obj.x, obj.y) && (!losGrid(c.x, c.y, e.x, e.y) || Math.abs(adiff(ang(e, c), ang(e, b.at))) >= 0.6));
   const low = lowFar(p, b.by, LOW_FAR); // v18.3 拿短枪、对面是长枪：换到离他要来的地方近一点的
   const sc = c => (low ? -Math.abs(D(c, e) - 8) : Math.min(D(c, e), 20)) * 0.12 + Math.min(coverScore(c.x | 0, c.y | 0), 3) * 0.35 - travelDist(p, c) * 0.1 + (c.kind === 'off' ? 0 : 0.2);
-  ok.sort((a, b2) => sc(b2) - sc(a));
+  if (way && way[0] === 'pass' && (site === 'A' || site === 'B') && team !== G.atk) {
+    const ent = p.task && entOf(p.task, site), L = [...(HOLDS[site].pass[ent] || []), ...HOLDS[site].cross].filter(h => freeSpot(p, h) && D(h, b.at) > 2 && travelDist(p, h) < 14 && pathHidden(p, h, contactsOf(team, 4)));
+    if (L.length) { L.sort((a, b2) => travelDist(p, a) - travelDist(p, b2)); return { c: L[0], e, site, pass: true }; }
+  }
+  const s0 = sc;
+  // 退到更后面：离他比原来远；优先离墙角比他远的位置，他拉出来时我先看到他
+  const sb = c => { const E = edgeOf(c, e); return s0(c) + (way && way[0] === 'back' && D(c, e) > D(b.at, e) + 1 ? 0.8 : 0) + (way && E.c && E.dp > E.dq ? 0.4 : 0); };
+  if (way) for (const c of ok) c.lv = sb(c);
+  ok.sort((a, b2) => way ? b2.lv - a.lv : sc(b2) - sc(a));
   const foes = contactsOf(team, 4);
   for (const c of ok.slice(0, 5)) {
     const path = findPath(p, c);
@@ -106,18 +133,31 @@ function holdTick(team) {
     const seen = canSeeAnyEnemy(p) || G.players.some(e => e.alive && e.team !== team && e.spot[p.id] && e.spot[p.id].vis);
     if (seen) { b.clear = 0; continue; }
     b.clear += 0.25;
-    if (b.clear < 0.4) continue;
+    if (b.clear < (b.shot ? 0.25 : 0.4)) continue;
     if (!b.lost) { b.lost = true; G.v12.burnLost++; }
-    if (!ZX_ON || (p.zxN || 0) >= 4 || G.time - (p.zxT || -9) < 3 || !holderOf(p) && !(p.task && p.task.hold)) continue;
+    const sh = b.shot; // v18.6 开过枪：这一波打完马上走，不限次数
+    if (sh ? G.time - (b.try || -9) < 1 : (p.zxN || 0) >= 4 || G.time - (p.zxT || -9) < 3) continue;
+    if (!ZX_ON || !holderOf(p) && !(p.task && p.task.hold)) continue;
     if (zxMustStay(p, b)) continue;
-    const r = nextHoldSpot(p, b);
-    if (!r) { G.v12.zxFail++; p.zxT = G.time; continue; }
+    if (sh && (D(p, b.at) > 2.5 || D(p.task.pos, b.at) > 1.5)) { p.burn = null; continue; } // 已经被叫去别处
+    const way = sh ? leaveWhy(p, b) : null, r = nextHoldSpot(p, b, way);
+    if (!r) {
+      G.v12.zxFail++; p.zxT = G.time;
+      if (sh) { // 哪都去不了：先藏在掩体后等队友，不再拉同一个位置
+        b.try = G.time;
+        const q = !p.tuck && !p.up && D(p, b.ex) < 30 ? tuckSpot(p, [b.ex]) : null;
+        if (q) { p.tuck = { q, e: P(b.ex.x, b.ex.y), id: b.by, call: 'out', until: G.time + 2.5, cut: false }; if (!b.hid) { b.hid = true; G.v186.hid++; log(`${p.name} 在这个枪位开过枪了，暂时没有别的位置可换 → 藏在掩体后等队友`, 'call', team); } }
+      }
+      continue;
+    }
     const { c, e, site } = r;
-    (G.burned[team] = G.burned[team] || []).push({ x: b.at.x, y: b.at.y, t: G.time });
+    if (!sh) (G.burned[team] = G.burned[team] || []).push({ x: b.at.x, y: b.at.y, t: G.time }); else G.v186[r.pass ? 'toPass' : 'toBack']++;
     p.zxN = (p.zxN || 0) + 1; p.zxT = G.time; p.burn = null; G.v12.zx++; if (lowFar(p, b.by, LOW_FAR)) G.v183.lowMv++;
     const near = D(p, e) < 12;
+    if (p.task.perch) p.task.perch = null;
     setTask(p, goTask(c, e, team === G.atk ? '周旋 · 换枪位（守包）' : '周旋 · 换枪位', near ? 'walk' : 'run', { hold: true, ent: c.ent, quiet: near, quietR: 12 }));
-    log(`${p.name} 位置暴露了，不再原地拉，${near ? '静步' : ''}换到 ${zoneName(c.x, c.y)} 的${c.kind === 'off' ? '非预瞄位' : '预瞄位'}继续架`, 'call', team);
+    if (sh) log(`${p.name} 在${zoneName(b.at.x, b.at.y)}的枪位开过枪，放掉它（${way[1]}）→ ${r.pass ? `不直架了，改架过点 ${zoneName(c.x, c.y)}` : `换到 ${zoneName(c.x, c.y)} 的枪位`}`, 'call', team);
+    else log(`${p.name} 位置暴露了，不再原地拉，${near ? '静步' : ''}换到 ${zoneName(c.x, c.y)} 的${c.kind === 'off' ? '非预瞄位' : '预瞄位'}继续架`, 'call', team);
   }
 }
 

@@ -312,8 +312,8 @@ function stallBack(p, tgt) {
   if (!stalled(p) || G.time < p.stall.at + 0.4 || p.planting || p.defusing) return null;
   if (looksWeak(tgt) && p.hp > 40) return null;
   let b = p.stall.back;
-  if (!b || losGrid(b.x, b.y, tgt.x, tgt.y) || D(b, p) < 0.3) b = p.stall.back = retreatPoint(p, tgt);
-  return b && D(b, p) < 4.5 && !losGrid(b.x, b.y, tgt.x, tgt.y) ? b : null;
+  if (!b || bodyOut(tgt, b) || D(b, p) < 0.3) b = p.stall.back = retreatPoint(p, tgt);
+  return b && D(b, p) < 4.5 && !bodyOut(tgt, b) ? b : null;
 }
 // 没在对枪的人：不过去送、不补枪；站在他们看得到的地方就挪到看不到、又还能看住包或点的位置
 function stallTick(br, team, ps) {

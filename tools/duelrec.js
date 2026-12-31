@@ -36,7 +36,7 @@ const AD = { L: new Map(), last: new Map(), out: [] };
     if (l === undefined || G.time - l > 1.5 || G.time < l) {
       const da = Math.abs(adiff(t.aim, ang(t, p))) * 180 / Math.PI, s = t.spot[p.id];
       const kind = G.time < t.blindUntil ? '被闪' : da > 120 ? '背身' : da > 55 ? '侧身' : !(s && s.vis) || s.ready - G.time > 0.25 ? '先手' : '';
-      if (kind) AD.L.set(q, { seed: G.seed, round: G.round, rt: +G.t.toFixed(1), p: p.id, t: t.id, name: [p.name, t.name], kind, d: D(p, t), w: WEAPONS[p.weapon].type });
+      if (kind) AD.L.set(q, { seed: G.seed, round: G.round, rt: +G.t.toFixed(1), p: p.id, t: t.id, name: [p.name, t.name], kind, d: D(p, t), w: WEAPONS[p.weapon].type, shd: bodySeen(p, t) === 1 });
     }
     AD.last.set(q, G.time);
     f0(p, t);
@@ -79,8 +79,8 @@ exports.tag = h => {
 };
 // 马枪比例：旁人插手的（队友打掉、被别人打死）不算
 exports.whiff = out => {
-  const A = out.filter(e => e.how !== 'third'), n = (L, h) => L.filter(e => e.how === h).length, pc = (a, b) => (100 * a / Math.max(1, b)).toFixed(0) + '%';
-  return `v18.1 马枪：占了大便宜先开枪 ${A.length} 次，没赢 ${pc(A.length - n(A, 'win'), A.length)}（反被打死 ${pc(n(A, 'lose'), A.length)}，让人跑掉 ${pc(n(A, 'gone'), A.length)}）；` + ['背身', '侧身', '被闪', '先手'].map(k => { const L = A.filter(e => e.kind === k); return `${k} ${pc(L.length - n(L, 'win'), L.length)}(${L.length})`; }).join(' ');
+  const A = out.filter(e => e.how !== 'third'), H = A.filter(e => !e.shd), n = (L, h) => L.filter(e => e.how === h).length, pc = (a, b) => (100 * a / Math.max(1, b)).toFixed(0) + '%';
+  return `v18.1 马枪：占了大便宜先开枪 ${A.length} 次，没赢 ${pc(A.length - n(A, 'win'), A.length)}（反被打死 ${pc(n(A, 'lose'), A.length)}，让人跑掉 ${pc(n(A, 'gone'), A.length)}）；头也露出来时 ${H.length} 次没赢 ${pc(H.length - n(H, 'win'), H.length)}（其余是只看见肩膀，v18.6）；` + ['背身', '侧身', '被闪', '先手'].map(k => { const L = A.filter(e => e.kind === k); return `${k} ${pc(L.length - n(L, 'win'), L.length)}(${L.length})`; }).join(' ');
 };
 exports.show = (out, sp) => {
   const q = (L, p) => { const a = L.slice().sort((x, y) => x - y); return a.length ? a[Math.min(a.length - 1, Math.floor(p * a.length))] : 0; };

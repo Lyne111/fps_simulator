@@ -674,7 +674,7 @@ function renderFrame() {
   { const F = R.follow >= 0 ? G.players[R.follow] : null;
     R.expoN = -1;
     if (F && F.alive && G.phase === 'live') {
-      const foes = G.players.filter(e => e.alive && e.team !== F.team && los(e, F));
+      const foes = G.players.filter(e => e.alive && e.team !== F.team && bodySeen(e, F)); // v18.6 露出肩膀也算
       R.expoN = foes.length;
       const [fx, fy] = toScreen(F.x, F.y, 0.6);
       g.setLineDash([4, 3]); g.lineWidth = 1.4;

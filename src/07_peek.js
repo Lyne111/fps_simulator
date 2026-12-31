@@ -75,7 +75,7 @@ function peekStep(p) {
 }
 // 看到人时能不能缩回藏身点；还在过去的路上就撞见人，藏身点躲得住才往那边躲，否则按正常对枪处理
 function peekHides(p, e) {
-  if (D(p, e) > 5 && (p.jig.st !== 'go' || p.jig.dive || !losGrid(p.jig.s.x, p.jig.s.y, e.x, e.y))) return true;
+  if (D(p, e) > 5 && (p.jig.st !== 'go' || p.jig.dive || !bodyOut(e, p.jig.s))) return true;
   p.jig = null; return false;
 }
 // peek 时看到人：报点，缩回

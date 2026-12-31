@@ -25,6 +25,7 @@ const inFront = (k, q) => (MAP.front ? MAP.front[k].some(r => inRect(q, r)) : ha
 const smkCut = (S, p, q) => S.some(s => segDist(s.x, s.y, p.x, p.y, q.x, q.y) < UTIL.smoke.r * 0.9);
 // 站在 e、面朝 face 的人看得到哪些格子，规则和游戏的 see 一样：有视线、烟没挡住、在面前约 110 度里（2 格内不管朝哪都看得到）
 // on = 现在看得到，off = 转过身才看得到；low = 踩在矮墙上的人也算站位
+// 游戏里人有宽度（v18.6 bodySeen）：站在格子边上的人，肩膀可能先露出来；这里按格子中心画，只差半格以内
 const seesPt = (S, e, w) => D(e, w) < 60 && losGrid(e.x, e.y, w.x, w.y) && (D(e, w) < 1.4 || !smkCut(S, e, w));
 const inFov = (e, face, w) => D(e, w) < 2 || Math.abs(adiff(face, ang(e, w))) < FOV_HALF;
 function eyeView(e, face, S, low = []) {

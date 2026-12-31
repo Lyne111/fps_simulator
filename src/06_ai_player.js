@@ -207,7 +207,7 @@ function pickTarget(p) {
 function retreatPoint(p, tgt) {
   for (let i = p.trail.length - 1; i >= 0; i--) {
     const q = p.trail[i];
-    if (D(q, p) > 0.8 && !losGrid(q.x, q.y, tgt.x, tgt.y)) return q;
+    if (D(q, p) > 0.8 && !bodyOut(tgt, q)) return q;
   }
   const a = ang(tgt, p);
   const q = P(p.x + Math.cos(a) * 3, p.y + Math.sin(a) * 3);
@@ -450,6 +450,7 @@ function playerUpdate(p) {
   const tgt = blind ? null : pickTarget(p);
   if (blind) p.tgtId = -1;
   let wantAim = null, moveTo = null, mode = 'run', moveDir = null, taskMove = false;
+  const early = prefireShot(p); // v18.6 预瞄提前抢
 
   // 炸弹拾取
   if (G.spike.state === 'dropped' && p.team === G.atk && D(p, G.spike) < 0.9) {
@@ -519,6 +520,7 @@ function playerUpdate(p) {
           }
         }
         if (p.split && !p.split.done) { moveTo = p.split.q; mode = 'run'; p.intent = p.split.out ? '退出枪线，准备单拉' : `拆枪线 · 单打 ${tgt.name}`; }
+        else if (pfPull(p)) { moveTo = p.pf.at; mode = 'run'; p.swingT = now; gp = { wait: true }; p.intent = `提前抢 ${tgt.name}`; } // v18.6
         else { gp = gunPlan(p, tgt); if (gp.move) { moveTo = gp.move; mode = 'run'; } p.intent = `${gp.say} ${tgt.name}`; }
       }
     }
@@ -527,7 +529,7 @@ function playerUpdate(p) {
     // v15.7 正在下包、拆包：两只手都占着，想开枪先停手
     if (!p.planting && !p.defusing && !reloading && now >= sp.ready && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
       Math.abs(adiff(p.aim, wantAim)) < 0.16 && !(moveTo && w.type === 'sniper')) {
-      if ((!gp || !gp.wait) && (moveTo && D(p, moveTo) > 0.15 || p.speed > 0.6 ? runGun(p, tgt) : true)) { fire(p, tgt); gunShot(p); } // v18.3 停稳了才打
+      if (!early && now >= p.nextShot && (!gp || !gp.wait) && (moveTo && D(p, moveTo) > 0.15 || p.speed > 0.6 ? runGun(p, tgt) : true)) { fire(p, tgt); gunShot(p); } // v18.3 停稳了才打
     }
   } else {
     // ---- 非交火 ----
@@ -597,6 +599,7 @@ function playerUpdate(p) {
         }
         // 补枪 / 追击
         const tr = p.trade && now < p.trade.until && byId(p.trade.id).alive && !p.saving ? p.trade : null;
+        if (!tr) shotBlind(p); // v18.6 被看不见的人打中肩膀
         let holdStill = false;
         if (tr && tr.act === 'swing') {
           if (tr.sw === undefined) { tr.sw = wideSwing(p, tr); if (tr.sw) G.v10.swing++; }
@@ -688,6 +691,7 @@ function playerUpdate(p) {
     else if (pa) {
       p.preAimA = pa.aim; p.preAimT = now;
       if (pa.stop) moveTo = null;
+      else if (pa.swing) { mode = 'run'; p.swingT = now; } // v18.6 分段横拉：一步全速，不算脚步声
       else if (pa.walk) mode = 'walk';
       if (pa.label) p.intent = pa.label;
     }
@@ -711,7 +715,7 @@ function playerUpdate(p) {
     G.v7.covN++; if (coverScore(p.x | 0, p.y | 0) >= 1) G.v7.covY++;
   }
   // 脚步声：跑动有声，静步无声
-  if (p.speed > RULES.walkSpeed + 0.3 && !p.jig && !strafing(p)) { // 掩体边横移一两步不算脚步声
+  if (p.speed > RULES.walkSpeed + 0.3 && !p.jig && !strafing(p) && now - (p.swingT || -9) > 0.1) { // 掩体边横移一两步不算脚步声
     p.stepT += DT;
     if (p.stepT > 0.33) {
       p.stepT = 0; p.ringN = (p.ringN || 0) + 1;

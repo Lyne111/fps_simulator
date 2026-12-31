@@ -21,7 +21,7 @@ function wantTier(p, site) {
   if (nA < nE) return ['back', '人数劣势'];
   if (site !== 'mid' && !mates.length) return ['back', '独守'];
   if (p.role === 'awp') return ['back', '狙击手'];
-  if ((G.burned[team] || []).some(b => G.time - b.t < 25 && allOf(site).some(h => h.tier === 'front' && D(h, b) < 2))) return ['back', '前点刚暴露过'];
+  if ((G.burned[team] || []).some(b => (b.all || G.time - b.t < 25) && allOf(site).some(h => h.tier === 'front' && D(h, b) < 2))) return ['back', '前点刚暴露过'];
   if (mates.some(q => { const h = taskHold(q, site); return h && h.tier === 'front'; })) return ['back', '前点有人'];
   let v = p.st.aggr / 100 + (p.role === 'entry' ? 0.1 : 0);
   if (['pistol', 'sentry', 'viper'].includes(p.weapon)) v += 0.15; // 近的才打得过
@@ -232,13 +232,13 @@ const looksWeak = e => (e.dealt || 0) >= 60; // 残不残只看本队打了他�
 const watchersOf = p => G.players.filter(e => e.alive && e.team !== p.team && p.spot[e.id] && p.spot[e.id].vis && e.spot[p.id] && e.spot[p.id].vis);
 // 最近的、这些眼睛都看不到的位置
 function tuckSpot(p, eyes) {
-  if (p.up) return eyes.some(e => losGrid(p.up.foot.x, p.up.foot.y, e.x, e.y)) ? null : p.up.foot; // v16.1 往下一蹲就在箱子后面
+  if (p.up) return eyes.some(e => bodyOut(e, p.up.foot)) ? null : p.up.foot; // v16.1 往下一蹲就在箱子后面
   for (const r of [0.6, 0.9, 1.3, 1.7, 2.1]) {
     if (r > runReach(p, OUT_T) + 0.1) break; // v18.3 刚挨枪的人跑不快
     let best = null, bs = -9;
     for (let i = 0; i < 16; i++) {
       const a = i / 16 * Math.PI * 2, q = P(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r);
-      if (!walkP(q.x, q.y) || !clearLine(p.x, p.y, q.x, q.y) || eyes.some(e => losGrid(q.x, q.y, e.x, e.y))) continue;
+      if (!walkP(q.x, q.y) || !clearLine(p.x, p.y, q.x, q.y) || eyes.some(e => bodyOut(e, q))) continue;
       if (inMolly(q)) continue;
       const s = Math.min(...eyes.map(e => D(q, e))); // 同样近的，选离他们远的一边
       if (s > bs) { bs = s; best = q; }
@@ -325,18 +325,33 @@ function duelMove(p, e) {
   if (d.call === 'fight') return null;
   if (d.call === 'tap' && (p.shotN || 0) - d.n0 < (TAP_SHOTS[WEAPONS[p.weapon].type] || 3) && G.time - d.t0 < LONG_DUEL + 0.6) return null;
   const eyes = [e, ...lineEnemies(p)];
-  if (!d.cov || eyes.some(f => losGrid(d.cov.x, d.cov.y, f.x, f.y))) d.cov = tuckSpot(p, eyes);
+  if (!d.cov || eyes.some(f => bodyOut(f, d.cov))) d.cov = tuckSpot(p, eyes);
   if (!d.cov) { d.call = 'fight'; d.why = '缩不回去'; return null; }
   // 缩回去以后停一会儿：架枪的人等周旋逻辑换枪位，不原地再拉
   p.tuck = { q: d.cov, e: P(e.x, e.y), id: e.id, call: d.call, until: G.time + (d.low ? 3 : p.task && p.task.hold ? 2 : 1.3), cut: false };
   return d.cov;
+}
+// v18.6 肩膀露在外面被人打，自己却看不到他：站着的人马上往掩体里缩，不留在原地挨打（往里走的人本来就在动，不管）
+function shotBlind(p) {
+  const e = byId(p.lastHitBy);
+  if (!e || !e.alive || G.time - p.lastHitT > 0.35 || p.speed > 1 || p.tuck || pushing(p) || p.up || p.climb || G.time - (p.sbT || -9) < 1.5 || bodySeen(p, e)) return;
+  p.sbT = G.time;
+  let q = tuckSpot(p, [e]);
+  if (!q) for (let i = 0; i < 32 && !q; i++) { // 没处躲：横一步拉出去，至少看得到他
+    const r = i < 16 ? 0.4 : 0.8, a = i / 16 * Math.PI * 2, c = P(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r);
+    if (walkP(c.x, c.y) && clearLine(p.x, p.y, c.x, c.y) && losGrid(c.x, c.y, e.x, e.y)) q = c;
+  }
+  if (!q) return;
+  G.v186.blind++;
+  p.tuck = { q, e: P(e.x, e.y), id: e.id, call: 'out', until: G.time + (p.task && p.task.hold ? 2 : 1.3), cut: false };
+  if (G.time - (p.duelLogT || -99) > 8) { p.duelLogT = G.time; log(`${p.name} 肩膀露在外面被 ${e.name} 打中，自己看不到他 → ${bodyOut(e, q) ? '横一步拉出去还手' : '先缩回掩体'}`, 'call', p.team); }
 }
 // 缩回掩体以后：对方可能追过来，用自己的道具断后（一次）
 function tuckUtil(p) {
   const k = p.tuck;
   if (k.cut || G.time < (p.cutT || 0) || D(p, k.q) > 0.6) return;
   k.cut = true;
-  if (k.call !== 'out' || D(p, k.e) > 16 || !byId(k.id).alive) return;
+  if (k.call !== 'out' || D(p, k.e) > 16 || !(byId(k.id) || {}).alive) return;
   const atk = p.team === G.atk && G.spike.state !== 'planted';
   const mid = f => { const q = P(lerp(p.x, k.e.x, f), lerp(p.y, k.e.y, f)); return walkP(q.x, q.y) ? q : P(k.e.x, k.e.y); };
   const u = p.util.flash > (atk ? 1 : 0) ? ['flash', mid(0.75)] : p.util.molly && !atk && !utilClash(p, { type: 'molly', at: mid(0.6) }) ? ['molly', mid(0.6)] : p.util.smoke && !atk ? ['smoke', mid(0.6)] : null;

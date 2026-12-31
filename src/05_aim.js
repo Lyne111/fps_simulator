@@ -1,6 +1,6 @@
 // ======================= 准星摆放与身位控制（v10） =======================
 // 拐角：看不到的点从哪条墙边出现；搜点顺序：沿路线先露出的先清；
-// 优势枪位（离拐角比对方远）平滑预瞄，劣势枪位（贴拐角、对面纵深大）分段清点（一步只开一个点）；补枪大拉；一打多拆枪线
+// 我先看到他就平滑预瞄，他先看到我就分段（v18.6，见 07_prefire.js）；补枪大拉；一打多拆枪线
 
 // ---- 每个点的可见格子（懒加载缓存，换图清空） ----
 let VIS_CACHE = new Map();
@@ -104,29 +104,31 @@ function preAim(p, t) {
     p.pre = { i: cur.i, t: now, e, n, tot: p.co.length, q };
   }
   const e = p.pre.e;
+  const run = t && (t.mode === 'run' || t.entry) || pushing(p), sg = p.seg && p.seg.i === cur.i ? p.seg : null;
   // 看到了：准星压上去，压到就算清完
   if (e.vis) {
     const a = ang(p, q);
-    if (Math.abs(adiff(p.aim, a)) < 0.25) ck.set(cur.i, now);
-    if (p.seg && p.seg.i === cur.i) {
-      // 分段：到切角位置后站定看一会儿
-      if (!p.seg.until) { p.seg.until = now + rr(0.3, 0.6); G.v10.segStop++; }
-      if (now < p.seg.until && !pushing(p)) return { aim: a + p.xErr, stop: true, walk: true, label: `分段清点 ${p.pre.n}/${p.pre.tot}` };
+    if (Math.abs(adiff(p.aim, a)) < 0.25 && !sg) ck.set(cur.i, now);
+    if (sg) {
+      // 分段：横拉到位后急停，看一会儿（要提前抢的打完就走）
+      if (!sg.until2) { sg.until2 = now + (sg.why ? 0.3 : run ? 0.1 : rr(0.3, 0.6)); G.v10.segStop++; }
+      if (now < sg.until2 || p.pf) return { aim: (p.pf ? p.pf.a : a + p.xErr), stop: true, walk: true, label: sg.why ? `提前抢 · ${zoneName(q.x, q.y)}` : `分段清点 ${p.pre.n}/${p.pre.tot}` };
       ck.set(cur.i, now); p.seg = null;
     }
     return { aim: a + p.xErr, stop: false, walk: false, label: null };
   }
-  const run = t && (t.mode === 'run' || t.entry) || pushing(p);
-  // 优势枪位（我离拐角比点离拐角远）或冲点时：平滑预瞄，准星贴着墙边
-  if (!e.c || e.dp > e.dq || run) {
+  // v18.6 谁先看到谁：沿路线算一次，路线或要清的点变了再算
+  if (!p.wf || p.wf.path !== p.path || p.wf.i !== cur.i) p.wf = { path: p.path, i: cur.i, r: e.c ? whoFirst(p, q) : 0 };
+  // 我先看到他：平滑预瞄，准星贴着墙边。跟着队友往里冲补枪的人，没理由提前抢就不停下来分段
+  if (!sg && (!e.c || p.wf.r >= 0 || pushing(p) && !prefireWhy(p, q))) {
     if (!p.preSeen) p.preSeen = new Set();
-    if (!p.preSeen.has('s' + cur.i)) { p.preSeen.add('s' + cur.i); G.v10.smooth++; }
+    if (!p.preSeen.has('s' + cur.i)) { p.preSeen.add('s' + cur.i); G.v10.smooth++; if (p.wf.r < 0) G.v186.rush++; }
     return { aim: e.a + p.xErr, stop: false, walk: false, label: `平滑预瞄 · ${zoneName(q.x, q.y)}` };
   }
-  // 劣势枪位：分段，静步摸到第一个能看到这个点的位置，站定清完再走
-  if (!p.seg || p.seg.i !== cur.i) { p.seg = { i: cur.i, at: cur.at, until: 0 }; if (!p.preSeen) p.preSeen = new Set(); if (!p.preSeen.has('g' + cur.i)) { p.preSeen.add('g' + cur.i); G.v10.seg++; } }
-  const near = D(p, p.seg.at) < 3;
-  return { aim: e.a + p.xErr, stop: false, walk: near, label: `分段清点 ${p.pre.n}/${p.pre.tot}` };
+  // 他先看到我：分段预瞄
+  if (!sg) { p.seg = { i: cur.i, at: cur.at, st: 'go', until: 0 }; if (!p.preSeen) p.preSeen = new Set(); if (!p.preSeen.has('g' + cur.i)) { p.preSeen.add('g' + cur.i); G.v10.seg++; } }
+  const r = segStep(p, q, cur.i, run);
+  return { aim: (r.aim === undefined ? e.a : r.aim) + p.xErr, stop: !!r.stop, walk: !!r.walk, swing: !!r.swing, label: `分段清点 ${p.pre.n}/${p.pre.tot}` };
 }
 
 // ---- 补枪大拉：从拐角往外宽拉，出现在击杀者准星以外的位置 ----
@@ -163,7 +165,7 @@ function splitSpot(p, tgt, foes) {
     const a = i / 14 * Math.PI * 2, q = P(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r);
     if (!walkP(q.x, q.y) || !clearLine(p.x, p.y, q.x, q.y) || inMolly(q)) continue;
     let n = 0, seeT = false;
-    for (const f of foes) if (losGrid(q.x, q.y, f.x, f.y) && !smokeBlocks(q.x, q.y, f.x, f.y)) { n++; if (f === tgt) seeT = true; }
+    for (const f of foes) if (bodySeen(f, q)) { n++; if (f === tgt) seeT = losGrid(q.x, q.y, f.x, f.y); } // v18.6 露出一点身子也算被看到
     // 最好：只剩目标一个人；其次：谁都看不到（退回去再单拉）
     let sc = n === 1 && seeT ? 10 : n === 0 ? 6 : -n * 3;
     sc -= D(p, q) * 3;

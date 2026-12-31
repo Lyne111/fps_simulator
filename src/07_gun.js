@@ -79,7 +79,7 @@ function standFight(p, e, to) {
   if (now - p.backP.t > 0.3) { p.backP = null; p.standT = now + 0.8; G.v183.turn++; return true; }
   if (!(e.spot[p.id] && e.spot[p.id].vis) || now < e.blindUntil || e.reloadUntil > now || now < p.dashUntil) return false;
   const d = D(p, to), far = runReach(p, STAND_T), n = Math.ceil(d / 0.3);
-  for (let i = 1; i <= n; i++) { const l = d * i / n; if (l > far) break; if (!losGrid(lerp(p.x, to.x, i / n), lerp(p.y, to.y, i / n), e.x, e.y)) return false; }
+  for (let i = 1; i <= n; i++) { const l = d * i / n; if (l > far) break; if (!bodyOut(e, P(lerp(p.x, to.x, i / n), lerp(p.y, to.y, i / n)))) return false; }
   if (d <= far) return false;
   p.standT = now + 0.8; G.v183.turn++;
   return true;
