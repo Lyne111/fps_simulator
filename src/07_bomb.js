@@ -162,6 +162,24 @@ function dropPicked(p) { // 有人捡到包（playerUpdate 里调用）
   } else if (!inRect(p, S.rect)) { const h = dropHide(p, T.length ? T : contactsOf(team, 4), p, []); if (h) setTask(p, goTask(h, T[0] || S.center, '拿到包，先退回掩体', 'run', { noCover: true })); }
 }
 
+// v18.1 来不及下包、去找人打的人：先去刚听到、看到人的地方，再去掉包的地方和两个包点（守方多半在那），最后搜能藏人的角落；到了没人就换下一处
+function lateSeek(team, br) {
+  const K = br.lateGo; if (!K) return;
+  const been = (q, t) => K.done.some(d => D(d, q) < 5 && d.t >= t);
+  for (const p of alive(team)) {
+    if (!K.ids.includes(p.id) || p.saving || canSeeAnyEnemy(p)) continue;
+    const t = p.task && p.task.lateGo ? p.task : null, there = t && D(p, t.pos) < 1.5;
+    if (there) K.done.push({ x: t.pos.x, y: t.pos.y, t: G.time });
+    const c = contactsOf(team, 10).find(c => !been(c, c.t));
+    if (t && !there && !(c && G.time - c.t < 1 && D(c, t.pos) > 6)) continue; // 还在路上，也没有别处的新动静
+    const q = c || [G.spike, ...Object.values(SITES).map(S => S.center).sort((a, b) => D(a, p) - D(b, p))].find(q => !been(q, 0)) || huntTarget(team, { x: null }, K.done);
+    if (!q) continue;
+    if (there) G.v180.seek++;
+    const w = nearestWalk(q.x, q.y); // 听来的位置可能落在墙里，走不到
+    setTask(p, goTask(P(w[0] + 0.5, w[1] + 0.5), q, there ? '这里没人，换个地方找' : '来不及下包，找人打', 'run', { noCover: true, lateGo: true }));
+  }
+}
+
 // 返回 true = 这一拍先管包，不做别的
 function dropAtk(br, team, ps, tl) {
   if (G.spike.state !== 'dropped') { if (br.drop) dropClose(br, true); return false; }
@@ -172,12 +190,12 @@ function dropAtk(br, team, ps, tl) {
   const near = ps.slice().sort((x, y) => travelDist(x, b) - travelDist(y, b));
   // 来不及捡回来再下包了：买不回枪的人保枪，其余人去找人打
   if (Math.max(...ps.map(p => dropLeft(p, tl))) < 0) {
-    if (br.dropLate) return true;
+    if (br.dropLate) { lateSeek(team, br); return true; }
     br.dropLate = true; G.v15.late++; if (br.drop) dropClose(br, false);
     const r = decideSaves(team, ps, SAVE_SPOTS.atk, `包还在 ${zn}，剩 ${Math.ceil(tl)} 秒来不及捡回来下了`);
     if (!r.go.length) { br.saving = true; return true; }
-    const c = contactsOf(team, 10)[0] || S0center(near[0]);
-    for (const p of r.go) if (!canSeeAnyEnemy(p)) setTask(p, goTask(c, c, '来不及下包，找人打', 'run', { noCover: true }));
+    br.lateGo = { ids: r.go.map(p => p.id), done: [] };
+    lateSeek(team, br);
     return true;
   }
   const free = near.filter(p => !canSeeAnyEnemy(p) && G.time >= p.blindUntil);
@@ -269,7 +287,6 @@ function dropAtk(br, team, ps, tl) {
   }
   return true;
 }
-const S0center = p => SITES[D(p, SITES.A.center) < D(p, SITES.B.center) ? 'A' : 'B'].center;
 
 // ---------------- 掉包：守方 ----------------
 // 对面一定会来拿包，所以马上二选一，至少坚持 8 秒：

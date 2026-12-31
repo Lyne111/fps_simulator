@@ -885,7 +885,7 @@ function fwdLaunch(fw, p, pos, F, nm, team) {
   const ahead = P(lerp(F.pos.x, F.aim.x, 0.3), lerp(F.pos.y, F.aim.y, 0.3));
   if (p.util.flash) reqUtil(p, 'flash', ahead, G.time + Math.max(0, eta - 0.6));
   else if (p.util.recon) reqUtil(p, 'recon', F.aim, G.time + Math.max(0, eta - 1));
-  if (fw.rot) p.task.fwdUntil = G.t + eta + 2; // v17.1 去核实的：走到位再看两秒
+  if (fw.rot && p.task.fwdUntil) p.task.fwdUntil = G.t + eta + 2; // v17.1 去核实的：走到位再看两秒；他正藏着、在保枪时任务派不下去，别改他原来的任务
   fw.state = 'go'; fw.t0 = G.time; fw.k0 = p.stats.k; G.rinfo.fwd++;
   log(`${p.name} 前顶 ${nm} 拿信息${p.util.flash ? '（自闪）' : p.util.recon ? '（带侦察）' : ''}`, 'call', team);
 }
