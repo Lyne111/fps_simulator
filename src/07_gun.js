@@ -32,7 +32,7 @@ function strafeSpot(p, e) {
   const r = rr(STRAFE_R[0], STRAFE_R[1]), flip = rng() < 0.65 ? -g.dir : g.dir;
   for (const s of [flip, -flip]) for (const k of [1, 0.6]) for (const t of [0, 0.4, -0.4, 0.8, -0.8]) {
     const b = a + s * (Math.PI / 2 + t), q = P(p.x + Math.cos(b) * r * k, p.y + Math.sin(b) * r * k);
-    if (D(q, g.o) > 1.6 || !walkP(q.x, q.y) || !bodyFits(p, q) || !losGrid(q.x, q.y, e.x, e.y) || smokeBlocks(q.x, q.y, e.x, e.y)) continue;
+    if (D(q, g.o) > 1.6 || !walkP(q.x, q.y) || !bodyFits(p, q) || !headOut(q, e) || smokeBlocks(q.x, q.y, e.x, e.y)) continue;
     if (foes.filter(f => losGrid(q.x, q.y, f.x, f.y)).length > n0 || G.mollies.some(m => D(q, m) < m.r + 0.2)) continue;
     if (G.players.some(m => m.alive && m !== p && D(m, q) < 0.7)) continue;
     g.dir = s;

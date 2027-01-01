@@ -96,7 +96,7 @@ for (const [nm, wp] of [['冲锋对步枪', 'viper'], ['手枪对步枪', 'sentr
 // v18.6 墙角：一个人架着，另一个从墙后横拉出来。who = 拉的人贴墙（near）还是离墙远（far）；ghost = 准星放的那个枪位上没人，人站在旁边
 let NOPRE = false; if (typeof prefireWhy === 'function') { const w0 = prefireWhy; prefireWhy = (p, q) => NOPRE ? '' : w0(p, q); }
 function corner(who, o = {}) {
-  let hw = 0, pw = 0, none = 0, hf = 0, pf = 0; NOPRE = !o.pre;
+  let hw = 0, pw = 0, none = 0, hf = 0, pf = 0; const W = { 1: [0, 0], 0: [0, 0], '-1': [0, 0] }; NOPRE = !o.pre;
   for (let i = 0; i < N; i++) {
     newMatch(700 + i); G.phase = 'live'; G.time = 10; for (const p of G.players) p.alive = false;
     const a = G.players[0], b = G.players[5]; let h, w, s, e, k = 0;
@@ -114,12 +114,13 @@ function corner(who, o = {}) {
     b.aim = ang(b, w0); a.aim = e.a; b.stillT = 2; if (o.warn) b.warn = { x: w0.x, y: w0.y, t: G.time, k: o.warn }; // v18.7
     b.task = goTask(sp, w0, 'hold', 'run', { hold: true, hk: 'pre', noCover: true }); a.task = goTask(w, h, 'go', o.mode || 'run', { noCover: true });
     G.clearPts[a.team] = [P(h.x, h.y)]; if (o.pre) G.time = 8, reportContact(a.team, { id: b.id, x: h.x, y: h.y, team: b.team, alive: true, speed: 0 }, 'recon'), G.time = 10;
-    let t = 0, fs = 0;
-    while (a.alive && b.alive && t < 8) { G.time += DT; t += DT; visionStep(); if (!fs) { const x = b.spot[a.id] && b.spot[a.id].vis, y = a.spot[b.id] && a.spot[b.id].vis; if (x || y) { fs = 1; if (x && !y) hf++; if (y && !x) pf++; } } playerUpdate(a); if (b.alive) playerUpdate(b); }
+    let t = 0, fs = 0, wf;
+    while (a.alive && b.alive && t < 8) { G.time += DT; t += DT; visionStep(); if (!fs) { const x = b.spot[a.id] && b.spot[a.id].vis, y = a.spot[b.id] && a.spot[b.id].vis; if (x || y) { fs = 1; if (x && !y) hf++; if (y && !x) pf++; } } playerUpdate(a); if (wf === undefined && a.wf) wf = a.wf.r; if (b.alive) playerUpdate(b); }
     if (a.alive && b.alive) none++; else if (b.alive) hw++; else pw++;
+    if (wf !== undefined && a.alive !== b.alive) { W[wf][0]++; if (a.alive) W[wf][1]++; }
   }
   NOPRE = false; const n = hw + pw;
-  return '架枪方 ' + (100 * hw / Math.max(1, n)).toFixed(0) + '%  拉枪方 ' + (100 * pw / Math.max(1, n)).toFixed(0) + '%  先看到的：架枪方 ' + (100 * hf / N).toFixed(0) + '% 拉枪方 ' + (100 * pf / N).toFixed(0) + '%  (无结果 ' + none + ')';
+  return '架枪方 ' + (100 * hw / Math.max(1, n)).toFixed(0) + '%  拉枪方 ' + (100 * pw / Math.max(1, n)).toFixed(0) + '%  先看到的：架枪方 ' + (100 * hf / N).toFixed(0) + '% 拉枪方 ' + (100 * pf / N).toFixed(0) + '%  按路线算拉枪方赢：' + [[1, '我先看到'], [0, '差不多'], [-1, '他先看到']].map(([k, n]) => n + ' ' + W[k][0] + ' 次 ' + (100 * W[k][1] / Math.max(1, W[k][0])).toFixed(0) + '%').join('、') + '  (无结果 ' + none + ')';
 }
 const bodyOutX = typeof bodyOut === 'function' ? bodyOut : (a, b) => losGrid(a.x, a.y, b.x, b.y);
 row('v18.6 贴墙的人 静步拉出去     ', () => corner('near', { mode: 'walk' }));

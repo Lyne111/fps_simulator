@@ -216,21 +216,23 @@ function smokeBlocks(ax, ay, bx, by) {
 }
 const los = (a, b) => losGrid(a.x, a.y, b.x, b.y) && !smokeBlocks(a.x, a.y, b.x, b.y);
 // v18.6 近大远小：眼睛和枪口在中心一点，身体有宽度。墙角两边的人，离墙近的那个先露出身子，自己却还看不到对面
-const BODY_R = 0.28;
+const BODY_R = 0.28, HEAD_R = 0.12; // v18.8 头也有宽度：离墙远的人先看到对方的头边，对方这时还看不到他
 // a 看得到 b 的哪些部分：0 看不到，1 只露出身体边，2 头也露出来。smk：烟也算
 function bodyPart(a, b, smk) {
   if (losGrid(a.x, a.y, b.x, b.y) && !(smk && smokeBlocks(a.x, a.y, b.x, b.y))) return 2;
   if (onLow(b.x | 0, b.y | 0)) return 0; // 踩在矮墙上的只看中心
   const d = D(a, b); if (d < 0.6) return 0;
   const nx = -(b.y - a.y) / d * BODY_R, ny = (b.x - a.x) / d * BODY_R;
-  for (const s of [1, -1]) {
-    const x = b.x + nx * s, y = b.y + ny * s;
-    if (onLow(x | 0, y | 0)) continue; // 不然会当成踩在矮墙上，看得过箱子
-    if (losGrid(a.x, a.y, x, y) && !(smk && smokeBlocks(a.x, a.y, x, y))) return 1;
-  }
-  return 0;
+  const sees = (s, k) => {
+    const x = b.x + nx * s * k, y = b.y + ny * s * k;
+    return !onLow(x | 0, y | 0) && losGrid(a.x, a.y, x, y) && !(smk && smokeBlocks(a.x, a.y, x, y)); // 矮墙格不算，不然会当成踩在矮墙上，看得过箱子
+  };
+  const k = HEAD_R / BODY_R;
+  if (sees(1, k) || sees(-1, k)) return 2;
+  return sees(1, 1) || sees(-1, 1) ? 1 : 0;
 }
 const bodySeen = (a, b) => bodyPart(a, b, true);  // 现在看不看得到（算烟）
+const headOut = (a, b) => bodyPart(a, b, false) === 2; // v18.8 看不看得到头（只看地形）：找打得到头的位置时用它
 const bodyOut = (a, b) => bodyPart(a, b, false) > 0; // 站在 b 会不会被 a 看到一点身子（只看地形）：找地方躲时用它，不用 losGrid
 // 目标是否躲在矮墙（软掩体）后（相对射手）
 function coverBetween(s, t) {

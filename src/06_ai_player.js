@@ -449,7 +449,7 @@ function playerUpdate(p) {
     p.wasInSmoke = inS; }
   const tgt = blind ? null : pickTarget(p);
   if (blind) p.tgtId = -1;
-  let wantAim = null, moveTo = null, mode = 'run', moveDir = null, taskMove = false;
+  let creep = 0, wantAim = null, moveTo = null, mode = 'run', moveDir = null, taskMove = false;
   const early = prefireShot(p); // v18.6 预瞄提前抢
 
   // 炸弹拾取
@@ -523,7 +523,7 @@ function playerUpdate(p) {
         }
         if (p.split && !p.split.done) { moveTo = p.split.q; mode = 'run'; p.intent = p.split.out ? '退出枪线，准备单拉' : `拆枪线 · 单打 ${tgt.name}`; }
         else if (pfPull(p)) { moveTo = p.pf.at; mode = 'run'; p.swingT = now; gp = { wait: true }; p.intent = `提前抢 ${tgt.name}`; } // v18.6
-        else { gp = aimPlan(); if (gp.move) { moveTo = gp.move; mode = gp.walk ? 'walk' : 'run'; } p.intent = `${gp.say} ${tgt.name}`; }
+        else { gp = aimPlan(); if (gp.move) { moveTo = gp.move; mode = gp.walk ? 'walk' : 'run'; creep = gp.creep || 0; } p.intent = `${gp.say} ${tgt.name}`; }
       }
     }
     if (back && moveTo && standFight(p, tgt, moveTo)) { gp = aimPlan(); moveTo = gp.move || null; p.intent = `退不掉，急停还手 ${tgt.name}`; }
@@ -531,7 +531,7 @@ function playerUpdate(p) {
     // v15.7 正在下包、拆包：两只手都占着，想开枪先停手
     if (!p.planting && !p.defusing && !reloading && now >= sp.ready && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
       Math.abs(adiff(p.aim, wantAim)) < 0.16 && !(moveTo && w.type === 'sniper')) {
-      if (!early && !sh && now >= p.nextShot && (!gp || !gp.wait) && (moveTo && D(p, moveTo) > 0.15 || p.speed > 0.6 ? runGun(p, tgt) : true)) { fire(p, tgt); gunShot(p); } // v18.3 停稳了才打
+      if (!early && !sh && now >= p.nextShot && (!gp || !gp.wait) && (moveTo && D(p, moveTo) > 0.15 || p.speed > 0.6 ? runGun(p, tgt) : true)) { fire(p, tgt); gunShot(p); if (cutShot(p, tgt)) { if (!p.sh.open) { p.sh.open = true; G.v188.open++; } if (!tgt.alive) G.v188.kill++; } } // v18.3 停稳了才打
     }
   } else {
     // ---- 非交火 ----
@@ -706,7 +706,7 @@ function playerUpdate(p) {
   if (moveTo && !p.planting && !p.defusing) {
     if (p.path && p.path.length) moveDir = ang(p, p.path[0]);
     moveTo = offLow(moveTo);
-    moved = stepMove(p, moveTo, moveSpeed(p, mode));
+    moved = stepMove(p, moveTo, creep ? Math.min(creep, moveSpeed(p, mode)) : moveSpeed(p, mode)); // creep：v18.8 慢慢切
     if (p.path && p.path.length) moveDir = ang(p, p.path[0]);
   }
   if (moved) pushOutWalls(p);

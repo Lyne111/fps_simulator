@@ -19,6 +19,17 @@ function whoFirst(p, q) {
   }
   return 0;
 }
+// v18.8 我先看到他的墙角：快到他会露出来的地方时放慢成静步，平滑切过去。正往里冲、没时间的人不放慢
+const CUT_PRE = 0.9;
+function slowCut(p, q, i) {
+  if (!p.wf || p.wf.r <= 0 || pushing(p) || p.task && p.task.entry || D(p, q) > 17) return false;
+  const t = p.task && p.task.kind;
+  if (t === 'defuse' || t === 'plant' || p.waitGrp > G.time) return false;
+  if (G.players.some(m => m !== p && m.alive && m.team === p.team && m.speed > 2 && D(m, p) < 5)) return false; // 和队友一起拉：一起快，不一个个露头
+  if (!bodyOut(aheadOf(p, CUT_PRE), q)) return false;
+  if (p.slowI !== i) { p.slowI = i; G.v188.slow++; }
+  return true;
+}
 // 沿路线往前 r 格的位置
 function aheadOf(p, r) {
   let c = p;
@@ -27,7 +38,7 @@ function aheadOf(p, r) {
 }
 // 从现在的位置沿路线走，第一个打得到 q（看得到头）的位置：这一段横拉就停在那
 function pfAnchor(p, q) {
-  for (let r = 0; r <= 4; r += 0.1) { const s = aheadOf(p, r); if (losGrid(s.x, s.y, q.x, q.y)) return aheadOf(p, r + 0.12); } // 多走一点点，免得差一丝看不到头
+  for (let r = 0; r <= 4; r += 0.1) { const s = aheadOf(p, r); if (headOut(s, q)) return aheadOf(p, r + 0.12); } // 多走一点点，免得差一丝看不到头
   return null;
 }
 // v18.7 这一步拉出去看得到的地方，有没有消息说那里有人（最新的那条）。at = 这一步停在哪
@@ -94,14 +105,14 @@ function segStep(p, q, i, run) {
 // 正在横拉、还没到打得到头的位置：看见肩膀也不停，拉到位再打
 function pfPull(p) {
   const f = p.pf;
-  return f && f.at && !f.shot && G.time - f.t < 0.6 && !losGrid(p.x, p.y, f.q.x, f.q.y) && D(p, f.at) > 0.03 ? f.at : null;
+  return f && f.at && !f.shot && G.time - f.t < 0.6 && !headOut(p, f.q) && D(p, f.at) > 0.03 ? f.at : null;
 }
 // 横拉到位、停稳了：不等反应直接开枪。每帧在选好目标以后调用；返回 true = 这一帧开了枪
 function prefireShot(p) {
   const f = p.pf, now = G.time, w = WEAPONS[p.weapon];
   if (!f) return false;
   if (now - f.t > 0.9 || p.reloadUntil || p.mag <= 0 || now < p.blindUntil || p.planting || p.defusing) { p.pf = null; return false; }
-  const on = losGrid(p.x, p.y, f.q.x, f.q.y);
+  const on = headOut(p, f.q);
   // 枪位以外的地方冒出人来：按正常对枪处理
   const e = G.players.filter(e => e.alive && e.team !== p.team && p.spot[e.id] && p.spot[e.id].vis).sort((a, b) => D(a, p) - D(b, p))[0];
   const off = e ? Math.abs(adiff(f.a, ang(p, e))) : 9;

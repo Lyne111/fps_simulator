@@ -144,6 +144,7 @@ function reactionTime(o, t, d, da, kind) {
   if (o.team !== G.atk && o.speed < 0.3) rt *= TUNE.defHome; // 守方熟悉自己的防守角度
   return Math.max(0.1, rt);
 }
+const SLIM_RT = 0.06; // v18.8 只露出一条肩膀边，架枪的人要晚一点才注意到（拉出去找人的早就盯着那条墙边，不算）
 function see(o, t, l, d) { // l：0 看不到、1 只露肩膀、2 看得到头
   let vis = false;
   if (l && G.time >= o.blindUntil) {
@@ -157,7 +158,7 @@ function see(o, t, l, d) { // l：0 看不到、1 只露肩膀、2 看得到头
       const da = Math.abs(adiff(o.aim, ang(o, t)));
       const kind = o.speed > 0.5 || G.time - (o.smokeExitT || -9) < 0.6 ? 'peek' : (o.stillT > 0.4 && da < XHAIR_TOL ? 'hold' : 'react');
       const wk = warnOf(o, t); // v18.7 有预警：反应更快
-      sp = o.spot[t.id] = { first: G.time, last: G.time, ready: G.time + Math.max(0.1, reactionTime(o, t, d, da, kind) * (1 - WARN.rt[wk])), vis: true, kind, wk, wkT: G.time };
+      sp = o.spot[t.id] = { first: G.time, last: G.time, ready: G.time + Math.max(0.1, reactionTime(o, t, d, da, kind) * (1 - WARN.rt[wk])) + (l === 1 && kind !== 'peek' ? SLIM_RT : 0), vis: true, kind, wk, wkT: G.time };
       if (!sp0 && G.phase === 'live') { const V = G.v10; if (kind === 'peek') { V.movN++; if (da < XHAIR_ON) V.movOn++; } else if (o.speed < 0.3) { V.holdN++; if (da < XHAIR_ON) V.holdOn++; } }
     }
     if (sp.part === 1 && l === 2 && !sp.wk) { sp.wk = warnOf(o, t); sp.wkT = G.time; } // v18.7 架着肩膀等到了头
@@ -171,6 +172,9 @@ function firstLook(a, b, la, lb) {
   const k = a.id * 10 + b.id, V = G.v186, L = G.look; let q = L.get(k);
   if (!la && !lb) { if (q) L.delete(k); return; }
   if (!q) L.set(k, q = { n: 0, f: 0, done: false, near: 0 });
+  if (!q.hd && (la === 2 || lb === 2)) { // v18.8 只有一边看得到对方的头，持续多久
+    if (la === 2 && lb === 2) { q.hd = true; if (q.hn) { G.v188.lead[0]++; G.v188.lead[1] += q.hn * DT; } } else q.hn = (q.hn || 0) + 1;
+  }
   if (q.done) return;
   if (la && lb) { q.done = true; V.met++; if (q.f) { V.one++; V.lead += q.n * DT; if (q.near) V[q.near === q.f ? 'near' : 'far']++; } return; }
   if (!q.f) { q.f = la ? 1 : 2; const e = edgeOf(a, b); if (e.c) q.near = e.dp < e.dq ? 1 : 2; }
@@ -181,7 +185,7 @@ function visionStep() {
   for (const a of A) for (const b of B) {
     const d = D(a, b);
     if (d >= 60) { see(a, b, 0, d); see(b, a, 0, d); continue; }
-    const la = bodySeen(a, b), lb = la === 2 && !a.up && !b.up ? 2 : bodySeen(b, a); // v18.6 两边分开算
+    const la = bodySeen(a, b), lb = bodySeen(b, a); // v18.6 两边分开算
     see(a, b, la, d); see(b, a, lb, d); if (G.phase === 'live') firstLook(a, b, la, lb);
   }
 }
@@ -210,7 +214,7 @@ function hitChance(p, t, d, w) {
   if (coverBetween(p, t)) pc *= 0.8; // v14 软掩体：只是稍微难打一点
   if (G.time < p.blindUntil) pc *= 0.08;
   if (p.stillT > 0.8) pc *= 1.12;                                  // 站定架枪，准星更稳
-  else if (p.stillT < 0.2 && !p.pf) pc *= 0.7 + 0.28 * (p.st.stop / 100);  // 刚急停：急停越好越准
+  else if (p.stillT < 0.2 && !p.pf && !cutShot(p, t)) pc *= 0.7 + 0.28 * (p.st.stop / 100);  // 刚急停：急停越好越准
   const stress = (p.hp < 40 ? 1 : 0) + (alive(p.team).length === 1 ? 1 : 0);
   pc *= 1 - stress * 0.07 * (1 - p.st.comp / 100);
   if (p.speed < 0.6) { // v18.1 占了先手，瞄稳了打；v18.7 有预警、早就架好了，也更准（只取大的）

@@ -123,7 +123,8 @@ function preAim(p, t) {
   if (!sg && (!e.c || p.wf.r >= 0 || pushing(p) && !prefireWhy(p, q, run, cur.at || p))) {
     if (!p.preSeen) p.preSeen = new Set();
     if (!p.preSeen.has('s' + cur.i)) { p.preSeen.add('s' + cur.i); G.v10.smooth++; if (p.wf.r < 0) G.v186.rush++; }
-    return { aim: e.a + p.xErr, stop: false, walk: false, label: `平滑预瞄 · ${zoneName(q.x, q.y)}` };
+    const slow = slowCut(p, q, cur.i);
+    return { aim: e.a + p.xErr, stop: false, walk: slow, label: `平滑预瞄 · ${zoneName(q.x, q.y)}` };
   }
   // 他先看到我：分段预瞄
   if (!sg) { p.seg = { i: cur.i, at: cur.at, st: 'go', until: 0 }; if (!p.preSeen) p.preSeen = new Set(); if (!p.preSeen.has('g' + cur.i)) { p.preSeen.add('g' + cur.i); G.v10.seg++; } }
