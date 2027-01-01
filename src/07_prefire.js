@@ -23,6 +23,7 @@ function whoFirst(p, q) {
 const CUT_PRE = 0.9;
 function slowCut(p, q, i) {
   if (!p.wf || p.wf.r <= 0 || pushing(p) || p.task && p.task.entry || D(p, q) > 17) return false;
+  if (p.team !== G.atk ? G.spike.state === 'planted' : G.spike.state !== 'planted' && timeLeft() < 20) return false; // v18.9 回防、快没时间下包的人不放慢
   const t = p.task && p.task.kind;
   if (t === 'defuse' || t === 'plant' || p.waitGrp > G.time) return false;
   if (G.players.some(m => m !== p && m.alive && m.team === p.team && m.speed > 2 && D(m, p) < 5)) return false; // 和队友一起拉：一起快，不一个个露头

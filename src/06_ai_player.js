@@ -21,6 +21,16 @@ function setTask(p, t) {
   p.task = t; p.jig = null;
 }
 // v13.5 指挥点名的任务：全队同时听到，本人处理完（startAt）才动身，之前继续做手上的事
+// v18.9 到位的人被路过的队友拨开一点：等他过去再走回来，不然每一帧都在“走回去、又被拨开”。有队友正好占着那里就不挤回去
+const AT_R = 0.35, AT_NUDGE = 0.9;
+function atSpot(p, t, d) {
+  if (d <= AT_R) { p.at = t; return true; }
+  if (p.at !== t || d > AT_NUDGE || t.kind !== 'go') { p.at = null; return false; }
+  return G.time - (p.nudgeT || -9) < 0.6 || G.players.some(q => q !== p && q.alive && q.team === p.team && D(q, t.pos) < 0.6);
+}
+// v18.9 看到人往后退，退到一半看不见他了：先退完，不马上转身走回他看得到的地方（不然会在墙边一进一退）
+const BK_T = 0.6;
+const backOn = p => p.bk && p.bk.r === G.round && (G.time - p.bk.t < BK_T || p.bk.rl && p.reloadUntil > G.time && G.time - p.bk.t < 3) ? p.bk : null;
 const curTask = p => p.task && p.task.startAt > G.time && p.task.old ? p.task.old : p.task;
 function callTask(p, t) {
   if (p.id !== G.igl[p.team]) {
@@ -175,6 +185,14 @@ function countTurn(p, fight) {
     const W = H.slice(i);
     if (W.some(q => D(q, p) >= 1.5)) { p.tbC = G.time + 5; G.v14[W.some(q => q.b) ? 'tbFight' : 'tbCalm']++; return; }
   }
+}
+// v18.9 来回抖：1 秒内往反方向走了 4 次（只统计，不影响行为）
+function countJit(p) {
+  const o = p.jit;
+  if (!o || o.r !== G.round) { p.jit = { r: G.round, x: p.x, y: p.y, dx: 0, dy: 0, v: 0, T: [] }; return; }
+  const dx = p.x - o.x, dy = p.y - o.y, v = Math.hypot(dx, dy);
+  if (v > 0.03 && o.v > 0.03 && dx * o.dx + dy * o.dy < -0.5 * v * o.v) { o.T = o.T.filter(t => G.time - t < 1); o.T.push(G.time); if (o.T.length >= 4) { o.T = []; G.v189.jit++; } }
+  o.x = p.x; o.y = p.y; o.dx = dx; o.dy = dy; o.v = v > 0.03 ? v : 0;
 }
 function pushOutWalls(p) {
   if (p.up || p.climb) return; // v16.1 踩在矮墙上
@@ -476,7 +494,7 @@ function playerUpdate(p) {
     if (p.defusing && !defuseCommit(p)) stopDefuse(p);
     const nVis = visibleEnemyCount(p);
     let gp = null; // v18 这一下是点射、横移还是压枪
-    let back = false; // v18.3 这一下是在往后退
+    let bkGo = false, back = false; // v18.3 这一下是在往后退
     // v14.3 换到一半看见人：弹匣里还有子弹就切回来先打，枪要重新端稳
     if (p.reloadUntil && !p.dry && p.mag >= (w.type === 'sniper' ? 1 : 5) && p.reloadUntil - now > 0.4) { p.reloadUntil = 0; p.nextShot = Math.max(p.nextShot, now + 0.25); G.v14.rlStop++; }
     const reloading = p.reloadUntil > 0 || p.dry;
@@ -485,7 +503,8 @@ function playerUpdate(p) {
       if (pd) {
         moveTo = pd; mode = 'run'; p.intent = p.dry ? `没子弹，去捡${WEAPONS[pd.w].name}` : `打空弹匣，捡${WEAPONS[pd.w].name}顶上`;
       } else if (reloading || (p.hp < 35 && nVis >= 2)) {
-        moveTo = stallBack(p, tgt) || retreatPoint(p, tgt); mode = 'run';
+        const k = p.bk && p.bk.r === G.round && now - p.bk.t < 0.3 && D(p, p.bk.q) > 0.3 ? p.bk.q : null; // v18.9 退到哪定下来就不再每帧换
+        moveTo = k || stallBack(p, tgt) || retreatPoint(p, tgt); mode = 'run';
         if (p.stall) p.stall.mv = -99; // 退出来以后马上另选看不到的位置，不再走回原来的地方
         back = !reloading; p.intent = p.dry ? '没子弹撤退' : reloading ? '换弹撤退' : '残血撤退';
       } else if (stallBack(p, tgt)) {
@@ -495,6 +514,10 @@ function playerUpdate(p) {
       } else if (now < p.dashUntil && p.task && p.task.entry) {
         moveTo = p.task.pos; mode = 'run';
         p.intent = '疾冲进点';
+      } else if (sh && sh.move && backOn(p)) {
+        // v18.9 刚决定往后退，只看见他肩膀：先退完，不马上又横出去找头
+        if (D(p, p.bk.q) > 0.15) moveTo = p.bk.q;
+        mode = 'run'; bkGo = true; p.intent = p.bk.say; G.v189.bk += DT;
       } else if (dm) {
         moveTo = dm; mode = 'run'; p.split = null; back = true;
         p.intent = p.duel.call === 'out' ? `脱离 · ${p.duel.why}` : '打一下就收，回掩体';
@@ -526,6 +549,7 @@ function playerUpdate(p) {
         else { gp = aimPlan(); if (gp.move) { moveTo = gp.move; mode = gp.walk ? 'walk' : 'run'; creep = gp.creep || 0; } p.intent = `${gp.say} ${tgt.name}`; }
       }
     }
+    if (moveTo && !bkGo && (back || reloading && !p.pick || p.split && !p.split.done && moveTo === p.split.q)) p.bk = { q: P(moveTo.x, moveTo.y), t: now, r: G.round, rl: reloading, say: p.intent }; // v18.9
     if (back && moveTo && standFight(p, tgt, moveTo)) { gp = aimPlan(); moveTo = gp.move || null; p.intent = `退不掉，急停还手 ${tgt.name}`; }
     const sp = p.spot[tgt.id];
     // v15.7 正在下包、拆包：两只手都占着，想开枪先停手
@@ -547,9 +571,12 @@ function playerUpdate(p) {
           // 被白得越厉害，方向越偏
           const white = clamp((p.blindUntil - now) / Math.max(0.3, p.blindDur || 1), 0, 1);
           if (now > (p.blindJitT || 0)) { p.blindJit = rr(-1, 1) * white * 1.22; p.blindJitT = now + 0.4; }
-          const a = ang(p, c) + p.blindJit, st = Math.min(1, D(p, c));
-          const q = P(p.x + Math.cos(a) * st, p.y + Math.sin(a) * st);
-          moveTo = walkP(q.x, q.y) && clearLine(p.x, p.y, q.x, q.y) ? q : c; mode = 'run';
+          // v18.9 认准一个方向走一小段，走到了再重新认；以前每帧换一个落点，会一进一退
+          if (!p.blindQ || p.blindQ.jt !== p.blindJitT || D(p, p.blindQ.q) < 0.15) {
+            const a = ang(p, c) + p.blindJit, st = Math.min(1, D(p, c)), q = P(p.x + Math.cos(a) * st, p.y + Math.sin(a) * st);
+            p.blindQ = { jt: p.blindJitT, q: walkP(q.x, q.y) && clearLine(p.x, p.y, q.x, q.y) ? q : c };
+          }
+          moveTo = p.blindQ.q; mode = 'run';
         }
         // 准星对着闪光来的方向，复明时就是架枪状态
         if (p.blindFrom) wantAim = ang(p, p.blindFrom);
@@ -614,8 +641,12 @@ function playerUpdate(p) {
           if (D(p, tr.back) < 0.5) tr.act = 'hold';
         } else if (p.tuck && !tr && !p.jig) {
           // 躲在掩体后面，准星压在他会追过来的口上，不原地再拉出去
-          if (D(p, p.tuck.q) > 0.15) { moveTo = p.tuck.q; mode = 'run'; }
+          if (D(p, p.tuck.q) > (now - (p.nudgeT || -9) < 0.6 ? AT_NUDGE : 0.15)) { // v18.9 被队友拨开一点的，等他过去再回
+            moveTo = p.tuck.q; mode = 'run'; }
           wantAim = ang(p, p.tuck.e); p.chase = null; p.intent = '收回掩体，不原地再拉';
+        } else if (!tr && !p.jig && backOn(p)) {
+          if (D(p, p.bk.q) > (now - (p.nudgeT || -9) < 0.6 ? AT_NUDGE : 0.15)) { moveTo = p.bk.q; mode = 'run'; }
+          p.chase = null; p.intent = p.bk.say; G.v189.bk += DT;
         } else if (p.chase && now < p.chase.until && !p.saving && !(p.waitGrp > now)) {
           moveTo = p.chase; mode = 'walk'; wantAim = ang(p, p.chase); p.intent = `追击 · ${p.chaseWhy}`;
           if (D(p, p.chase) < 1) p.chase = null;
@@ -651,9 +682,9 @@ function playerUpdate(p) {
               p.intent = '等队友跟上，一起抓落单';
             } else if (t.perch && (p.up === t.perch || p.climb)) {
               p.intent = p.up ? `踩着矮墙 · 隔着箱子架 ${zoneName(t.aim.x, t.aim.y)}` : '上矮墙'; // v16.1
-            } else if (d > 0.35 && !holdStill && readyStop(p)) {
+            } else if (!atSpot(p, t, d) && !holdStill && readyStop(p)) {
               p.intent = `备战 · 等 ${zoneName(p.ready.x, p.ready.y)} 的人出来`;
-            } else if (d > 0.35 && !holdStill) {
+            } else if (!atSpot(p, t, d) && !holdStill) {
               moveTo = t.pos;
               mode = moveMode(p, t);
               p.intent = (mode === 'walk' ? '静步 · ' : '') + (t.label || '移动');
@@ -668,7 +699,7 @@ function playerUpdate(p) {
   }
 
   // 捡枪：不在交火、没被闪、不在燃烧里时，去锁定的那把枪
-  if (p.pick && !tgt && !blind && !p.planting && !p.defusing && !inMolly(p)) {
+  if (p.pick && !tgt && !blind && !p.planting && !p.defusing && !(inMolly(p) && !mollyUrgent(p))) { // v18.9 赶时间踩着火走的，捡枪也照样去捡，不在火边来回改主意
     const d = G.drops.find(q => q.id === p.pick.id);
     if (d) { moveTo = D(p, d) > 0.3 ? d : null; mode = 'run'; wantAim = wantAim === null && p.task && p.task.aim ? ang(p, p.task.aim) : wantAim; p.intent = `去捡${WEAPONS[d.w].name}`; }
   }
