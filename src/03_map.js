@@ -26,13 +26,15 @@ const ZONES = [], ZK = {}, SITES = {}, MID = {}, ATK_SPAWN = [], DEF_SPAWN = [],
 const clearObj = o => { for (const k of Object.keys(o)) delete o[k]; };
 // 地图编辑器做的图用 rows / zoneRows 逐格写（各 54 行、每行 64 个字）：地形见 ROW_CH，区域是 ZROW_CH 里的第几个字就是 zones 里的第几个
 const ROW_CH = '.#x-', ZROW_CH = '0123456789abcdefghijklmnopqrstuv';
+// 下包区：一个长方形，或者一组长方形（编辑器里逐格刷出来的不规则形状拆成的）
+const plantRects = k => typeof MAP.plant[k][0] === 'number' ? [MAP.plant[k]] : MAP.plant[k];
 function applyMapData(id) {
   MAP_ID = MAPS[id] ? id : Object.keys(MAPS).find(k => MAPS[k]); MAP = MAPS[MAP_ID]; MAP_NAME = MAP.name;
   grid.fill(T_WALL); plantZ.fill(0); zoneOf.fill(-1); spawnZ.fill(0);
   for (const r of MAP.floors) carve(r[0], r[1], r[2], r[3]);
   for (const r of MAP.covers) carve(r[0], r[1], r[2], r[3], r[4]);
   if (MAP.rows) MAP.rows.forEach((s, y) => { for (let x = 0; x < MW; x++) grid[y * MW + x] = ROW_CH.indexOf(s[x]); });
-  markRect(plantZ, ...MAP.plant.A, 1); markRect(plantZ, ...MAP.plant.B, 2);
+  plantRects('A').forEach(r => markRect(plantZ, ...r, 1)); plantRects('B').forEach(r => markRect(plantZ, ...r, 2));
   markRect(spawnZ, ...MAP.spawnRects.atk, 1); markRect(spawnZ, ...MAP.spawnRects.def, 2);
   ZONES.length = 0; MAP.zones.forEach(z => ZONES.push({ ...z, r: z.r.slice() }));
   clearObj(ZK); ZONES.forEach((z, i) => { ZK[z.k] = i; });
@@ -46,6 +48,7 @@ function applyMapData(id) {
   }
   for (let i = 0; i < plantZ.length; i++) if (plantZ[i] && zoneOf[i] >= 0 && /tun$/.test(ZONES[zoneOf[i]].k)) plantZ[i] = 0; // 暗道里不能下包
   clearObj(SITES); Object.assign(SITES, MAP.sites());
+  for (const k of ['A', 'B']) { const i = ZK[k + 'site']; if (i !== undefined && ZONES[i].rag) SITES[k].rect.z = i; } // 不规则的包点：rect 只是外框，里面属于别的区域（比如暗道）的格子不算在点里
   clearObj(MID); Object.assign(MID, MAP.mid());
   ATK_SPAWN.length = 0; ATK_SPAWN.push(...MAP.atkSpawn());
   DEF_SPAWN.length = 0; DEF_SPAWN.push(...MAP.defSpawn());
@@ -59,5 +62,5 @@ function zoneAt(x, y) {
   return z < 0 ? null : ZONES[z];
 }
 const zoneName = (x, y) => { const z = zoneAt(x, y); return z ? z.n : '通道'; };
-const inRect = (p, r) => p.x >= r[0] && p.x < r[2] && p.y >= r[1] && p.y < r[3];
+const inRect = (p, r) => p.x >= r[0] && p.x < r[2] && p.y >= r[1] && p.y < r[3] && (r.z === undefined || [r.z, -1].includes(zoneOf[(p.y | 0) * MW + (p.x | 0)]));
 const isPlantable = (x, y) => plantZ[(y | 0) * MW + (x | 0)];

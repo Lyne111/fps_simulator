@@ -63,6 +63,25 @@ function reZone(d, idx) {
     if (d.sites) for (const k of ['A', 'B']) if (z.k === k + 'site' && n) d.sites[k].rect = z.r.slice();
   }
 }
+// ---- 下包区、前点：存成长方形，逐格刷出来的拆成一组 ----
+const areaRects = (d, a) => { const v = d[a.slice(0, -1)][a.slice(-1)]; return !v ? [] : typeof v[0] === 'number' ? [v] : v; }; // a = plantA / frontB …
+function areaMask(d, a) { const m = new Uint8Array(MW * MH); for (const r of areaRects(d, a)) for (let y = r[1]; y < r[3]; y++) for (let x = r[0]; x < r[2]; x++) m[y * MW + x] = 1; return m; }
+// 一行行找连着的格子，上下两行左右对得齐的并成一块
+function maskRects(m) {
+  const out = []; let open = [];
+  for (let y = 0; y < MH; y++) {
+    const now = [];
+    for (let x = 0; x < MW; x++) { if (!m[y * MW + x]) continue; const x0 = x; while (x < MW && m[y * MW + x]) x++; const o = open.find(r => r[0] === x0 && r[2] === x); if (o) { o[3] = y + 1; now.push(o); } else { const r = [x0, y, x, y + 1]; out.push(r); now.push(r); } }
+    open = now;
+  }
+  return out;
+}
+function setArea(d, a, m) { const R = maskRects(m), k = a.slice(-1); if (a.startsWith('front')) d.front[k] = R; else d.plant[k] = !R.length ? null : R.length === 1 ? R[0] : R; }
+// 在一块长方形里涂上或擦掉；同一格不能两个点都算
+function paintArea(d, a, r, on) {
+  const fill = (b, v) => { const m = areaMask(d, b), was = m.slice(); for (let y = r[1]; y < r[3]; y++) for (let x = r[0]; x < r[2]; x++) m[y * MW + x] = v; if (m.some((q, i) => q !== was[i])) setArea(d, b, m); };
+  fill(a, on ? 1 : 0); if (on) fill(a.slice(0, -1) + other(a.slice(-1)), 0);
+}
 // 没有区域名的地面归到走过去最近的区域
 function fillZones(d) {
   const q = [], own = {}; let n = 0;
@@ -81,7 +100,7 @@ function mirror(d, west) {
   for (let y = 0; y < MH; y++) for (let x = west ? 0 : MW / 2; x < (west ? MW / 2 : MW); x++) { setCell(d.rows, fx(x), y, d.rows[y][x]); setCell(d.zoneRows, fx(x), y, map[d.zoneRows[y][x]] || '.'); }
   reZone(d, d.zones.map((_, i) => i));
   if (src) {
-    if (d.plant[src]) d.plant[dst] = fr(d.plant[src]);
+    if (d.plant[src]) d.plant[dst] = typeof d.plant[src][0] === 'number' ? fr(d.plant[src]) : d.plant[src].map(fr);
     d.front[dst] = d.front[src].map(fr);
     d.gaps[dst] = d.gaps[src].map(o => ({ ...copy(o), r: fr(o.r), at: P(+(MW - o.at.x).toFixed(1), o.at.y) }));
   }
@@ -147,6 +166,8 @@ function readDoc(txt) {
   if (!rowsOk(d.zoneRows, '.' + ZROW_CH.slice(0, d.zones.length))) throw new Error('文件里的区域格子不对');
   if (d.auto === undefined) d.auto = !d.sites; // 第一步的编辑器存的文件没有这一项
   if (d.man) for (const k in d.man) if (d.man[k] === 1) { const p = getAt(d, k); if (p) d.man[k] = copy(xy(p)); else delete d.man[k]; }
+  const rect = r => Array.isArray(r) && r.length === 4 && r.every((v, i) => Number.isInteger(v) && v >= 0 && v <= (i % 2 ? MH : MW)), list = L => Array.isArray(L) && L.every(rect);
+  for (const k of ['A', 'B']) if ((d.plant && d.plant[k] && !rect(d.plant[k]) && !list(d.plant[k])) || (d.front && d.front[k] && !list(d.front[k]))) throw new Error('文件里的下包区或前点不对');
   const b = blankDoc(''); for (const k in b) if (d[k] === undefined) d[k] = b[k];
   d.name = String(d.name || '没名字的地图'); d.id = /^[\w-]{1,40}$/.test(d.id) ? d.id : newId();
   try { MAPS.edit = toGame(d); applyMapData('edit'); pointList(d); } catch (e) { throw new Error('文件缺了东西，打不开：' + e.message); }
@@ -161,9 +182,9 @@ function checklist(d, cs, why) {
   const miss = ROLES.filter(r => !r.opt && !cnt[r.k]);
   if (miss.length) add(2, `还没刷的区域：${miss.map(r => r.t).join('、')}`);
   for (const [k, v] of [['A', 1], ['B', 2]]) {
-    if (!d.plant[k]) { add(2, `${k} 点还没框下包区`); continue; }
+    if (!d.plant[k]) { add(2, `${k} 点还没有下包区`); continue; }
     const L = WALK.filter(w => plantZ[w.k] === v), f = d.front[k];
-    if (L.length < 12) add(2, `${k} 点能下包的地面只有 ${L.length} 格，太小`, ctr(d.plant[k]));
+    if (L.length < 12) add(2, `${k} 点能下包的地面只有 ${L.length} 格，太小`, ctr(areaRects(d, 'plant' + k)[0]));
     const off = L.filter(w => zoneOf[w.k] < 0 || ZONES[zoneOf[w.k]].k !== k + 'site'); if (off.length) add(1, `${k} 下包区有 ${off.length} 格不在 ${k} 点区域里`, off[0]);
     if (!f.length) add(1, `${k} 点没标前点：守方不会退到隔墙后面架缺口`);
     else { const n = L.filter(w => f.some(r => inRect(w, r))).length; if (!n) add(2, `${k} 前点里没有能下包的格子`, ctr(f[0])); else if (n === L.length) add(1, `${k} 整个下包区都算前点，没有后点`, ctr(f[0])); }

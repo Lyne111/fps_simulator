@@ -63,11 +63,23 @@ function buildFloor() {
   }
   // 包点外框与地面喷涂字母
   for (const k of ['A', 'B']) {
-    const r = MAP.plant[k];
+    const R = plantRects(k), one = R.length === 1, r = R[0], inR = (x, y) => R.some(q => x >= q[0] && x < q[2] && y >= q[1] && y < q[3]);
+    let m = P((r[0] + r[2]) / 2, (r[1] + r[3]) / 2);
     g.setLineDash([0.4, 0.27]); g.strokeStyle = 'rgba(176,70,30,0.75)'; g.lineWidth = 0.1;
-    g.strokeRect(r[0], r[1], r[2] - r[0], r[3] - r[1]); g.setLineDash([]);
+    if (one) g.strokeRect(r[0], r[1], r[2] - r[0], r[3] - r[1]);
+    else { // 不规则的下包区：沿着边描，字母写在最靠中间的那一格
+      const L = []; g.beginPath();
+      for (const q of R) for (let y = q[1]; y < q[3]; y++) for (let x = q[0]; x < q[2]; x++) {
+        L.push(P(x + 0.5, y + 0.5));
+        if (!inR(x, y - 1)) { g.moveTo(x, y); g.lineTo(x + 1, y); } if (!inR(x, y + 1)) { g.moveTo(x, y + 1); g.lineTo(x + 1, y + 1); }
+        if (!inR(x - 1, y)) { g.moveTo(x, y); g.lineTo(x, y + 1); } if (!inR(x + 1, y)) { g.moveTo(x + 1, y); g.lineTo(x + 1, y + 1); }
+      }
+      g.stroke();
+      if (L.length) { const c = P(L.reduce((s, q) => s + q.x, 0) / L.length, L.reduce((s, q) => s + q.y, 0) / L.length); m = L.reduce((a, b) => D(a, c) <= D(b, c) ? a : b); }
+    }
+    g.setLineDash([]);
     g.save();
-    g.translate((r[0] + r[2]) / 2, (r[1] + r[3]) / 2); g.rotate(Math.PI / 4); g.scale(1 / 16, 1 / 16);
+    g.translate(m.x, m.y); g.rotate(Math.PI / 4); g.scale(1 / 16, 1 / 16);
     g.font = '900 64px "Barlow Condensed", sans-serif';
     g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillStyle = 'rgba(176,70,30,0.32)';

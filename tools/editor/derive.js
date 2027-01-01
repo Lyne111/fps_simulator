@@ -49,7 +49,7 @@ const seesAny = (q, L) => L.some(t => losGrid(q.x, q.y, t.x, t.y));
 function derive(d) {
   const miss = ROLES.filter(r => !r.opt && !tilesOf(r.k).length).map(r => r.t);
   if (miss.length) return { err: `刷好这些区域以后才能推算关键点：${miss.join('、')}` };
-  for (const k of ['A', 'B']) if (!d.plant[k] || !WALK.some(w => plantZ[w.k] === (k === 'A' ? 1 : 2))) return { err: `框好 ${k} 点的下包区以后才能推算关键点` };
+  for (const k of ['A', 'B']) if (!d.plant[k] || !WALK.some(w => plantZ[w.k] === (k === 'A' ? 1 : 2))) return { err: `画好 ${k} 点的下包区以后才能推算关键点` };
   if (ATK_SPAWN.length < 5 || DEF_SPAWN.length < 5) return { err: '两边出生区都站得下 5 个人以后才能推算关键点' };
   const T = Object.fromEntries(ROLES.map(r => [r.k, tilesOf(r.k)])), { a, d: df } = arrive();
   const cut = WALK.find(w => zoneOf[w.k] >= 0 && a[w.k] > 1e6); if (cut) return { err: `${ZONES[zoneOf[cut.k]].n} 有地面走不到，接通以后才能推算关键点` };
