@@ -11,7 +11,7 @@ if (LIST.length !== 1) { // 多张图：各开一个进程同时跑，按顺序�
 }
 const dir = path.join(__dirname, '..', 'src'), sb = path.join(__dirname, 'sandbox');
 const code = fs.readdirSync(dir).filter(f => /^0[1-8]_.*\.js$/.test(f)).sort().map(f => fs.readFileSync(path.join(dir, f), 'utf8'))
-  .concat(['old_port.js', 'old_mist.js', 'old_mist161.js', 'maps.js', 'maps_mist.js', 'core.js'].map(f => fs.readFileSync(path.join(sb, f), 'utf8'))).join('\n')
+  .concat(['old_port.js', 'old_port160.js', 'old_mist.js', 'old_mist161.js', 'maps.js', 'maps_mist.js', 'core.js'].map(f => fs.readFileSync(path.join(sb, f), 'utf8'))).join('\n')
   + (/\.json$/.test(LIST[0]) ? '\n{' + fs.readFileSync(path.join(__dirname, 'editor', 'doc.js'), 'utf8') + '\nconst d = readDoc(TXT); if (!d.nav) throw new Error("这张图还没有关键点"); MAPS[ARGS[0]] = toGame(d); }' : '');
 run(code + `
 const pc = v => (v * 100).toFixed(0) + '%';

@@ -7,7 +7,7 @@ let sealMap = null, sealMemo = {};
 function sealBase(k, byLink) {
   if (sealMap !== MAP) { sealMap = MAP; sealMemo = {}; }
   const id = k + byLink; if (sealMemo[id]) return sealMemo[id];
-  const S = SITES[k], L = S.entries.link, v = k === 'A' ? 1 : 2, home = new Set([S.zone, k + 'back', k + 'short', 'midtop', 'dspawn', ...(MAP.linkAtk ? [] : [k + 'link'])]);
+  const S = SITES[k], L = S.entries.link, v = k === 'A' ? 1 : 2, home = new Set([S.zone, k + 'back', k + 'short', k + 'tun', 'midtop', 'dspawn', ...(MAP.linkAtk ? [] : [k + 'link'])]);
   if (byLink) for (const q of [L.choke, L.staging]) { const z = zoneAt(q.x, q.y); if (z && z.k !== S.zone) home.delete(z.k); }
   const pl = [], eyes = [], pairs = [], cand = [];
   for (const w of WALK) {

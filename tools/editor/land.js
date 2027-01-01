@@ -4,7 +4,7 @@ const fs = require('fs'), path = require('path'), run = require('../run');
 const [file, id] = process.argv.slice(2).filter(a => !a.startsWith('--')), force = process.argv.includes('--force');
 const die = t => { console.error(t); process.exit(1); };
 if (!file || !id) die('用法：node tools/editor/land.js 地图.json 编号 [--force]');
-if (!/^[a-z][a-z0-9]{1,15}$/.test(id) || ['port', 'edit'].includes(id)) die('编号只能用 2–16 个小写字母和数字，字母开头，不能是 port、edit');
+if (!/^[a-z][a-z0-9]{1,15}$/.test(id) || id === 'edit') die('编号只能用 2–16 个小写字母和数字，字母开头，不能是 edit');
 const src = path.join(__dirname, '..', '..', 'src'), out = path.join(src, `03_map_${id}.js`);
 if (fs.existsSync(out) && !force) die(`已经有 ${path.basename(out)}，要换掉就加 --force`);
 const code = fs.readdirSync(src).filter(f => /^0[1-8]_.*\.js$/.test(f) && f !== path.basename(out)).sort().map(f => path.join(src, f)).concat(path.join(__dirname, '../sandbox/core.js')).map(f => fs.readFileSync(f, 'utf8')).join('\n');

@@ -10,7 +10,7 @@ const BOX_USE = {
   gapA: '隔墙上能过人的口。宽度不超过 4 格，一颗烟才封得住。', atk: '拖一块地面，会在里面自动排好 5 个人。', def: '拖一块地面，会在里面自动排好 5 个人。', contest: '双方开局值得去抢的地方。要整块落在一个区域里，名字跟着那个区域。',
 };
 BOX_USE.plantB = BOX_USE.plantA; BOX_USE.frontB = BOX_USE.frontA; BOX_USE.gapB = BOX_USE.gapA;
-const ZCOL = { Asite: '#ff8a3c', Aback: '#ffd166', Alink: '#f25f8b', Amain: '#c8553d', Alobby: '#a47148', Awin: '#ff5fd0', Ashort: '#f7a1c4', Bsite: '#3c9dff', Bback: '#7ce0ff', Blink: '#7a6cff', Bmain: '#2563b8', Blobby: '#4f7396', Bgar: '#b07cff', Bshort: '#a9c1ff', midtop: '#8fd14f', mid: '#2fb67c', midbot: '#1f7f6b', dspawn: '#9aa7ad', aspawn: '#d0c7b0' };
+const ZCOL = { Asite: '#ff8a3c', Aback: '#ffd166', Alink: '#f25f8b', Amain: '#c8553d', Alobby: '#a47148', Awin: '#ff5fd0', Ashort: '#f7a1c4', Bsite: '#3c9dff', Bback: '#7ce0ff', Blink: '#7a6cff', Bmain: '#2563b8', Blobby: '#4f7396', Bgar: '#b07cff', Bshort: '#a9c1ff', midtop: '#8fd14f', mid: '#2fb67c', midbot: '#1f7f6b', dspawn: '#9aa7ad', aspawn: '#d0c7b0', Atun: '#ffe9a8', Btun: '#c2f1ff', midtun: '#d6f5b0', Amtun: '#e8a08f', Bmtun: '#8fb4ee' };
 
 let DB = { cur: null, docs: {} }, S = { mode: 'terrain', t: '#', shape: 'rect', size: 1, zone: 'Amain', box: 'plantA', look: 'eye', many: 8, on: { names: 1, boxes: 1 } };
 const META = {}; // 每张图：t 上次改动的时间，file 文件名，sum 写进文件时的内容

@@ -1,3 +1,4 @@
+applyMapData(typeof MAP_SEL !== 'undefined' ? MAP_SEL : 'port'); // 地图文件都读进来以后再选图
 // ======================= 导航 / 视线 =======================
 const walk = (x, y) => x >= 0 && y >= 0 && x < MW && y < MH && grid[y * MW + x] === T_FLOOR;
 const walkP = (x, y) => walk(Math.floor(x), Math.floor(y));

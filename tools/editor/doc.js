@@ -5,8 +5,9 @@ const ROLES = [
   ['Asite', 'A点', 'A 包点本身'], ['Aback', 'A后巷', '守方从出生点进 A 点的路'], ['Alink', 'A小', 'A 点的小道，通中路'], ['Amain', 'A大', 'A 点的大道，攻方主攻方向'], ['Alobby', 'A大外', '攻方出生点到 A 大道之间'], ['Awin', 'A窗口', 'A 大道和中路之间的横向通道'],
   ['Bsite', 'B点', 'B 包点本身'], ['Bback', 'B后巷', '守方从出生点进 B 点的路'], ['Blink', 'B小', 'B 点的小道，通中路'], ['Bmain', 'B大', 'B 点的大道，攻方主攻方向'], ['Blobby', 'B大外', '攻方出生点到 B 大道之间'], ['Bgar', 'B车库', 'B 大道和中路之间的横向通道'],
   ['midtop', '中路高台', '守方那一侧的中路'], ['mid', '中路', '双方对峙的中路'], ['midbot', '中路底', '攻方进中路的口'], ['dspawn', '防守出生', '守方出生点'], ['aspawn', '进攻出生', '攻方出生点'],
+  ['Atun', 'A暗道', '可以没有：A 包点后面多出来的回防路', 1], ['Btun', 'B暗道', '可以没有：B 包点后面多出来的回防路', 1], ['midtun', '中路暗道', '可以没有：守方出生点直通中路', 1], ['Amtun', 'A大暗道', '可以没有：绕开 A 大道的小路', 1], ['Bmtun', 'B大暗道', '可以没有：绕开 B 大道的小路', 1],
   ['Ashort', 'A近路', '可以没有：中路直接进 A 点的近路', 1], ['Bshort', 'B近路', '可以没有：中路直接进 B 点的近路', 1],
-].map(([k, n, use, opt]) => ({ k, n, use, opt: !!opt, t: (/^[AB]/.test(k) ? k[0] + ' ' : '') + ({ site: '包点', back: '后巷', link: '小道', main: '大道', lobby: '大道外', win: '横向通道', gar: '横向通道', short: '近路' }[k.slice(1)] || { midtop: '中路北段', mid: '中路', midbot: '中路南口', dspawn: '守方出生', aspawn: '攻方出生' }[k]) }));
+].map(([k, n, use, opt]) => ({ k, n, use, opt: !!opt, t: (/^[AB]/.test(k) ? k[0] + ' ' : '') + ({ site: '包点', back: '后巷', link: '小道', main: '大道', lobby: '大道外', win: '横向通道', gar: '横向通道', short: '近路', tun: '暗道', mtun: '大道边的暗道' }[k.slice(1)] || { midtop: '中路北段', mid: '中路', midbot: '中路南口', midtun: '中路暗道', dspawn: '守方出生', aspawn: '攻方出生' }[k]) }));
 const ROLE = Object.fromEntries(ROLES.map(r => [r.k, r]));
 const copy = o => o == null ? o : JSON.parse(JSON.stringify(o));
 const newId = () => 'm' + Date.now().toString(36) + (Math.random() * 1296 | 0).toString(36);

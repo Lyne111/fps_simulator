@@ -18,7 +18,7 @@ function buildControlStatic() {
   ZONES.forEach((z, zi) => {
     const site = ['A', 'B'].find(s => SITES[s].zone === z.k);
     const add = (k, nm, half) => { CZ_OF[k] = CZ.length; CZ.push({ k, n: nm, z: zi, site: site || null, half, tiles: [] }); };
-    if (site) { add(z.k + ':f', z.n + '前半', 'f'); add(z.k + ':b', z.n + '后半', 'b'); } else add(z.k, z.n, null);
+    if (site) { add(z.k + ':f', z.n + '前半', 'f'); add(z.k + ':b', z.n + '后半', 'b'); } else add(z.k, z.n, /^[AB]tun$/.test(z.k) ? 'b' : null); // 包点后面的暗道也算后点
   });
   const sp = {};
   for (const s of ['A', 'B']) sp[s] = [far([SITES[s].entries.main.choke]), far(SITES[s].retake)];
