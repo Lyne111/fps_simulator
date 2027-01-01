@@ -5,6 +5,7 @@
 // v18.8 我拉出去找他，而且我看得到他、他还看不到我：不停下来等。看见肩膀算心理警示，沿原路静步接着平滑切，
 // 差一小步就看到头时一步快拉，看到头的同一刻急停开枪（反应已经在看见肩膀时做完了）。
 // 预警（p.warn）让已经架在那个口上的人反应更快、打得更准：k 2 = 看见过肩膀，1 = 听到有人正朝这个口来。
+const HEAD_KEEP = 0.5;
 const SH_WAIT = 0.5, SH_MAX = 1.5, WARN_T = [0, 2, 3];
 const WARN = { rt: [0, 0.12, 0.25], hit: [0, 0.15, 0.3] }; // 反应快几成；没打中的那部分能补回几成（和 calmShot 只取大的）
 const WARN_A = 0.3; // 从别的地方出来的不算
@@ -45,6 +46,7 @@ function pathStep(p, e) {
 function shoulder(p, e) {
   const now = G.time, part = bodySeen(p, e), g = p.gun;
   let s = p.sh;
+  if (part === 2) p.hd = { id: e.id, t: now };
   if (part !== 1) {
     if (s && s.id === e.id && part === 2 && !s.head) {
       s.head = true; s.hT = now;
@@ -54,6 +56,8 @@ function shoulder(p, e) {
   }
   // 提前抢、下包拆包、踩在矮墙上的人照旧；已经在打他了就接着打，不半路停手
   if (p.pf || p.planting || p.defusing || e.up || g && g.id === e.id && now - p.lastShotT < 0.35 && g.n > 0) return null;
+  // v18.11 刚看到过他的头，只是被墙边挡了一下（多半是他正在往回退）：接着打，不再一步一步追着找头
+  if (p.hd && p.hd.id === e.id && now - p.hd.t < HEAD_KEEP) { if (now - (p.hkLog || -99) > 1) { p.hkLog = now; G.v1811.keep++; } return null; }
   if (!s || s.id !== e.id || now - s.last > 1) {
     s = p.sh = { id: e.id, t0: now, last: now, q: null, step: 0, head: false, body: 0 };
     G.v187.sh++;

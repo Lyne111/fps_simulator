@@ -5,7 +5,7 @@
 // 守方只在回防、或两个人守同一个点时才用。第一个人倒了，第二个人走补枪那一套。
 // p.pp = { r 回合, role near / far / come, m 搭档, q 那个枪位, at 拉到哪, go 几点出发, t1 什么时候作废 }
 let PAIR_PULL = true;
-const PP_NEAR = 3, PP_COME = 6, PP_WAIT = 1, PP_GAP = 0.13, PP_KEEP = 1.5, PP_SIDE = 1.2, PP_LOOK = 0.1;
+const PP_NEAR = 3, PP_COME = 6, PP_WAIT = 1, PP_GAP = 0.13, PP_KEEP = 1.5, PP_SIDE = 1.2, PP_LOOK = 0.1, PP_IDLE = 0.15;
 const ppOn = p => p.pp && p.pp.r === G.round && G.time < p.pp.t1 ? p.pp : null;
 const ppGoing = p => { const o = ppOn(p); return o && o.role !== 'come' && G.time >= o.go ? o : null; }; // 已经拉出去了
 function ppTeam(p) { // 守方只在近处用
@@ -35,9 +35,9 @@ function widePos(m, at, q) {
   }
   return best;
 }
-function ppStart(p, m, i, q, at, s) {
+function ppStart(p, m, i, q, at, s, news) {
   const now = G.time, v = RULES.runSpeed, tn = D(p, at) / v, tf = D(m, s) / v - PP_GAP;
-  const go = now + 0.08, gn = go + Math.max(0, tf - tn), gf = go + Math.max(0, tn - tf); // 第二个人晚 PP_GAP 秒到位
+  const go = now + (news ? 0.08 : 0), gn = go + Math.max(0, tf - tn), gf = go + Math.max(0, tn - tf); // 第二个人晚 PP_GAP 秒到位
   p.pp = { r: G.round, role: 'near', i, m: m.id, q, at, go: gn, t1: gn + PP_KEEP };
   m.pp = { r: G.round, role: 'far', m: p.id, q, at: s, go: gf, t1: gf + PP_KEEP };
   p.seg = { i, at, st: 'set', t: now, until: gn };
@@ -61,17 +61,18 @@ function pairAsk(p, q, i) {
   if (!bodyOut(A, q) && !bodyOut(q, A)) return null; // 离墙边还远
   const W = p.ppW = w && w.i === i && w.r === G.round && now - w.t < 4 ? w : { i, r: G.round, t: now, done: false, hold: '', w0: 0 };
   W.nx = now + 0.1; W.hold = '';
-  const at = pfAnchor(p, q);
+  const at = pfAnchor(p, q), c0 = at && pfNews(p, q, at);
   if (!at || smokeBlocks(at.x, at.y, q.x, q.y) || pfClean(p, q)) { W.done = true; return null; }
   const L = alive(p.team).filter(m => m !== p && D(m, p) < PP_COME && (m.id === W.m && ppOn(m) && m.pp.m === p.id || ppFree(m, p, q))).sort((a, b) => D(a, p) - D(b, p));
   for (const m of L) {
     if (D(m, p) > PP_NEAR) break;
-    const s = widePos(m, at, q);
-    if (s) { if (W.w0) G.v1810.waitOK++; W.done = true; ppStart(p, m, i, q, at, s); return { stop: true, aim: ang(at, q), label: `和 ${m.name} 一起拉` }; }
+    // v18.11 不知道那里有没有人：谁都不用停下来等，才顺势一起拉
+    const s = widePos(m, at, q), wt = s && !c0 ? (D(m, s) - D(p, at)) / RULES.runSpeed - PP_GAP : 0;
+    if (s && wt < PP_IDLE && -wt < PP_IDLE * 2) { if (W.w0) G.v1810.waitOK++; W.done = true; ppStart(p, m, i, q, at, s, c0); return { stop: true, aim: ang(at, q), label: `和 ${m.name} 一起拉` }; }
   }
   // 身边没有：知道那里有人、又不赶时间，才等一等
   const rush = pushing(p) || p.task && p.task.entry || (p.team === G.atk ? G.spike.state !== 'planted' && timeLeft() < 20 : G.spike.state === 'planted' && spikeLeft() < 18) || bodyOut(q, p);
-  const c = !rush && pfNews(p, q, at), m = c && L.find(m => (D(m, p) > PP_NEAR || m.id === W.m) && walkDist(m, p) < PP_COME && widePos(p, at, q)); // 这里拉不开两个人就不等
+  const c = !rush && c0, m = c && L.find(m => (D(m, p) > PP_NEAR || m.id === W.m) && walkDist(m, p) < PP_COME && widePos(p, at, q)); // 这里拉不开两个人就不等
   if (!m || W.w0 && now - W.w0 > PP_WAIT) { W.done = true; for (const o of alive(p.team)) if (o.pp && o.pp.role === 'come' && o.pp.m === p.id) o.pp = null; return null; }
   if (!W.w0) { W.w0 = now; G.v1810.wait++; log(`${p.name} 知道 ${zoneName(q.x, q.y)} 有人 → 先停在掩体后，等 ${m.name} 到了一起拉`, 'call', p.team); }
   W.m = m.id; W.a = ang(at, q);
