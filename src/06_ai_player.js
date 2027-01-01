@@ -198,7 +198,7 @@ function pickTarget(p) {
     if (!sp.vis) continue;
     const e = byId(+id);
     if (!e.alive) continue;
-    const s = -D(p, e) + (+id === p.tgtId ? 6 : 0) + (e.tgtId === p.id ? 3 : 0) - Math.max(0, sp.ready - G.time) * 8;
+    const s = -D(p, e) + (+id === p.tgtId ? 6 : 0) + (e.tgtId === p.id ? 3 : 0) - Math.max(0, sp.ready - G.time) * 8 - (sp.part === 1 ? 4 : 0); // v18.7 露出头的优先
     if (s > bs) { bs = s; best = e; }
   }
   p.tgtId = best ? best.id : -1;
@@ -256,7 +256,7 @@ function idleAim(p, moveDir, arrived) {
   if (p.jig && p.jig.st !== 'go') return p.jig.st === 'wait' ? p.jig.s.edge : ang(p, p.jig.s.aim);
   const now = G.time;
   // 对方刚躲回去：准星停在他消失的那条墙边
-  if (p.lastEnemy && now - p.lastEnemy.t < 2.2) return losGrid(p.x, p.y, p.lastEnemy.x, p.lastEnemy.y) ? ang(p, p.lastEnemy) : edgeOf(p, p.lastEnemy).a;
+  if (p.lastEnemy && now - p.lastEnemy.t < (p.warn && p.warn.k === 2 && p.speed < 0.5 ? WARN_T[2] : 2.2)) return losGrid(p.x, p.y, p.lastEnemy.x, p.lastEnemy.y) ? ang(p, p.lastEnemy) : edgeOf(p, p.lastEnemy).a;
   if (now - p.lastHitT < 1.3 && p.lastHitBy >= 0) return ang(p, byId(p.lastHitBy));
   let best = null, bd = 99;
   for (const c of contactsFor(p, 4)) {
@@ -464,7 +464,9 @@ function playerUpdate(p) {
     if (p.trade && p.trade.act === 'swing') p.swT = now; // 是拉出来补枪的：补到底
     p.trade = null; p.chase = null;
     wantAim = ang(p, tgt);
-    const dm = !p.planting && !p.defusing && !(p.jig && peekHides(p, tgt)) && now - (p.swT || -9) > 1.5 ? duelMove(p, tgt) : null;
+    const sh = shoulder(p, tgt); // v18.7 只看见肩膀：先不打
+    const aimPlan = () => sh || gunPlan(p, tgt), seesMe = !sh || tgt.spot[p.id] && tgt.spot[p.id].vis;
+    const dm = seesMe && !p.planting && !p.defusing && !(p.jig && peekHides(p, tgt)) && now - (p.swT || -9) > 1.5 ? duelMove(p, tgt) : null;
     // 下包中看到人：对方没发现我且不近，或者快下完、有队友掩护 → 继续下
     if (p.planting) {
       const keep = fakeOn(G.brains[p.team]) ? '' : keepPlant(p, tgt), kk = G.round + ':' + tgt.id;
@@ -521,15 +523,15 @@ function playerUpdate(p) {
         }
         if (p.split && !p.split.done) { moveTo = p.split.q; mode = 'run'; p.intent = p.split.out ? '退出枪线，准备单拉' : `拆枪线 · 单打 ${tgt.name}`; }
         else if (pfPull(p)) { moveTo = p.pf.at; mode = 'run'; p.swingT = now; gp = { wait: true }; p.intent = `提前抢 ${tgt.name}`; } // v18.6
-        else { gp = gunPlan(p, tgt); if (gp.move) { moveTo = gp.move; mode = 'run'; } p.intent = `${gp.say} ${tgt.name}`; }
+        else { gp = aimPlan(); if (gp.move) { moveTo = gp.move; mode = gp.walk ? 'walk' : 'run'; } p.intent = `${gp.say} ${tgt.name}`; }
       }
     }
-    if (back && moveTo && standFight(p, tgt, moveTo)) { gp = gunPlan(p, tgt); moveTo = gp.move || null; p.intent = `退不掉，急停还手 ${tgt.name}`; }
+    if (back && moveTo && standFight(p, tgt, moveTo)) { gp = aimPlan(); moveTo = gp.move || null; p.intent = `退不掉，急停还手 ${tgt.name}`; }
     const sp = p.spot[tgt.id];
     // v15.7 正在下包、拆包：两只手都占着，想开枪先停手
     if (!p.planting && !p.defusing && !reloading && now >= sp.ready && now >= p.nextShot && now >= p.throwUntil && p.mag > 0 &&
       Math.abs(adiff(p.aim, wantAim)) < 0.16 && !(moveTo && w.type === 'sniper')) {
-      if (!early && now >= p.nextShot && (!gp || !gp.wait) && (moveTo && D(p, moveTo) > 0.15 || p.speed > 0.6 ? runGun(p, tgt) : true)) { fire(p, tgt); gunShot(p); } // v18.3 停稳了才打
+      if (!early && !sh && now >= p.nextShot && (!gp || !gp.wait) && (moveTo && D(p, moveTo) > 0.15 || p.speed > 0.6 ? runGun(p, tgt) : true)) { fire(p, tgt); gunShot(p); } // v18.3 停稳了才打
     }
   } else {
     // ---- 非交火 ----

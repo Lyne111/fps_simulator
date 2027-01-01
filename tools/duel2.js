@@ -111,7 +111,7 @@ function corner(who, o = {}) {
     let sp = h; if (o.ghost) { const L = WALK.filter(q => D(q, h) > 1.4 && D(q, h) < 3 && losGrid(q.x, q.y, w.x, w.y) && !losGrid(q.x, q.y, s.x, s.y)); if (!L.length) { none++; continue; } sp = pick(L); }
     for (const [p, q, f] of [[a, s, h], [b, sp, w]]) { p.st = { ...BASE }; p.weapon = 'falcon'; resetPlayer(p, P(q.x, q.y), ang(q, f)); p.armor = 50; }
     let w0 = w; for (let t = 0.05; t < 1; t += 0.05) { const q = P(lerp(s.x, w.x, t), lerp(s.y, w.y, t)); if (losGrid(q.x, q.y, sp.x, sp.y)) { w0 = q; break; } }
-    b.aim = ang(b, w0); a.aim = e.a; b.stillT = 2;
+    b.aim = ang(b, w0); a.aim = e.a; b.stillT = 2; if (o.warn) b.warn = { x: w0.x, y: w0.y, t: G.time, k: o.warn }; // v18.7
     b.task = goTask(sp, w0, 'hold', 'run', { hold: true, hk: 'pre', noCover: true }); a.task = goTask(w, h, 'go', o.mode || 'run', { noCover: true });
     G.clearPts[a.team] = [P(h.x, h.y)]; if (o.pre) G.time = 8, reportContact(a.team, { id: b.id, x: h.x, y: h.y, team: b.team, alive: true, speed: 0 }, 'recon'), G.time = 10;
     let t = 0, fs = 0;
@@ -128,6 +128,23 @@ row('v18.6 离墙远的人 静步拉出去   ', () => corner('far', { mode: 'wal
 row('v18.6 离墙远的人 跑着拉出去   ', () => corner('far'));
 row('v18.6 贴墙 知道位置 提前抢    ', () => corner('near', { pre: true }));
 row('v18.6 贴墙 以为在那 其实在旁边', () => corner('near', { pre: true, ghost: true }));
+// v18.7 架枪的人有预警；两个人都只看见对方肩膀时会不会干等
+for (const [nm, k] of [['没预警    ', 0], ['听到脚步  ', 1], ['看见过肩膀', 2]]) for (const [n2, who] of [['贴墙拉  ', 'near'], ['离墙远拉', 'far']]) row('v18.7 架枪方' + nm + ' ' + n2, () => corner(who, { warn: k }));
+function shoulders() {
+  const T = []; let none = 0, mx = 0;
+  for (let i = 0; i < N; i++) {
+    newMatch(700 + i); G.phase = 'live'; G.time = 10; for (const p of G.players) p.alive = false;
+    const a = G.players[0], b = G.players[5]; let x, y, k = 0;
+    do { if (++k > 200000) return '找不到位置'; const u = pick(WALK), v = pick(WALK); x = P(u.x + rr(-0.4, 0.4), u.y + rr(-0.4, 0.4)); y = P(v.x + rr(-0.4, 0.4), v.y + rr(-0.4, 0.4)); } while (D(x, y) < 5 || D(x, y) > 16 || bodySeen(x, y) !== 1 || bodySeen(y, x) !== 1);
+    for (const [p, q, o] of [[a, x, y], [b, y, x]]) { p.st = { ...BASE }; p.weapon = 'falcon'; resetPlayer(p, P(q.x, q.y), ang(q, o)); p.armor = 50; p.stillT = 2; p.task = goTask(P(q.x, q.y), o, 'hold', 'run', { hold: true, hk: 'pre', noCover: true }); }
+    let t = 0, w = 0; const n0 = () => (a.shotN || 0) + (b.shotN || 0); let n = n0();
+    while (a.alive && b.alive && t < 12) { G.time += DT; t += DT; visionStep(); playerUpdate(a); if (b.alive) playerUpdate(b); if (n0() > n || !canSeeAnyEnemy(a) || !canSeeAnyEnemy(b)) { n = n0(); w = 0; } else mx = Math.max(mx, w += DT); }
+    if (a.alive && b.alive) none++; else T.push(t);
+  }
+  T.sort((p, q) => p - q); const q = k => (T[Math.floor(T.length * k)] || 0).toFixed(2);
+  return '打死用时 中位 ' + q(0.5) + ' 90分位 ' + q(0.9) + ' 秒，互相看着都不开枪最长 ' + mx.toFixed(2) + ' 秒  (无结果 ' + none + ')';
+}
+row('v18.7 两人都只看见对方肩膀   ', () => shoulders());
 loadMap('mist');
 row('v12（雾林站 B 主道）');
 row('v12 预瞄位 vs 单人拉 ', () => scen({ pre: true, site: 'B' }));

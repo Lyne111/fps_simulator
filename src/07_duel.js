@@ -176,6 +176,7 @@ function threatOf(p) {
       if (w < 0) { G.v171.act.far++; continue; } // 走远了：不用一直绷着
       const v = c.src !== 'heard' && c.src !== 'climb' || c.run ? RULES.runSpeed : RULES.walkSpeed;
       t = { x: a.x, y: a.y, eta: Math.max(0, a.d / v - age * 0.5) * lerp(1.4, 1, p.st.sense / 100), open: false };
+      if (w > 0) t.near = true; // v18.7
       if (w > 0 && t.eta <= READY_ETA * 1.6) { if (t.eta > READY_ETA) G.v171.act.near++; t.eta = Math.min(t.eta, READY_ETA); } // 正朝我来：早一点架好
     }
     if (t.eta <= READY_ETA && (!best || t.eta < best.eta)) best = t;
@@ -209,6 +210,7 @@ function readyTick(p) {
     log(`${p.name} 知道 ${zoneName(t.x, t.y)} 有人要出来，转身架住`, 'call', p.team);
   }
   p.ready = { x: t.x, y: t.y, eta: t.eta, turn, until: now + READY_KEEP };
+  if (t.near && p.speed < 0.5) setWarn(p, t.x, t.y, 1); // v18.7 听到有人正朝这个口来
 }
 // 备战时能不能扔：只扔给要出来的那个人，而且来得及收手
 const readyThrow = (p, u) => !p.ready || u.type === 'dash' || (p.ready.eta > 0.6 && u.at && D(u.at, p.ready) < 6);

@@ -26,7 +26,7 @@ function resetPlayer(p, pos, facing) {
     reloadUntil: 0, mag: WEAPONS[p.weapon].mag, ammo: WEAPONS[p.weapon].reserve, dry: false, pick: null, pickT: 0, pickHold: 0, putW: null, putT: -99, nextShot: 0, spray: 0, lastShotT: -9, trail: [], trailT: 0, stepT: 0,
     speed: 0, intent: '待命', revealedUntil: 0, saving: false, throwUntil: 0, damagedBy: {}, lastHitBy: null, lastHitT: -9,
     stuckT: 0, stillT: 0, lastPos: P(pos.x, pos.y), moving: false, roundDmg: 0, roundKills: 0, jig: null, hush: null, jiggle: null, gun: null, pkBurn: null, nextJig: 0, impatientUntil: 0, quiet: false,
-    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, pf: null, wf: null, swingT: -9, pfLog: null, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false, waitGrp: 0, dealt: 0, duel: null, up: null, climb: null, z: 0, upT: -9, pcT: -9, tuck: null, shotN: 0, cutT: 0, chaseK: null, burn: null, zxN: 0, zxT: -9, pairUntil: 0, hkT: -9, hkK: null,
+    split: null, splitT: 0, pre: null, seg: null, co: null, coPath: null, coPts: null, preAimA: null, preAimT: -9, pf: null, wf: null, warn: null, sh: null, swingT: -9, pfLog: null, smoothI: null, preSeen: null, xErr: 0, sv: null, hunting: null, blastEsc: false, waitGrp: 0, dealt: 0, duel: null, up: null, climb: null, z: 0, upT: -9, pcT: -9, tuck: null, shotN: 0, cutT: 0, chaseK: null, burn: null, zxN: 0, zxT: -9, pairUntil: 0, hkT: -9, hkK: null,
   });
 }
 
@@ -144,7 +144,7 @@ function reactionTime(o, t, d, da, kind) {
   if (o.team !== G.atk && o.speed < 0.3) rt *= TUNE.defHome; // 守方熟悉自己的防守角度
   return Math.max(0.1, rt);
 }
-function see(o, t, l, d) {
+function see(o, t, l, d) { // l：0 看不到、1 只露肩膀、2 看得到头
   let vis = false;
   if (l && G.time >= o.blindUntil) {
     const da = Math.abs(adiff(o.aim, ang(o, t)));
@@ -156,10 +156,12 @@ function see(o, t, l, d) {
     if (!sp || G.time - sp.last > 0.6) {
       const da = Math.abs(adiff(o.aim, ang(o, t)));
       const kind = o.speed > 0.5 || G.time - (o.smokeExitT || -9) < 0.6 ? 'peek' : (o.stillT > 0.4 && da < XHAIR_TOL ? 'hold' : 'react');
-      sp = o.spot[t.id] = { first: G.time, last: G.time, ready: G.time + reactionTime(o, t, d, da, kind), vis: true, kind };
+      const wk = warnOf(o, t); // v18.7 有预警：反应更快
+      sp = o.spot[t.id] = { first: G.time, last: G.time, ready: G.time + Math.max(0.1, reactionTime(o, t, d, da, kind) * (1 - WARN.rt[wk])), vis: true, kind, wk, wkT: G.time };
       if (!sp0 && G.phase === 'live') { const V = G.v10; if (kind === 'peek') { V.movN++; if (da < XHAIR_ON) V.movOn++; } else if (o.speed < 0.3) { V.holdN++; if (da < XHAIR_ON) V.holdOn++; } }
     }
-    sp.last = G.time; sp.vis = true;
+    if (sp.part === 1 && l === 2 && !sp.wk) { sp.wk = warnOf(o, t); sp.wkT = G.time; } // v18.7 架着肩膀等到了头
+    sp.last = G.time; sp.vis = true; sp.part = l;
     reportContact(o.team, t, 'seen', 0, o.id);
     G.seenW[o.team][t.id] = t.weapon;
   } else if (sp) sp.vis = false;
@@ -178,9 +180,9 @@ function visionStep() {
   const A = G.players.filter(p => p.alive && p.team === 0), B = G.players.filter(p => p.alive && p.team === 1);
   for (const a of A) for (const b of B) {
     const d = D(a, b);
-    if (d >= 60) { see(a, b, false, d); see(b, a, false, d); continue; }
+    if (d >= 60) { see(a, b, 0, d); see(b, a, 0, d); continue; }
     const la = bodySeen(a, b), lb = la === 2 && !a.up && !b.up ? 2 : bodySeen(b, a); // v18.6 两边分开算
-    see(a, b, la > 0, d); see(b, a, lb > 0, d); if (G.phase === 'live') firstLook(a, b, la, lb);
+    see(a, b, la, d); see(b, a, lb, d); if (G.phase === 'live') firstLook(a, b, la, lb);
   }
 }
 
@@ -211,7 +213,10 @@ function hitChance(p, t, d, w) {
   else if (p.stillT < 0.2 && !p.pf) pc *= 0.7 + 0.28 * (p.st.stop / 100);  // 刚急停：急停越好越准
   const stress = (p.hp < 40 ? 1 : 0) + (alive(p.team).length === 1 ? 1 : 0);
   pc *= 1 - stress * 0.07 * (1 - p.st.comp / 100);
-  if (p.speed < 0.6 && calmShot(p, t)) pc += Math.max(0, 0.96 - pc) * (CALM[0] + CALM[1] * p.st.comp / 100); // v18.1 占了先手，瞄稳了打
+  if (p.speed < 0.6) { // v18.1 占了先手，瞄稳了打；v18.7 有预警、早就架好了，也更准（只取大的）
+    const s = p.spot[t.id], k = Math.max(calmShot(p, t) ? CALM[0] + CALM[1] * p.st.comp / 100 : 0, s && s.wk && G.time - s.wkT < 1 ? WARN.hit[s.wk] : 0);
+    if (k) pc += Math.max(0, 0.96 - pc) * k;
+  }
   return clamp(pc, 0.02, 0.96);
 }
 // 换弹：从备弹里补；备弹打光就是"没子弹"

@@ -6,7 +6,7 @@
 const GUN_WAY = { rifle: { far: 14, tap: 2, spray: 7 }, pistol: { far: 9, tap: 2, spray: 5 }, smg: { far: 10, tap: 4, spray: 10 }, sniper: { far: 0, tap: 1, spray: 1 } };
 const GUN_CYC = 2;          // 摆射几轮还没打死就改成压枪
 const STRAFE_R = [0.7, 0.95]; // 横移一步多远（格），约 0.2–0.3 秒
-const strafing = p => !!(p.gun && p.gun.st === 'move' && p.speed > 1.5);
+const strafing = p => p.speed > 1.5 && !!(p.gun && p.gun.st === 'move' || p.sh && p.sh.step && !p.sh.walk && G.time - p.sh.last < 0.1);
 // v18.1 占了先手：他没看见我、被闪了，或者刚看见、至少还要 lead 秒才能还手
 const freeShot = (p, t, lead = 0) => {
   const me = p.spot[t.id], s = t.spot[p.id];
