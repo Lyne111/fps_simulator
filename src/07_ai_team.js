@@ -235,7 +235,7 @@ function collapse(br, team, ps) {
   }
   while ((main.length < 2 || link.length > 2) && link.length) main.push(link.shift());
   br.groups = { main: main.map(p => p.id), link: link.map(p => p.id) };
-  carrierLast(main).forEach((p, i) => setTask(p, rallyFor(p, S.entries.main.staging, i, S.entries.main.choke, `转进 ${S.entries.main.name}`, 'auto', { quiet: true, quietR: 20 })));
+  carrierLast(main.filter(p => !tnStay(br, p))).forEach((p, i) => setTask(p, rallyFor(p, S.entries.main.staging, i, S.entries.main.choke, `转进 ${S.entries.main.name}`, 'auto', { quiet: true, quietR: 20 })));
   carrierLast(link).forEach((p, i) => setTask(p, rallyFor(p, S.entries.link.staging, i, MID.choke, `转进 中路→${S.entries.link.name}`, 'auto', { quiet: true, quietR: 20 })));
   boomSet(br, team, rest, 'auto', { quiet: true, quietR: 20 }); // v16.4 挑一种爆弹，按它的位置集合
   if (lurker) {

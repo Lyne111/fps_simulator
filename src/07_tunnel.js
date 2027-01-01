@@ -76,6 +76,9 @@ function cutKeep(br, ps) {
   return p;
 }
 
+// 定点时正钻着这一边暗道的人：继续钻，在口上等开打，和大部队两个方向进
+const tnStay = (br, p) => { const tn = tnOn(br); return !!tn && tn.use === 'sneak' && tn.id === p.id && tn.T.site === br.site && !!tnMine(br, tn); };
+
 // ---- 大道边的暗道：一个人静步摸过去，到头先听 ----
 function sneakStart(br, team, ps) {
   const at = team === G.atk ? 0 : 1, nE = alive(1 - team).length;
@@ -173,8 +176,8 @@ function tunTick(team) {
   if (tn.st === 'go') { tn.st = 'set'; tn.tSet = G.time; G.vtun.snSet++; p.task.label = `在${tn.T.n}口上听`; return; }
   const near = contactsFor(p, 2.5).filter(c => c.t > tn.t0 && D(c, p) < 18).sort((a, b) => D(a, p) - D(b, p))[0];
   if (tn.st === 'set' && near) { // 听到人：趁他们不知道，从背后摸过去
-    const q = WALK[nearestWalk(near.x, near.y)];
-    if (q && walkDist(p, q) < 22) { tn.st = 'out'; tn.tOut = G.time; G.vtun.out++; setTask(p, tnTask(tn, P(q.x, q.y), P(near.x, near.y), '从背后摸过去', 'walk')); say(team, p, `听到人了，我从背后摸`, 'self'); log(`${p.name} 在${tn.T.n}口听到 ${zoneName(near.x, near.y)} 有人 → 从背后摸过去`, 'call', team); return; }
+    const [nx, ny] = nearestWalk(near.x, near.y), q = P(nx + 0.5, ny + 0.5);
+    if (walkDist(p, q) < 22) { tn.st = 'out'; tn.tOut = G.time; G.vtun.out++; setTask(p, tnTask(tn, P(q.x, q.y), P(near.x, near.y), '从背后摸过去', 'walk')); say(team, p, `听到人了，我从背后摸`, 'self'); log(`${p.name} 在${tn.T.n}口听到 ${zoneName(near.x, near.y)} 有人 → 从背后摸过去`, 'call', team); return; }
   }
   if (tn.st === 'set' && G.time - tn.tSet > SNEAK_STAY && !(atk && br.phase === 'gather')) return tnEnd(br, team, '没听到人');
   if (tn.st === 'out' && (D(p, p.task.pos) < 1.2 || G.time - tn.tOut > 10)) return tnEnd(br, team, '人已经走了');

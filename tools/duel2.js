@@ -1,14 +1,15 @@
 // 对枪场景表：node tools/duel2.js [每场景次数]；场景分给 8 个进程同时跑，结果和一个进程跑的一样
 const fs = require('fs'), path = require('path'), run = require('./run');
 const dir = path.join(__dirname, '..', 'src');
-const code = fs.readdirSync(dir).filter(f => /^0[1-8]_.*\.js$/.test(f)).sort().map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
+const code = fs.readdirSync(dir).filter(f => /^0[1-8]_.*\.js$/.test(f)).sort().map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n')
+  + '\n' + fs.readFileSync(path.join(__dirname, 'sandbox', 'old_port160.js'), 'utf8');
 const N = +process.argv[2] || 300, KN = 8, K = process.argv[3];
 if (K === undefined) {
   const { spawn } = require('child_process');
   Promise.all(Array.from({ length: KN }, (_, k) => new Promise(ok => { let s = ''; const c = spawn(process.execPath, [__filename, N, k]); c.stdout.on('data', d => s += d); c.stderr.pipe(process.stderr); c.on('close', () => ok(s)); })))
     .then(r => { const L = r.flatMap(s => s.split('\n').filter(Boolean)).map(l => { const i = l.indexOf('\t'); return [+l.slice(0, i), l.slice(i + 1)]; }); console.log(L.sort((a, b) => a[0] - b[0]).map(l => l[1]).join('\n')); });
 } else run(code + `
-loadMap('port');
+loadMap('port160'); // 场景的坐标按 v16.0–v18.11 的赤砂港写的，固定用那张图，基准才能一直比
 let RN = 0;
 const row = (nm, f) => { const i = RN++; if (i % KN === K) console.log(i + '\t' + nm + (f ? ' ' + f() : '')); };
 const BASE = { aimS: 80, aimD: 80, stop: 80, reaction: 80, sense: 80, util: 70, comp: 80, aggr: 50, team: 50 };
