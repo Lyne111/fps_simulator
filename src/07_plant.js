@@ -219,6 +219,11 @@ function planPost(team, spot, site, ps, nA, nD, keep = [], style = 'in') {
       add(p, choose(p, c0, sc), `守包 看${zoneName(rp.x, rp.y)}`, 'auto', { aim: rp });
     }
   }
+  // 有暗道的点：还有人就去卡住暗道
+  if (rest.length && mode === 'spread' && style === 'in' && !seen.has('tun')) {
+    const t = tunPost(site, cands, free), p = t && rest.slice().sort((a, b) => travelDist(a, t.q) - travelDist(b, t.q))[0];
+    if (p && runT(p, t.q) < 7) { rest = rest.filter(x => x !== p); add(p, t.q, t.label, t.in ? 'walk' : 'auto', { aim: t.aim, ris: [...t.q.sees, 'tun'], noCover: true, ...(t.in ? { quiet: true, quietR: 99 } : {}) }); G.vtun.post[0]++; }
+  }
   // 剩下的人：远一点、掩体好、能看包（拖时间）
   for (const p of rest) {
     const sc = q => -q.cs - q.d * 0.15 - q.sees.length * 0.8;

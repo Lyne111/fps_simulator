@@ -211,6 +211,7 @@ function midFollow(br, team) {
   if (br.midP == null) return;
   const p = byId(br.midP), ex = br.exec, S = SITES[br.site];
   if (!p.alive) { br.midP = null; return; }
+  if (tnOn(G.brains[team]) && p.task && p.task.tn) return; // 在中路暗道里：由 tunTick 放他走
   if (canSeeAnyEnemy(p) || !ex.in && G.time < ex.goAt + 2.5) return;
   br.midP = null; p.ctrlZone = null; G.v15.midF++;
   setTask(p, goTask(S.entries.link.choke, S.center, `从${S.entries.link.name}跟进`, 'auto'));

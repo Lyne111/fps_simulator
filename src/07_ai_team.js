@@ -225,7 +225,8 @@ function collapse(br, team, ps) {
   let lurker = br.lurker != null && byId(br.lurker).alive && farSide(byId(br.lurker)) ? byId(br.lurker) : null;
   if (!lurker && ps.length >= 5 && rng() < 0.5) lurker = ps.filter(p => farSide(p) && G.spike.carrier !== p.id).sort((a, b) => b.st.sense - a.st.sense)[0] || null;
   br.lurker = lurker ? lurker.id : null;
-  const rest = ps.filter(p => p !== lurker);
+  const cut = cutKeep(br, ps); // 正在中路暗道里盯守方家里的人不叫走
+  const rest = ps.filter(p => p !== lurker && p !== cut);
   const main = [], link = [];
   // 离连廊近的人走连廊夹击，其余走主道（有没有图权不影响打不打）
   for (const p of rest) {
@@ -880,20 +881,21 @@ function utilThreat(team, site) {
 }
 
 function fwdLaunch(fw, p, pos, F, nm, team) {
-  setTask(p, goTask(pos, F.aim, `前顶 ${nm} 拿信息`, 'run', { fwdUntil: G.t + rr(3, 5), back: { x: p.task.pos.x, y: p.task.pos.y, aim: p.task.aim }, t0: G.time }));
+  setTask(p, goTask(pos, F.aim, `${fw.far ? '压出' : '前顶'} ${nm} 拿信息`, fw.far ? 'auto' : 'run', { fwdUntil: G.t + rr(3, 5), back: { x: p.task.pos.x, y: p.task.pos.y, aim: p.task.aim }, t0: G.time }));
   const eta = travelDist(p, F.pos) / RULES.runSpeed;
   const ahead = P(lerp(F.pos.x, F.aim.x, 0.3), lerp(F.pos.y, F.aim.y, 0.3));
   if (p.util.flash) reqUtil(p, 'flash', ahead, G.time + Math.max(0, eta - 0.6));
   else if (p.util.recon) reqUtil(p, 'recon', F.aim, G.time + Math.max(0, eta - 1));
   if (fw.rot && p.task.fwdUntil) p.task.fwdUntil = G.t + eta + 2; // v17.1 去核实的：走到位再看两秒；他正藏着、在保枪时任务派不下去，别改他原来的任务
+  if (fw.far && p.task.fwdUntil) { p.task.fwdUntil = G.t + travelDist(p, pos) / RULES.walkSpeed + 3; p.task.noCover = true; }
   fw.state = 'go'; fw.t0 = G.time; fw.k0 = p.stats.k; G.rinfo.fwd++;
   log(`${p.name} 前顶 ${nm} 拿信息${p.util.flash ? '（自闪）' : p.util.recon ? '（带侦察）' : ''}`, 'call', team);
 }
 // v12.4 前顶的补枪位：从某个没在交火的队友出发走 8 格以内能到、能看到前顶位置的地方，挑走得最少的
-function fwdBuddySpot(ps, p, pos) {
+function fwdBuddySpot(ps, p, pos, max = 8) {
   let best = null;
   for (const q of ps) {
-    if (q === p || D(q, pos) > 24 || canSeeAnyEnemy(q) || !q.task || q.task.kind !== 'go' || q.saving || q.task.save || q.task.hunt) continue;
+    if (q === p || D(q, pos) > Math.max(24, max) || canSeeAnyEnemy(q) || !q.task || q.task.kind !== 'go' || q.saving || q.task.save || q.task.hunt) continue;
     const sx = Math.floor(q.x), sy = Math.floor(q.y), seen = new Map([[sx + ',' + sy, 0]]), qu = [[sx, sy]];
     while (qu.length) {
       const [x, y] = qu.shift(), d = seen.get(x + ',' + y);
@@ -903,7 +905,7 @@ function fwdBuddySpot(ps, p, pos) {
         if (!best || sc < best.sc) best = { q, spot: c, sc };
         continue;
       }
-      if (d >= 8) continue;
+      if (d >= max) continue;
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const nx = x + dx, ny = y + dy, k = nx + ',' + ny;
         if (seen.has(k) || !walk(nx, ny)) continue;
@@ -934,18 +936,18 @@ function defenseTick(br, team) {
     const p = byId(fw.id);
     if (!p.alive || G.spike.state === 'planted' || isHurt(p) || (!fw.num && !fw.rot && ps.length > alive(atkTeam).length)) fw.state = 'done'; // 残血不前顶；人多的时候不送
     else if (!canSeeAnyEnemy(p) && p.task && D(p, p.task.pos) < 2) {
-      const F = fw.lane === 'mid' ? MID.forward : SITES[fw.lane].forward;
+      const F = fw.far || (fw.lane === 'mid' ? MID.forward : SITES[fw.lane].forward);
       const nm = fw.lane === 'mid' ? '中路' : SITES[fw.lane].entries.main.name;
       // 有队友能补枪才顶：另一名防守离前顶点不远；顶的位置往自己架点收一点，只看一眼就撤
       const fp = P(lerp(p.task.pos.x, F.pos.x, 0.8), lerp(p.task.pos.y, F.pos.y, 0.8));
-      const pos = !fw.rot && walkP(fp.x, fp.y) && losGrid(fp.x, fp.y, F.aim.x, F.aim.y) ? fp : F.pos;
+      const pos = !fw.rot && !fw.far && walkP(fp.x, fp.y) && losGrid(fp.x, fp.y, F.aim.x, F.aim.y) ? fp : F.pos;
       // v12.3 有队友能补才顶：看的是角度（队友看得到前顶位置，或两步内能拉出看到它的角度），不是距离
       const cover = ps.some(q => q !== p && D(q, pos) < 18 && tradeAngle(q, pos) <= 2.5);
       if (!fw.num && !fw.rot && !(p.util.flash || p.util.recon)) { fw.state = 'done'; G.rinfo.fwdSkip = (G.rinfo.fwdSkip || 0) + 1; } // 没道具不干顶
       else if (cover) fwdLaunch(fw, p, pos, F, nm, team);
       else {
         // v12.4 没人能补：让离得最近的队友先挪到能看到前顶位置的地方（给出补枪角度），到位了再顶
-        const bd = fwdBuddySpot(ps.filter(q => !(q.task && q.task.fm && q.task.perch)), p, pos);
+        const bd = fwdBuddySpot(ps.filter(q => !(q.task && q.task.fm && q.task.perch)), p, pos, fw.far ? 32 : 8);
         if (!bd) { fw.state = 'done'; G.rinfo.fwdSkip = (G.rinfo.fwdSkip || 0) + 1; }
         else {
           const q = bd.q;
@@ -959,9 +961,9 @@ function defenseTick(br, team) {
   }
   if (fw && fw.state === 'setup') {
     const p = byId(fw.id), q = byId(fw.buddy);
-    const F = fw.lane === 'mid' ? MID.forward : SITES[fw.lane].forward;
+    const F = fw.far || (fw.lane === 'mid' ? MID.forward : SITES[fw.lane].forward);
     const nm = fw.lane === 'mid' ? '中路' : SITES[fw.lane].entries.main.name;
-    if (!p.alive || !q.alive || G.spike.state === 'planted' || G.time - fw.setupT > 8 || !q.task || !q.task.fwdBuddy) { fw.state = 'done'; fwdBuddyBack(fw); }
+    if (!p.alive || !q.alive || G.spike.state === 'planted' || G.time - fw.setupT > (fw.far ? 12 : 8) || !q.task || !q.task.fwdBuddy) { fw.state = 'done'; fwdBuddyBack(fw); }
     else if (D(q, fw.spot) < 0.8 && !canSeeAnyEnemy(p)) { G.v12.fwdSetupGo = (G.v12.fwdSetupGo || 0) + 1; fwdLaunch(fw, p, fw.pos, F, nm, team); }
   }
   if (fw && fw.state === 'go') {
@@ -1310,8 +1312,9 @@ function retakeTick(br, team, site) {
     }
   }
   if (R.phase === 'gather') {
-    anchorTick(br, team, ps, site); // v18
-    if (!R.split && G.time - (G.spike.plantT || 0) > 0.5) { R.split = true; splitRally(team, ps, site, G.spike, spikeLeft); }
+    tunHold(team, R);
+    anchorTick(br, team, R.tun == null ? ps : ps.filter(p => p.id !== R.tun), site); // v18
+    if (!R.split && G.time - (G.spike.plantT || 0) > 0.5) { R.split = true; splitRally(team, ps, site, G.spike, spikeLeft); tunRally(br, team, ps, site, spikeLeft); }
     const travel = Math.max(...ps.map(p => travelDist(p, G.spike) / RULES.runSpeed));
     const critical = spikeLeft - travel - RULES.defuseTime - 4 < 0;
     // 等最慢的人：只要时间还够（等他到了再拆也拆得完），就等
@@ -1339,7 +1342,7 @@ function retakeTick(br, team, site) {
     }
     return;
   }
-  runLater(R);
+  runLater(R); tunHold(team, R);
   if (atkAlive && retakeClearTick(br, team, ps.filter(p => !(R.q || []).some(e => e.id === p.id)).length ? ps.filter(p => !(R.q || []).some(e => e.id === p.id)) : ps, R)) return; // v15.0 先清再拆
   // go：如果拆包者阵亡，下一个人接手
   if (!(R.q || []).some(e => e.task.kind === 'defuse') && !ps.some(p => p.task && p.task.kind === 'defuse')) {
