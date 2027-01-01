@@ -104,7 +104,8 @@ function preAim(p, t) {
     p.pre = { i: cur.i, t: now, e, n, tot: p.co.length, q };
   }
   const e = p.pre.e;
-  const run = t && (t.mode === 'run' || t.entry) || pushing(p), sg = p.seg && p.seg.i === cur.i ? p.seg : null;
+  const run = t && (t.mode === 'run' || t.entry) || pushing(p), sg0 = p.seg && p.seg.i === cur.i ? p.seg : null;
+  let sg = sg0;
   // 看到了：准星压上去，压到就算清完
   if (e.vis) {
     const a = ang(p, q);
@@ -119,6 +120,7 @@ function preAim(p, t) {
   }
   // v18.6 谁先看到谁：沿路线算一次，路线或要清的点变了再算
   if (!p.wf || p.wf.path !== p.path || p.wf.i !== cur.i) p.wf = { path: p.path, i: cur.i, r: e.c ? whoFirst(p, q) : 0 };
+  { const r = pairAsk(p, q, cur.i); if (r) return r; sg = p.seg && p.seg.i === cur.i ? p.seg : null; } // v18.10 快拉出去了：找队友一起
   // 我先看到他：平滑预瞄，准星贴着墙边。跟着队友往里冲补枪的人，没理由提前抢就不停下来分段
   if (!sg && (!e.c || p.wf.r >= 0 || pushing(p) && !prefireWhy(p, q, run, cur.at || p))) {
     if (!p.preSeen) p.preSeen = new Set();

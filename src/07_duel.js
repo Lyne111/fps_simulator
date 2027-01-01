@@ -260,6 +260,7 @@ function mustFight(p, e) {
   if (p.team === G.atk) { if (br.phase === 'exec' && !planted) return '进点'; }
   else if (planted && (!br.retake || (br.retake.phase !== 'gather' && !(br.retake.clr && !br.retake.clr.done)) || spikeLeft() < 15)) return '抢时间拆包';
   if (!planted && timeLeft() < 15 && p.team === G.atk) return '没时间了';
+  { const o = ppGoing(p); if (o && byId(o.m).alive) return '和队友一起拉'; } // v18.10
   return zxMustStay(p, { by: e.id });
 }
 // v18.0 有多想打这一枪：分数高 = 打到底，低 = 提前收。只看人数、他身边有没有人、性格，都是自己知道的

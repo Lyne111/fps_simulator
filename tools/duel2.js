@@ -49,7 +49,7 @@ function scen(opt) {
       if (opt.known) reportContact(a.team, d, 'recon');
       if (opt.flash && !flashed && atks.some(q => D(q, d) < 30 && losGrid(q.x, q.y, d.x, d.y))) { flashed = true; d.blindUntil = G.time + 0.75; if (opt.cover) { d.blindDur = 0.75; d.blindCover = flashCover(d, a, a); d.blindFrom = P(a.x, a.y); d.flashRec = { held: true, until: d.blindUntil }; if (!G.fl) G.fl = { n: 0, cover: 0, surv: 0, hold: 0, holdSurv: 0 }; } }
       if (opt.dash && !a.dashed && G.smokes.length && D(a, G.smokes[0]) < G.smokes[0].r + 1.6) { a.dashed = true; a.dashUntil = G.time + UTIL.dash.dur; }
-      visionStep(); for (const q of atks) if (q.alive) playerUpdate(q); for (const q of defs) if (q.alive) playerUpdate(q);
+      visionStep(); joinTick(); for (const q of atks) if (q.alive) playerUpdate(q); for (const q of defs) if (q.alive) playerUpdate(q);
     }
     if (atks.some(q => !q.alive)) k1++;
     if (opt.cross ? defs.every(q => !q.alive) : !d.alive) aw++; else if (atks.every(q => !q.alive)) dw++; else none++;
@@ -65,6 +65,8 @@ row('出烟 vs 架烟         ', () => scen({ smoke: true }));
 row('冲烟+一人跟进 vs 架烟', () => scen({ smoke: true, dash: true, double: true }));
 row('已知位置拉          ', () => scen({ known: true }));
 row('双人拉              ', () => scen({ double: true }));
+row('双人静步拉          ', () => scen({ double: true, mode: 'walk' }));
+row('双人拉 知道位置     ', () => scen({ double: true, known: true }));
 row('交叉位 vs 单人拉    ', () => scen({ cross: true }));
 row('交叉位 vs 双人拉    ', () => scen({ cross: true, double: true }));
 row('架枪 静瞄92 vs 拉枪 动瞄80', () => scen({ def: { aimS: 92 } }));

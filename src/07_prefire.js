@@ -79,6 +79,14 @@ function prefireWhy(p, q, run, at = p) {
   if (p.team !== G.atk && G.spike.state === 'planted' && br.retake && br.retake.phase !== 'gather' && spikeLeft() < 25 && here(SITES[G.spike.site])) return '没时间了，赶着回防拆包';
   return '';
 }
+// 起步那一刻决定抢不抢、对着哪抢
+function armPf(p, q, run, at) {
+  const at0 = at || p, why = prefireWhy(p, q, run, at0);
+  if (!why) return { why };
+  const c = /那里有人/.test(why) ? pfNews(p, q, at0) : null, t = pfAim(q, c, at0), a = ang(at0, t);
+  p.pf = { q: t, a: a + p.xErr, at, n: 2, t: G.time, why, hit: false, news: !!c, exact: !!c && D(t, c) < 0.1 };
+  return { why, a };
+}
 // 分段：set 停在他看不到我的地方、准星先放好 → swing 全速横拉 → 看得到枪位了（preAim 里接手）
 function segStep(p, q, i, run) {
   const now = G.time, s = p.seg;
@@ -94,12 +102,7 @@ function segStep(p, q, i, run) {
   }
   if (s.st === 'swing' && !s.arm) { // 起步那一刻决定抢不抢
     s.arm = true;
-    const at0 = s.at || p; s.why = prefireWhy(p, q, run, at0);
-    if (s.why) {
-      const c = /那里有人/.test(s.why) ? pfNews(p, q, at0) : null, t = pfAim(q, c, at0);
-      s.a = ang(at0, t);
-      p.pf = { q: t, a: s.a + p.xErr, at: s.at, n: 2, t: now, why: s.why, hit: false, news: !!c, exact: !!c && D(t, c) < 0.1 };
-    }
+    const r = armPf(p, q, run, s.at); s.why = r.why; s.a = r.a;
   }
   return { swing: now - s.t < 0.4, aim: s.a === undefined ? a : s.a }; // 一步约 1.2 格；再远就照常有脚步声
 }
@@ -122,10 +125,10 @@ function prefireShot(p) {
   if (p.speed > 0.6 || now < p.nextShot || !on && !(e && (now - f.t > 0.6 || f.at && D(p, f.at) < 0.1))) return false; // 拉到打得到头的位置才开枪
   if (!f.shot) { // 说一次为什么抢
     f.shot = true; (p.pfLog = (p.pfLog || []).filter(t => now - t < 10)).push(now);
-    G.v186.pf[f.why.slice(0, 4)] = (G.v186.pf[f.why.slice(0, 4)] || 0) + 1;
+    if (f.tr) G.v1810.trPf++; else G.v186.pf[f.why.slice(0, 4)] = (G.v186.pf[f.why.slice(0, 4)] || 0) + 1;
     if (now - (p.pfSay || -99) > 6) { p.pfSay = now; log(`${p.name} ${f.why} → 横拉出去，对着 ${zoneName(f.q.x, f.q.y)} ${f.exact ? '他在的位置' : f.news ? '他最可能站的位置' : '的枪位'}提前抢`, 'call', p.team); }
-    if (e) G.v186.pfOn++;
-    f.st = G.v187.pf[f.news ? 'news' : 'free']; f.st[0]++; if (e && off <= Math.atan2(BODY_R + 0.12, D(p, e))) f.st[1]++;
+    if (e && !f.tr) G.v186.pfOn++;
+    f.st = f.tr ? G.v1810.pf : G.v187.pf[f.news ? 'news' : 'free']; f.st[0]++; if (e && off <= Math.atan2(BODY_R + 0.12, D(p, e))) f.st[1]++;
   }
   // 准星真的压在他身上才可能打中：偏差不超过他身子的宽度
   if (e && off <= Math.atan2(BODY_R + 0.12, D(p, e))) {

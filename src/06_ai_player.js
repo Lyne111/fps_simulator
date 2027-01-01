@@ -539,13 +539,14 @@ function playerUpdate(p) {
               const dev = 0.6 * (1 - p.st.stop / 100), a = rr(0, Math.PI * 2);
               let q = P(s.q.x + Math.cos(a) * dev * rng(), s.q.y + Math.sin(a) * dev * rng());
               if (!walkP(q.x, q.y) || !clearLine(p.x, p.y, q.x, q.y)) q = s.q;
-              p.split = { q, until: now + 0.25 + D(p, q) / RULES.runSpeed * 1.3, done: false, out: s.n === 0 };
+              p.split = { q, until: now + 0.25 + D(p, q) / RULES.runSpeed * 1.3, done: false, out: s.n === 0 }; p.pp = null; // 被两个人看着：不一起拉了，先躲开一个
               G.v10.split++;
             }
           }
         }
         if (p.split && !p.split.done) { moveTo = p.split.q; mode = 'run'; p.intent = p.split.out ? '退出枪线，准备单拉' : `拆枪线 · 单打 ${tgt.name}`; }
         else if (pfPull(p)) { moveTo = p.pf.at; mode = 'run'; p.swingT = now; gp = { wait: true }; p.intent = `提前抢 ${tgt.name}`; } // v18.6
+        else if (sh && pairPull(p, tgt)) { moveTo = pairPull(p, tgt); mode = 'run'; p.swingT = now; gp = { wait: true }; p.intent = `一起拉，找 ${tgt.name}`; } // v18.10
         else { gp = aimPlan(); if (gp.move) { moveTo = gp.move; mode = gp.walk ? 'walk' : 'run'; creep = gp.creep || 0; } p.intent = `${gp.say} ${tgt.name}`; }
       }
     }
@@ -629,16 +630,20 @@ function playerUpdate(p) {
         // 补枪 / 追击
         const tr = p.trade && now < p.trade.until && byId(p.trade.id).alive && !p.saving ? p.trade : null;
         if (!tr) shotBlind(p); // v18.6 被看不见的人打中肩膀
-        let holdStill = false;
+        let holdStill = false, pm = null;
         if (tr && tr.act === 'swing') {
+          if (!tr.pf) tradeGo(p, tr); // v18.10
+          if (tr.at && !p.pf) tr.at = null;
           if (tr.sw === undefined) { tr.sw = wideSwing(p, tr); if (tr.sw) G.v10.swing++; }
           if (tr.sw && D(p, tr.sw) < 0.3) tr.sw = null;
-          moveTo = tr.sw || tr; mode = 'run';
-          wantAim = ang(p, tr);
+          moveTo = tr.at ? D(p, tr.at) > 0.03 ? tr.at : null : tr.sw || tr; mode = 'run'; if (tr.at) p.swingT = now;
+          wantAim = tr.at ? p.pf.a : ang(p, tr);
           p.intent = tr.sw ? `大拉补枪 → ${byId(tr.id).name}` : `补枪 → ${byId(tr.id).name}`;
         } else if (tr && tr.act === 'fall' && tr.back) {
           moveTo = tr.back; mode = 'run'; wantAim = ang(p, tr); p.intent = '后撤避开交叉火力';
           if (D(p, tr.back) < 0.5) tr.act = 'hold';
+        } else if (!tr && (pm = pairMove(p))) { // v18.10 和队友一起拉
+          moveTo = pm.move; mode = 'run'; wantAim = pm.aim; p.intent = pm.say;
         } else if (p.tuck && !tr && !p.jig) {
           // 躲在掩体后面，准星压在他会追过来的口上，不原地再拉出去
           if (D(p, p.tuck.q) > (now - (p.nudgeT || -9) < 0.6 ? AT_NUDGE : 0.15)) { // v18.9 被队友拨开一点的，等他过去再回
